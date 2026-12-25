@@ -563,15 +563,17 @@ fn an_open_field_never_keeps_a_filtered_row() {
         let field = model.edit.as_ref().map(|d| d.field.text().to_owned());
         assert_eq!(field.as_deref(), Some(text), "{n}");
     }
-    // The row `go` left is named by its id, which the message does not give
-    // it again.
+    // The row `go` left is named by its line, as the clause gives its id.
     let hiding = Config {
         hidden_tasks: vec![Hidden::Done],
         ..alone()
     };
     let (_dir, mut model) = workdir_model("A\nB\nC\n", hiding);
     keys(&mut model, "GxgoN<CR>");
-    assert_eq!(model.message.text(), Some("3 added as id:t002: N"));
+    assert_eq!(
+        model.message.text(),
+        Some("line 3 is id:t001; 3 added as id:t002: N")
+    );
     // No key: the 2 seconds, with the field open.
     let dir = workdir("A one\nB two\n");
     let mut model = model_with(dir.path(), config);
@@ -872,12 +874,27 @@ fn an_archived_task_keeps_its_place_across_an_outside_write() {
     assert_eq!(rows_of(&model), ["x 2026-09-29 A2*", "B", "C"]);
 }
 
-// Duplicate lines: the cursor follows the line that was moved, by number.
+// Duplicate lines: the cursor follows its own line through a write, the
+// line moved, by number, or one whose twins on each side went, and so does
+// the selection `gv` takes back.
 #[test]
-fn the_cursor_follows_the_moved_line_among_twins() {
-    let dir = workdir("A\nB\nA\nC\n");
-    let mut model = model_of(dir.path());
-    press(&mut model, "2J");
-    assert_eq!(todo_of(dir.path()), "B\nA\nA\nC\n");
-    assert_eq!(model.cursor, 2);
+fn the_cursor_follows_its_own_line_among_twins() {
+    let rows = [
+        ("A\nB\nA\nC\n", "2J", "B\nA\nA\nC\n", 2, None),
+        (
+            "B\nB\nB\nC\n",
+            "jV<Esc>:del 1,3<CR>gv",
+            "\nB\n\nC\n",
+            0,
+            Some((0, 0)),
+        ),
+    ];
+    for (start, typed, file, cursor, selected) in rows {
+        let dir = workdir(start);
+        let mut model = model_of(dir.path());
+        keys(&mut model, typed);
+        assert_eq!(todo_of(dir.path()), file, "{typed}");
+        assert_eq!(model.cursor, cursor, "{typed}");
+        assert_eq!(model.selected_rows(), selected, "{typed}");
+    }
 }

@@ -207,6 +207,71 @@ const ROWS: &[Row] = &[
         Err((Code::WrongState, "use dd to delete")),
     ),
     (
+        "a priority the line had, cut free of a copy",
+        "(A) foo (A) +a\n",
+        1,
+        "(A) +a",
+        "(A) foo (A) +a\n",
+        Err((Code::WrongState, "use dd to delete")),
+    ),
+    (
+        "a priority cut with the text, a tag typed",
+        "(A) foo\n",
+        1,
+        "+a",
+        "(A) foo\n",
+        Err((Code::WrongState, "use dd to delete")),
+    ),
+    (
+        "own word, then only a space",
+        "x\n",
+        1,
+        "x ",
+        "x\n",
+        Err((
+            Code::WrongState,
+            "the text would start with a stamp-like word; reword it first",
+        )),
+    ),
+    (
+        "own word then a stamp tag",
+        "x\n",
+        1,
+        "x started:2026-09-29T0900Z",
+        "x\n",
+        Err((
+            Code::WrongState,
+            "the text would start with a stamp-like word; reword it first",
+        )),
+    ),
+    (
+        "own word then a date",
+        "x\n",
+        1,
+        "x 2026-01-01",
+        "x\n",
+        Err((
+            Code::WrongState,
+            "the text would start with a stamp-like word; reword it first",
+        )),
+    ),
+    (
+        "priority alone over a priority line",
+        "(A) foo\n",
+        1,
+        "(A) ",
+        "(A) foo\n",
+        Err((Code::WrongState, "use dd to delete")),
+    ),
+    (
+        "a tag alone over a tagged line",
+        "foo +a\n",
+        1,
+        "+a",
+        "foo +a\n",
+        Err((Code::WrongState, "use dd to delete")),
+    ),
+    (
         "nothing left after the dates",
         "(A) 2026-09-20 Call client +work id:c1 due:2026-10-01\n",
         1,
@@ -227,7 +292,23 @@ const ROWS: &[Row] = &[
         "Buy +home\n",
         1,
         " +home",
-        " +home\n",
+        "Buy +home\n",
+        Err((Code::WrongState, "use dd to delete")),
+    ),
+    (
+        "an owner alone over a line of tags, the owner ended by a human",
+        "+home started:2026-09-20T0800Z owner:agent2\n",
+        1,
+        "owner:agent2",
+        "+home started:2026-09-20T0800Z owner:agent2\n",
+        Err((Code::WrongState, "use dd to delete")),
+    ),
+    (
+        "a line of tags alone stays editable",
+        "+home\n",
+        1,
+        "+home @shop",
+        "+home @shop\n",
         Ok(&[]),
     ),
     (
@@ -253,6 +334,17 @@ const ROWS: &[Row] = &[
         "A",
         "A\n",
         Ok(&["1 was claimed by agent1"]),
+    ),
+    (
+        "started removed from a done line, whose owner held off a date word",
+        "x owner:agent1 started:2026-09-29T0800Z 2026-01-01 A\n",
+        1,
+        "x owner:agent1 2026-01-01 A",
+        "x owner:agent1 started:2026-09-29T0800Z 2026-01-01 A\n",
+        Err((
+            Code::WrongState,
+            "the text would start with a stamp-like word; reword it first",
+        )),
     ),
     (
         "nothing left after the owner strip",
@@ -344,6 +436,9 @@ fn check(dir: &Dir, row: &Row, got: crate::errs::Result<Outcome>) {
             if !hint.is_empty() {
                 assert_eq!(got_hint, *hint, "{name}");
             }
+            if *hint == "use dd to delete" {
+                assert_eq!(err.message(), "empty task", "{name}");
+            }
             refs_read(name, &err, file);
         }
         (Ok(_), Err((code, _))) => panic!("{name}: wanted {code:?}"),
@@ -406,7 +501,7 @@ fn soft(text: &str, old: &str) -> (String, Option<String>) {
 
 /// What `of` says after the name of its task.
 fn said(of: Of) -> String {
-    let name = Name::new(String::new(), None, Source::Todo, None);
+    let name = Name::new(String::new(), Source::Todo, None);
     String::from_utf8(name.of(of).cli()).unwrap()
 }
 

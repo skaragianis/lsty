@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use super::{
-    staged::{Path, Row, StagedFile},
+    staged::{Path, Row, SCANNED, StagedFile},
     test_util::{folder, snapshot as test_snapshot},
     tx::Tx,
 };
@@ -272,7 +272,7 @@ fn model_insert(
     let mut at = model_after(&order, orig_len, after);
     while let Some(&next) = order.get(at) {
         let row = &file.rows()[next];
-        if !(row.added && row.anchor == Some(after)) {
+        if !(row.added && row.anchor.is_some_and(|a| a as usize == after)) {
             break;
         }
         at += 1;
@@ -281,6 +281,8 @@ fn model_insert(
     order
 }
 
+/// The order random moves, inserts and appends make is the one a slow walk
+/// gives, and every row they add is logged as touched.
 #[test]
 fn many_insertions_keep_the_order_a_slow_walk_gives() {
     let todo: Vec<u8> = (0..40)
@@ -293,9 +295,25 @@ fn many_insertions_keep_the_order_a_slow_walk_gives() {
             .into_bytes()
         })
         .collect();
-    let mut tx = Tx::new(snapshot(&todo, b"x 2026-01-01 d\n"), false);
-    let orig_len = tx.todo.rows().len();
-    let mut rng = Lcg(12345);
+    for seed in 0..4 {
+        let mut tx = Tx::new(snapshot(&todo, b"x 2026-01-01 d\n"), false);
+        let orig_len = tx.todo.rows().len();
+        tx.todo.take_touched();
+        walk(&mut tx, seed, orig_len);
+        // a row not logged as touched has the text it was read with
+        let logged = tx.todo.take_touched();
+        let rows = tx.todo.rows();
+        let unlogged = (0..rows.len())
+            .filter(|&i| !rows[i].as_read())
+            .find(|i| !logged.contains(i));
+        assert_eq!(unlogged, None, "seed {seed}");
+    }
+}
+
+/// 600 random steps of `tx.todo`, each asking where up to two rows are,
+/// every eleventh all of them, of the order the slow walk gives.
+fn walk(tx: &mut Tx, seed: u64, orig_len: usize) {
+    let mut rng = Lcg(12345 + 977 * seed);
     for step in 0..600 {
         let file = &mut tx.todo;
         match rng.below(10) {
@@ -330,7 +348,108 @@ fn many_insertions_keep_the_order_a_slow_walk_gives() {
                 assert_eq!(file.order(), expect, "step {step}");
             }
         }
+        asked_after(file, &mut rng, step);
     }
+}
+
+/// Asks up to two rows where they are, and every eleventh step all.
+fn asked_after(file: &StagedFile, rng: &mut Lcg, step: usize) {
+    for _ in 0..rng.below(3) {
+        let row = rng.below(file.rows().len());
+        let slow = file.order().iter().rposition(|&o| o == row);
+        assert_eq!(file.position(row), slow, "step {step} row {row}");
+    }
+    if step.is_multiple_of(11) {
+        all_positions(file, step);
+    }
+}
+
+/// Checks the position of every row against the order.
+fn all_positions(file: &StagedFile, step: usize) {
+    let mut all = vec![None; file.rows().len()];
+    for (at, &i) in file.order().iter().enumerate() {
+        all[i] = Some(at);
+    }
+    let held = file.positions();
+    for (i, &at) in all.iter().enumerate() {
+        assert_eq!(held.get(i), at, "step {step} row {i}");
+    }
+}
+
+/// Asks `position` of each row of `want` and says how many rows the asks
+/// made a pass over, from `start`.
+fn asked(file: &StagedFile, want: &[(usize, Option<usize>)]) -> usize {
+    let start = SCANNED.get();
+    for &(row, at) in want {
+        assert_eq!(file.position(row), at, "row {row}");
+    }
+    SCANNED.get() - start
+}
+
+#[test]
+fn a_row_is_asked_for_without_a_pass_over_the_file() {
+    let todo: String = (0..10)
+        .map(|i| {
+            if i == 7 {
+                "\n".into()
+            } else {
+                format!("t{i}\n")
+            }
+        })
+        .collect();
+    let mut tx = Tx::new(snapshot(todo.as_bytes(), b""), false);
+    let file = &mut tx.todo;
+    let new = || Arc::from(&b"new"[..]);
+    // an append to a file nobody asked about keeps nothing, empty or not
+    file.append(new(), Path::Action);
+    assert_eq!(file.held(), 0);
+    let mut none = Tx::new(snapshot(b"", b""), false);
+    none.todo.append(new(), Path::Action);
+    assert_eq!(none.todo.held(), 0);
+    file.compact();
+    // the first three asks each walk the ten rows written and make no table
+    for _ in 0..3 {
+        assert_eq!(asked(file, &[(3, Some(3))]), 10);
+        assert_eq!(file.held(), 0);
+    }
+    // the fourth fills it from the ten, the next ask none
+    assert_eq!(asked(file, &[(3, Some(3))]), 10);
+    assert_eq!(asked(file, &[(3, Some(3)), (8, Some(7))]), 0);
+    // an append after that is held
+    let tail = file.append(new(), Path::Action);
+    assert_eq!(asked(file, &[(tail, Some(10))]), 0);
+    inserted_after_a_fill(file);
+    a_new_order_forgets_them(file);
+}
+
+/// A new order forgets the positions: the ask walks again, no table.
+fn a_new_order_forgets_them(file: &mut StagedFile) {
+    file.set_order(file.order().to_vec());
+    assert_eq!(asked(file, &[(3, Some(4))]), 14);
+    assert_eq!(file.held(), 0);
+}
+
+/// What the asks hold after two inserts after row 4 of a filled file of ten
+/// rows written, row 7 not, and one more row added at its end.
+fn inserted_after_a_fill(file: &mut StagedFile) {
+    let new = || Arc::from(&b"new"[..]);
+    // two inserts after row 4: rows above it stay, rows below it are two
+    // further down, whatever the ask
+    file.insert(5, new(), Path::Action);
+    file.insert(5, new(), Path::Action);
+    let held = [(2, Some(2)), (4, Some(4)), (5, Some(7)), (9, Some(10))];
+    assert_eq!(asked(file, &held), 0);
+    // a row that is not written has no place
+    assert_eq!(asked(file, &[(7, None)]), 0);
+    // a row added since is found by a pass from the first insert, and
+    // then the rest by none
+    assert_eq!(asked(file, &[(12, Some(5))]), 13 - 5);
+    assert_eq!(asked(file, &held), 0);
+    // an insert above them: the rows above it are held, the rows below it
+    // are one further down
+    let above = file.insert(2, new(), Path::Action);
+    assert_eq!(asked(file, &[(1, Some(1)), (9, Some(11))]), 0);
+    assert_eq!(asked(file, &[(above, Some(2))]), 14 - 2);
 }
 
 /// A todo file of 300 lines, every third done, and a done file of one.

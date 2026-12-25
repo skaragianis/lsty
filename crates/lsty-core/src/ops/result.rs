@@ -10,8 +10,10 @@ use super::{
     undo::UndoRecord,
 };
 use crate::{
-    errs::{Fixed, Hint, Id, Msg, Name, Nr, Pass, Place, Source},
-    list::{Snapshot, Task, TaskId, expect_arg},
+    errs::{
+        Fixed, Hint, Msg, Name, Nr, Pass, Place, Source, Staged, StagedRow,
+    },
+    list::{FoundId, Snapshot, Task, TaskId, expect_arg},
 };
 
 /// A task an operation left as it was: which of its primary lines, why, and
@@ -76,12 +78,14 @@ impl Outcome {
     }
 
     /// What the operation said, then the warnings about touched tasks,
-    /// as the command line prints it.
-    pub fn messages(&self) -> Vec<Vec<u8>> {
+    /// each command after a bare `lsty`, for tests; the command line
+    /// repeats the call's options.
+    #[cfg(test)]
+    pub(crate) fn messages(&self) -> Vec<Vec<u8>> {
         self.messages.iter().map(Msg::cli).collect()
     }
 
-    /// The indices in [`Outcome::messages`], in ascending order, of the
+    /// The indices in [`Outcome::said`], in ascending order, of the
     /// lines that report a change the operation made.
     pub fn reports(&self) -> &[usize] {
         &self.reports
@@ -101,6 +105,11 @@ impl Outcome {
     /// line as read for a task the write removed.
     pub fn said(&self) -> &[Msg] {
         &self.messages
+    }
+
+    /// Takes what the operation said ([`Outcome::said`]) out of it.
+    pub fn take_said(&mut self) -> Vec<Msg> {
+        std::mem::take(&mut self.messages)
     }
 
     /// Takes out the tasks the operation left as they were: their messages
@@ -213,18 +222,27 @@ impl Sealed {
             .flatten()
             .filter_map(|id| after.task(*id));
         let silent = tx.messages.is_empty();
-        for warning in after.warnings_for(touched) {
+        // An undo (the one to say its own lines) says them of each line it
+        // put back, as an edit does of the line it touched.
+        let task = tx.task_after(&after);
+        let undo = tx.own.is_some().then(|| tx.edited_rows());
+        let back = undo.into_iter().flatten().filter_map(|(at, _)| task(at));
+        let said: Vec<Msg> = after.warnings_for(touched.chain(back)).collect();
+        drop(task);
+        for warning in said {
             tx.note(warning);
         }
-        let (mut messages, mut notes) =
-            (tx.messages.clone(), tx.notes.clone());
+        let mut messages = std::mem::take(&mut tx.messages);
+        let mut notes = std::mem::take(&mut tx.notes);
+        // the result outlives the write: no spare room goes with it
+        messages.shrink_to_fit();
         if no_op && silent {
             messages.push(Fixed::NothingChanged.into());
         }
         tx.place_names(&mut messages, &after);
         tx.place_names(&mut notes, &after);
         // A write that only took blank lines away has nothing to undo.
-        let undo = (env.record_undo && !no_op)
+        let undo = (tx.records && !no_op)
             .then(|| tx.undo(action, written, (&todo, &done), &after))
             .filter(|rec| rec.files.iter().any(|f| !f.changes.is_empty()));
         Outcome {
@@ -246,6 +264,14 @@ impl Sealed {
     }
 }
 
+/// The rows of `refs` in file `s`, in order.
+fn rows_in(refs: &[LineRef], s: Source) -> Vec<usize> {
+    let rows = refs.iter().filter(|r| r.source == s);
+    let mut rows: Vec<usize> = rows.map(|r| r.index).collect();
+    rows.sort_unstable();
+    rows
+}
+
 impl Tx {
     /// The tasks the lines of `refs` are in `after`.
     pub(super) fn tasks_after(
@@ -253,41 +279,66 @@ impl Tx {
         after: &Snapshot,
         refs: impl IntoIterator<Item = LineRef>,
     ) -> Vec<TaskId> {
-        let todo = self.todo.positions();
-        let done = self.done.positions();
+        let task = self.task_after(after);
         refs.into_iter()
-            .filter_map(|r| {
-                let at = r.source.pick(&todo, &done);
-                let at = at.get(r.index).copied().flatten()?;
-                after.at(r.source, Nr::from_index(at)?).map(Task::task_id)
-            })
+            .filter_map(|r| task(r).map(Task::task_id))
             .collect()
+    }
+
+    /// The task each line is in `after`, from one lookup of the positions
+    /// of each file.
+    pub(super) fn task_after<'a>(
+        &self,
+        after: &'a Snapshot,
+    ) -> impl Fn(LineRef) -> Option<&'a Task> {
+        let (todo, done) = (self.todo.positions(), self.done.positions());
+        move |r| {
+            let at = r.source.pick(&todo, &done).get(r.index)?;
+            after.at(r.source, Nr::from_index(at)?)
+        }
     }
 
     /// Gives the names in `messages` the line their row has in the list
     /// the write leaves, from one lookup of the positions of each file; a
     /// row the write removed or blanked keeps the line it was read at. A
-    /// name loses an id that does not find its row there (another line of
-    /// the write carries it too), and is typed by its line if it was by it.
+    /// name has the id its row is written with only where it finds the row
+    /// there, or, for a row the write removed, where it found it in the
+    /// list read (another line of the write may carry it too); a name of
+    /// a task the write moved has the id it was read with. A name typed as
+    /// an id that does not find it is typed by its line.
     fn place_names(&self, messages: &mut [Msg], after: &Snapshot) {
         let (todo, done) = (self.todo.positions(), self.done.positions());
         for name in messages.iter_mut().flat_map(Msg::names_mut) {
-            let Some(LineRef { source, index }) = name.row.take() else {
+            let Some(at @ LineRef { source, index }) = name.row() else {
                 continue;
             };
-            let row = self.file(source).rows().get(index);
+            name.row = StagedRow::None;
+            let staged = std::mem::take(&mut name.staged);
+            let row = self.row_at(at);
             // A name read at a row a move reused is of the task it was, no
             // longer the id the row has: it keeps its read line alone.
-            let reused = row.is_some_and(Row::replaced)
-                && matches!(name.place, Some(Place::Read(_)));
-            if reused {
+            if row.is_some_and(Row::replaced)
+                && matches!(name.place, Some(Place::Read(_)))
+            {
                 name.id = None;
+                continue;
             }
-            let gone = row.is_none_or(|r| r.is_gone() || reused);
-            let at = source.pick(&todo, &done).get(index).copied().flatten();
-            if let (false, Some(nr)) = (gone, at.and_then(Nr::from_index)) {
-                name.place = Some(Place::Written(nr));
-                drop_lost_id(name, (source, nr), after);
+            let at = source.pick(&todo, &done).get(index);
+            let at = at.and_then(Nr::from_index);
+            let at = at.filter(|_| row.is_some_and(|r| !r.is_gone()));
+            name.place = at.map(Place::Written).or_else(|| name.place.take());
+            match at {
+                Some(nr) if staged != Staged::Read => {
+                    find_id(name, staged == Staged::Written, nr, after);
+                }
+                // a move keeps the id its task was read with, which no
+                // other line of the write can carry
+                _ if staged != Staged::No => {
+                    let read = row.and_then(Row::was);
+                    let read = read.and_then(|t| self.snap.task(t));
+                    name.id = read.and_then(|t| self.snap.found_id(t));
+                }
+                _ => {}
             }
         }
     }
@@ -337,19 +388,26 @@ impl Tx {
         after: &Snapshot,
     ) -> UndoRecord {
         let own = self.own_lines();
-        let mut files: Vec<_> = written
-            .iter()
-            .map(|&s| {
-                let (before, now) = (self.snap.file(s), after.file(s));
-                let rows = own.iter().filter(|r| r.source == s);
-                self.file(s).record(
-                    before,
-                    now,
-                    s.pick(&todo.bytes, &done.bytes),
-                    &rows.map(|r| r.index).collect(),
-                )
-            })
-            .collect();
+        // a file written over is recorded though its bytes stay, so that
+        // the line written over must stand for an undo or redo
+        let over = [Source::Todo, Source::Done].into_iter().filter(|s| {
+            !written.contains(s) && self.over.iter().any(|r| r.source == *s)
+        });
+        let sources = written.iter().copied().chain(over);
+        // a loop, not a collect: the fold of a chain would make the record
+        // twice over
+        let mut files = Vec::with_capacity(sources.clone().count());
+        for s in sources {
+            let (own, over) = (rows_in(&own, s), rows_in(&self.over, s));
+            let data = s.pick(&todo.bytes, &done.bytes);
+            let file = self.file(s);
+            files.push(file.record([&self.snap, after], data, [&own, &over]));
+        }
+        // the lines of a file both records hold are in its own
+        let both = files.len() == 2;
+        for f in files.iter_mut().filter(|_| both) {
+            f.elsewhere = Vec::new();
+        }
         // An operation that made no change itself (it is all side
         // effects) is about every change it made.
         if !files.iter().flat_map(|f| &f.changes).any(|c| c.own) {
@@ -391,11 +449,10 @@ fn new_id_hints(after: &Snapshot, tasks: &[TaskId]) -> Vec<Hint> {
     let mut seen = HashSet::new();
     let mut hints = Vec::new();
     for task in sorted(tasks.to_vec()).iter().filter_map(|t| after.task(*t)) {
-        let Some(id) = after.id_of(task) else {
+        let Some(id) = after.id_text(task) else {
             continue;
         };
-        let finds = Id::is_valid(id) && after.found_id(task).is_some();
-        if finds || !seen.insert(id) {
+        if after.found_text(task).is_some() || !seen.insert(id) {
             continue;
         }
         hints.push(new_id_hint(after, task, id));
@@ -407,8 +464,7 @@ fn new_id_hints(after: &Snapshot, tasks: &[TaskId]) -> Vec<Hint> {
 /// line has, or one that is not valid.
 fn new_id_hint(after: &Snapshot, task: &Task, id: &[u8]) -> Hint {
     let at = task.source().numbered(task.nr());
-    let name =
-        Name::new(at, None, task.source(), Some(Place::Written(task.nr())));
+    let name = Name::new(at, task.source(), Some(Place::Written(task.nr())));
     let expect = expect_arg(after, task);
     if after.with_id(id).len() > 1 {
         Hint::NewId(name, expect)
@@ -417,17 +473,30 @@ fn new_id_hint(after: &Snapshot, task: &Task, id: &[u8]) -> Hint {
     }
 }
 
-/// Takes from `name`, line `nr` of `source`, an id that does not find
-/// that line in the list the write leaves; a name typed as that id is then
-/// typed by its line.
-fn drop_lost_id(
-    name: &mut Name,
-    (source, nr): (Source, Nr),
-    after: &Snapshot,
-) {
-    let finds = |id: &Id| after.id_finds(id.as_str().as_bytes(), source, nr);
-    let lost = name.id.take_if(|id| !finds(id));
-    if lost.is_some_and(|id| name.typed == format!("id:{id}")) {
+/// Gives `name`, line `nr` of `source`, the id it has, else the one its
+/// row is `written` with, where that finds the line in the list the write
+/// leaves, else none; a name typed as an id that does not is then typed by
+/// its line.
+fn find_id(name: &mut Name, written: bool, nr: Nr, after: &Snapshot) {
+    let had = name.id.as_ref().map(FoundId::bytes);
+    if had.is_none() && !written {
+        return;
+    }
+    let task = after.at(name.source, nr);
+    let found = task.and_then(|t| after.found_text(t));
+    if found.is_some() && had.is_none_or(|had| found == Some(had)) {
+        if had.is_none() {
+            name.id = task.and_then(|t| after.found_id(t));
+        }
+        return;
+    }
+    let typed = name.typed.strip_prefix("id:").map(str::as_bytes);
+    let had = |typed| match had {
+        Some(had) => typed == had,
+        None => task.and_then(|t| after.id_text(t)) == Some(typed),
+    };
+    if typed.is_some_and(had) {
         name.typed = name.source.numbered(nr);
     }
+    name.id = None;
 }

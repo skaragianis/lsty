@@ -15,7 +15,7 @@ use lsty_core::{
     config::{Config, Hidden},
     dates::Clock,
     discover::{self, FileState, Found, FoundBy, Input},
-    errs::{self, Code, Nr, Source},
+    errs::{self, Code, Lsty, Nr, Source},
     keys::{self, Action, Keymap, Stroke, parse_keys},
     list::{Params, Snapshot},
     lock,
@@ -343,9 +343,10 @@ pub(crate) fn files(dir: &Path) -> [Vec<u8>; 2] {
 /// hint, and the tasks of both named by the places the list shows.
 pub(crate) fn assert_says(model: &Model, e: &errs::Error, name: &str) {
     let places = model.lines();
-    let mut said = model.placed(&[e.said().clone()], &places);
+    let mut said = model.placed([e.said().clone()], &places);
     said.extend(Hint::of(e).map(|h| model.hint_tail(h, &places)));
-    let want = errs::render_all(&said, shown, ":", model.visual.is_some());
+    let want =
+        errs::render_all(&said, shown, &Lsty::TUI, model.visual.is_some());
     assert_eq!(model.message.text(), Some(&*errs::lossy(&want)), "{name}");
 }
 

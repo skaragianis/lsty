@@ -2,15 +2,16 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{staged::Path, tx::Tx};
-use crate::{
-    errs::{Clause, Fixed, Msg, Name, Nr, Of, Source, lossy},
-    todotxt::{Line, share},
+use super::{
+    cascade::follow,
+    landing::Stand,
+    staged::{Path, Row},
+    tx::Tx,
 };
-
-/// The `dep:` links of the todo file as staged: for each id, the ids it
-/// waits for.
-pub(super) type Graph = HashMap<Vec<u8>, Vec<Vec<u8>>>;
+use crate::{
+    errs::{Clause, Fixed, FoundId, Msg, Name, Nr, Of, lossy},
+    todotxt::Line,
+};
 
 /// A dependent that a delete unlinked: where its line is now, and its
 /// text before the delete and after it.
@@ -28,23 +29,34 @@ pub struct Relink {
     pub after: Vec<u8>,
 }
 
-/// An own line that went in as a move.
+/// An own line that went in as a move, or as a copy.
 pub(super) struct Moved<'a> {
     /// Its id, or empty.
     pub(super) id: Vec<u8>,
+    /// The new id of a copy, which its dependents wait for instead.
+    pub(super) copy: Option<FoundId>,
     pub(super) relink: &'a [Relink],
 }
 
-/// Restores the dependents of the moved lines and says so.
+/// What the restores of one paste share: for each id that went in only as
+/// a copy, the copy's id.
+struct Shared {
+    copies: HashMap<Vec<u8>, FoundId>,
+}
+
+/// Restores the dependents of the pasted lines and says so.
 pub(super) fn relink(tx: &mut Tx, moved: &[Moved<'_>]) {
-    let mut graph = None;
+    let mut shared = Shared {
+        copies: copies_of(moved),
+    };
     let mut nrs = Vec::new();
+    let mut back = HashSet::new();
     let mut warns = Vec::new();
     for line in moved {
         for dependent in line.relink {
-            match tx.restore(&mut graph, &line.id, dependent) {
-                Ok(nr) if nrs.contains(&nr) => {}
-                Ok(nr) => nrs.push(nr),
+            match tx.restore(&mut shared, line, dependent) {
+                Ok(Some(nr)) if back.insert(nr.row()) => nrs.push(nr),
+                Ok(_) => {}
                 Err(warning) => warns.push(warning),
             }
         }
@@ -57,106 +69,95 @@ pub(super) fn relink(tx: &mut Tx, moved: &[Moved<'_>]) {
     }
 }
 
-/// The id of a line, or empty.
-fn id_text(raw: &[u8]) -> Vec<u8> {
-    Line::parse(raw).tags().id.map_or_default(<[u8]>::to_vec)
-}
-
-fn graph_of(tx: &Tx) -> Graph {
-    let mut graph = Graph::new();
-    for &i in tx.todo.order() {
-        let Some(row) = tx.todo.rows().get(i) else {
-            continue;
-        };
-        let line = Line::parse_shared(&row.raw);
-        let tags = line.tags();
-        if let Some(id) = tags.id {
-            let deps = tags.deps.into_iter().map(<[u8]>::to_vec);
-            graph.entry(id.to_vec()).or_default().extend(deps);
-        }
+/// For each id of `moved` that went in only as a copy, the copy's id.
+fn copies_of(moved: &[Moved<'_>]) -> HashMap<Vec<u8>, FoundId> {
+    let mut copies: HashMap<_, _> = (moved.iter())
+        .filter_map(|m| Some((m.id.clone(), m.copy.clone()?)))
+        .collect();
+    for line in moved.iter().filter(|m| m.copy.is_none()) {
+        copies.remove(&line.id);
     }
-    graph
+    copies
 }
 
 impl Tx {
-    /// Puts the dependent of `relink` back as it was: its number, or the
-    /// warning why not.
+    /// Puts the dependent of `relink` back as it was, each `dep:` it lost on
+    /// an id copied made one on the copy: its number, or the warning why
+    /// not. A copy's dependent that waits for the line's id again is left
+    /// as it is, unsaid; a loop a link closes is written, and the paste
+    /// says it with every loop it makes. A dependent several lines
+    /// unlinked is written once: each of its links holds it as the cut
+    /// found it, and gone, changed since and lost are of the dependent,
+    /// so its links agree; the first writes it with all of them back and
+    /// the rest find it written.
     fn restore(
         &mut self,
-        graph: &mut Option<Graph>,
-        id: &[u8],
+        shared: &mut Shared,
+        line: &Moved<'_>,
         relink: &Relink,
-    ) -> Result<Name, Msg> {
-        let text = lossy(id);
-        let Some(nr) = relink.nr else {
-            return gone(&text);
-        };
-        let changed =
-            |said: Msg| Err(said.with(Clause::Unrestored(text.clone())));
-        let landed = self.landing.as_ref().map_or_else(
-            || Some(nr.index()),
-            |landing| landing.line(Source::Todo, nr.index()),
-        );
-        let Some(index) = landed else {
-            return changed(Clause::DependentChanged(text.clone()).into());
-        };
-        let Some(row) = self
-            .todo
-            .rows()
-            .get(index)
-            .filter(|row| !Line::is_blank_text(&row.orig))
-        else {
-            return gone(&text);
-        };
+    ) -> Result<Option<Name>, Msg> {
+        let text = lossy(&line.id);
+        let gone = || Msg::from(Clause::DependentGone(text.clone()));
+        let index = self.dependent_of(relink, &text)?.ok_or_else(gone)?;
         let at = self.todo.line_ref(index);
-        let Ok(name) = self.written_name(at) else {
-            return gone(&text);
+        let position = self.todo.position(index);
+        let name = Self::named_at(at, position).map_err(|_| gone())?;
+        let row = &self.todo.rows()[index];
+        // whether it waits for `id` already: that link no cut took
+        let waits = |id: &[u8]| {
+            Line::parse_shared(&row.orig).deps().any(|dep| dep == id)
         };
-        let dependent = id_text(&relink.before);
-        if *row.raw == *relink.before {
-            return Ok(name);
+        if line.copy.is_some() && waits(&line.id) {
+            return Ok(None);
         }
-        if relink.lost || *row.orig != *relink.after {
-            return changed(name.of(Of::Fixed(Fixed::ChangedSince)));
+        let copy = |id: &[u8]| shared.copies.get(id).filter(|_| !waits(id));
+        let back = follow(copy, &Line::parse(&relink.before));
+        if back.as_ref().is_some_and(|b| *row.raw == *b.raw()) {
+            return Ok(Some(name));
         }
-        let graph = graph.get_or_insert_with(|| graph_of(self));
-        if closes_cycle(graph, id, &dependent) {
-            return Err(name.of(Of::WouldCloseCycle(text)));
-        }
-        if !dependent.is_empty() {
-            graph.entry(dependent).or_default().push(id.to_vec());
-        }
-        if let Some(row) = self.todo.rows_mut().get_mut(index) {
-            row.raw = share(&relink.before);
+        let unchanged = *row.orig == *relink.after;
+        let Some(back) = back.filter(|_| unchanged) else {
+            let said = name.of(Of::Fixed(Fixed::ChangedSince));
+            return Err(said.with(Clause::Unrestored(text)));
+        };
+        if let Some(row) = self.todo.row_mut(index) {
+            row.raw = back.shared();
             row.path = row.path.max(Path::Action);
         }
         self.side.push(at);
-        Ok(name)
+        Ok(Some(name))
     }
-}
 
-fn gone(id: &str) -> Result<Name, Msg> {
-    Err(Clause::DependentGone(id.to_owned()).into())
-}
-
-/// Whether `id` already waits for `dependent`, through any number of
-/// tasks: a link from `dependent` to `id` would close a loop.
-pub(super) fn closes_cycle(
-    graph: &Graph,
-    id: &[u8],
-    dependent: &[u8],
-) -> bool {
-    let mut seen: HashSet<&[u8]> = HashSet::new();
-    let mut stack: Vec<&[u8]> = vec![id];
-    while let Some(at) = stack.pop() {
-        if at == dependent {
-            return true;
+    /// The row the dependent of `relink` stands on, none when it is gone
+    /// (taken out, here or behind the action), or the warning that the
+    /// list lost it: moved, twinned or edited behind the action.
+    fn dependent_of(
+        &self,
+        relink: &Relink,
+        text: &str,
+    ) -> Result<Option<usize>, Msg> {
+        let lost = || {
+            let said = Msg::from(Clause::DependentChanged(text.to_owned()));
+            said.with(Clause::Unrestored(text.to_owned()))
+        };
+        if relink.lost {
+            return Err(lost());
         }
-        if !seen.insert(at) {
-            continue;
+        let index = match &self.landing {
+            Some(landing) => match landing.stand(relink.nr.map(Nr::index)) {
+                Stand::At(index) => index,
+                Stand::Gone => return Ok(None),
+                Stand::Lost => return Err(lost()),
+            },
+            None => match relink.nr {
+                Some(nr) => nr.index(),
+                None => return Ok(None),
+            },
+        };
+        let blank = |row: &Row| Line::is_blank_text(&row.orig);
+        if self.todo.rows().get(index).is_none_or(blank) {
+            return Ok(None);
         }
-        let next = graph.get(at).into_iter().flatten();
-        stack.extend(next.map(Vec::as_slice));
+        Ok(Some(index))
     }
-    false
 }

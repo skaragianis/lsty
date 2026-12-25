@@ -11,7 +11,7 @@ use lsty_cli::{Places, place_name};
 use lsty_core::{
     case::lower,
     errs::{self, Nr, Source},
-    list::{Snapshot, Task, TaskId},
+    list::{FoundId, Snapshot, Task, TaskId},
     query::{is_upper, split_sigil, write_name},
     todotxt::{FileLink, Kind, Line, sigil},
 };
@@ -36,8 +36,8 @@ const MORE_KEYS: [&str; 3] = ["started:", "ended:", "owner:"];
 struct Open {
     id: TaskId,
     nr: Nr,
-    /// The id the line has.
-    given: Option<String>,
+    /// The id that finds the task.
+    given: Option<FoundId>,
     text: String,
     lower: String,
     tail: String,
@@ -118,7 +118,7 @@ fn open_task(snap: &Snapshot, task: &Task, line: &Line, today: Today) -> Open {
     Open {
         id: task.task_id(),
         nr: task.nr(),
-        given: snap.id_of(task).map(errs::lossy),
+        given: snap.found_id(task),
         lower: lower(&text),
         tail: tail_of(task, line, &text, today),
         text,
@@ -271,18 +271,15 @@ impl Model {
                 let id = o.given.clone().or_else(|| {
                     let grant =
                         draft.comp.grants.iter().find(|g| g.is_of(o.nr));
-                    grant.map(|g| g.id().to_string())
+                    grant.map(|g| g.id().clone())
                 });
                 if id
                     .as_ref()
-                    .is_some_and(|id| waits.iter().any(|w| w == id.as_bytes()))
+                    .is_some_and(|id| waits.iter().any(|w| w == id.bytes()))
                 {
                     return None;
                 }
-                let put = id.map_or_else(
-                    || Put::NeedsId(o.id),
-                    |id| Put::Text(format!("dep:{id}")),
-                );
+                let put = id.map_or_else(|| Put::NeedsId(o.id), Put::Dep);
                 Some(Candidate {
                     label: self.snap.task(o.id).map_or_else(
                         || o.tail.clone(),

@@ -1,0 +1,54 @@
+size 40 12
+start
+keys jj
+fg fg
+bg bg
+frame frame
+-- config.toml --
+show_sidebar = false
+show_detail = false
+list_lines = 3
+-- todo.txt --
+Buy milk
+Fix the tap
+Draft the quarterly planning review for the whole finance team and send it round +work @phone
+(A) Call the plumber about the leak in the upstairs bathroom and ask for a quote +home
+-- fg --
+EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
+E.mm.......tttttttt....................E
+E.mm.......ttttttttttt.................E
+E.tt.......ttttttttttttttttttt.........E
+E..........ttttttttttttttttttttttt.....E
+E..........tttttttttttttttcccccctppppp.E
+E.mm...AAA.tttttttttttttttttttttttttt..E
+E..........tttttttttttttttttttt........E
+E..........ttttttttttttttttttttttppppp.E
+E......................................E
+EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
+NNN.mmmmmmmmmmmm..k.yyy.....NNNNN.mmmmm.
+-- bg --
+........................................
+........................................
+........................................
+.uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu.
+.uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu.
+.uuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuuu.
+........................................
+........................................
+........................................
+........................................
+........................................
+GGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGGG
+-- frame --
+┌[1]─"~/todo.txt"──────────────────────┐
+│  2       Buy milk                    │
+│  1       Fix the tap                 │
+│  3       Draft the quarterly         │
+│          planning review for the     │
+│          whole finance… @phone +work │
+│  1   (A) Call the plumber about the  │
+│          leak in the upstairs        │
+│          bathroom and ask for… +home │
+│                                      │
+└──────────────────────────────────────┘
+ N  sort(manual)  n new      3|4  9.9.9

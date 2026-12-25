@@ -1,5 +1,6 @@
-//! The tasks list when a task may take more than one row: how many rows
-//! each task takes, what the later rows show, and which tasks are in view.
+//! The tasks list when a task may take more than one screen line: how many
+//! screen lines each task takes, what the later lines show, and which tasks
+//! are in view.
 
 use std::rc::Rc;
 
@@ -21,13 +22,13 @@ use crate::{
 /// when there is no number column.
 pub(crate) const INDENT: usize = 2;
 
-/// How the tasks of the list fall on rows.
+/// How the tasks of the list fall on screen lines.
 pub(crate) struct Tall<'a> {
     model: &'a Model,
-    /// The cells before the text on the later rows.
+    /// The cells before the text on the later lines.
     pub(crate) lead: usize,
-    /// The width of the text on the first row and on the later rows, and
-    /// the most rows a task takes.
+    /// The width of the text on the first line and on the later lines, and
+    /// the most lines a task takes.
     shape: Shape,
 }
 
@@ -76,12 +77,12 @@ impl Stack<'_> {
 }
 
 impl Model {
-    /// How the tasks fall on rows, when one may take more than one.
+    /// How the tasks fall on screen lines, when one may take more than one.
     fn tall(&self) -> Option<Tall<'_>> {
-        (self.list_rows() > 1 && !self.rows.is_empty()).then(|| self.spread())
+        (self.list_lines() > 1 && !self.rows.is_empty()).then(|| self.spread())
     }
 
-    /// How the tasks would fall on rows.
+    /// How the tasks would fall on screen lines.
     pub(crate) fn spread(&self) -> Tall<'_> {
         let w = usize::from(self.panes(self.dims()).list.width);
         let layout: Layout = self.list_layout(w);
@@ -94,7 +95,7 @@ impl Model {
             shape: Shape {
                 first: layout.text,
                 later: layout.text.saturating_sub(indent),
-                rows: self.list_rows(),
+                lines: self.list_lines(),
             },
         }
     }
@@ -157,7 +158,7 @@ impl Model {
 }
 
 impl Tall<'_> {
-    /// The rows task `i` takes, 1 when there is no such task.
+    /// The screen lines task `i` takes, 1 when there is no such task.
     pub(crate) fn height(&self, i: usize) -> usize {
         let Some(row) = self.model.rows.get(i) else {
             return 1;
@@ -195,18 +196,18 @@ impl Tall<'_> {
         spans
     }
 
-    /// The rows the longest task needs for its whole text, counted up to
-    /// the rows of the pane.
+    /// The screen lines the longest task needs for its whole text, counted up
+    /// to the lines of the pane.
     pub(crate) fn most(&self) -> usize {
         // none are counted after a task that reaches them
         let cap = Shape {
-            rows: self.model.pane_rows().max(1),
+            lines: self.model.pane_rows().max(1),
             ..self.shape
         };
         let mut most = 1;
         for (i, row) in self.model.rows.iter().enumerate() {
             most = most.max(self.need(i, row, cap));
-            if most == cap.rows {
+            if most == cap.lines {
                 break;
             }
         }
@@ -260,7 +261,7 @@ pub(crate) fn lay_out(
 ) -> Vec<Vec<Span<'static>>> {
     let spans = text_spans(line, paint, inline);
     let base = paint.0;
-    let Shape { rows, .. } = shape;
+    let Shape { lines: most, .. } = shape;
     let row = move |r| shape.row(r);
     // the spans that start by the cell after the cells the rows hold lay out
     // the rows as the whole text
@@ -272,7 +273,7 @@ pub(crate) fn lay_out(
     });
     let text = &spans[..held.count()];
     let lines = wrap_words(text, row);
-    if lines.len() <= rows {
+    if lines.len() <= most {
         // a grapheme wider than its row is the only way a row is too wide
         let fit_row = |(r, line)| fit(line, row(r));
         return lines.into_iter().enumerate().map(fit_row).collect();
@@ -287,16 +288,16 @@ pub(crate) fn lay_out(
     // all are shown whole when the last ends before the last two cells
     // of the last row, one for a space and one for the ellipsis
     let edge = |r| {
-        if r + 1 < rows {
+        if r + 1 < most {
             row(r)
         } else {
             row(r).saturating_sub(2)
         }
     };
     let last = (0..spans.len()).rev().find(|&n| is_tag(&kinds, n));
-    let whole = |n| wrap_words(&spans[..=n], edge).len() <= rows;
+    let whole = |n| wrap_words(&spans[..=n], edge).len() <= most;
     if last.is_none_or(|n| n < text.len() && whole(n)) {
-        return clip(lines, rows, row(rows - 1), &space);
+        return clip(lines, most, row(most - 1), &space);
     }
     with_tags(&spans, &kinds, shape, &space)
 }
@@ -317,7 +318,7 @@ fn with_tags(
     shape: Shape,
     space: &Span<'static>,
 ) -> Vec<Vec<Span<'static>>> {
-    let Shape { rows, .. } = shape;
+    let Shape { lines: most, .. } = shape;
     let row = move |r| shape.row(r);
     let room = shape.room();
     let ends: Vec<usize> = spans
@@ -359,9 +360,9 @@ fn with_tags(
         .flat_map(|n| (ends[n] - spans[n].cells() + 1..=ends[n]).rev())
         .skip_while(|&c| need(c) > room)
         .map(|c| wrap_words(&build(c), row))
-        .find(|lines| lines.len() <= rows)
+        .find(|lines| lines.len() <= most)
         .unwrap_or_else(|| {
-            clip(wrap_words(&build(0), row), rows, row(rows - 1), space)
+            clip(wrap_words(&build(0), row), most, row(most - 1), space)
         })
 }
 

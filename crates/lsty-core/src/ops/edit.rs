@@ -10,8 +10,9 @@ use super::{
     result::Outcome,
     rules::edit_line,
     run::run,
-    staged::Path,
-    tx::{Picked, Tx, closed, run_hint},
+    step::step_of,
+    text::write_typed,
+    tx::{Picked, Tx, closed},
 };
 use crate::{
     errs::{After, Code, Error, Fixed, Msg, Name, Of, Result, Source, Verb},
@@ -70,8 +71,9 @@ pub fn prepare_edit(
     let handle = target.handle();
     if task.source() == Source::Done {
         let name = snap.name(task, handle);
-        let typed = name.clone().typed(target.reference());
-        let hint = run_hint(Verb::Reopen, [typed.alone()], After::First);
+        let typed = target.naming(name.clone());
+        let want = (Verb::Reopen, After::First);
+        let hint = step_of((snap, actor), want, (typed, task), None);
         return Err(closed(snap, task, name, hint));
     }
     check_task_claim(snap, actor, task, &handle, opts)?;
@@ -138,7 +140,7 @@ pub fn edit(
             mode: ClaimMode::Guarded,
             opts,
         };
-        tx.guarded(guard, id, |tx| edit_task(tx, env, id, text))
+        tx.guarded(guard, id, |tx| write_typed(tx, env, id, text.clone()))
     })
 }
 
@@ -164,22 +166,4 @@ fn followed(tx: &mut Tx, plan: &EditPlan) -> Result<TaskId> {
 fn conflict(plan: &EditPlan) -> Error {
     let said = plan.name.clone().of(Of::Fixed(Fixed::EditedMeanwhile));
     Error::new(Code::EditConflict, said)
-}
-
-fn edit_task(
-    tx: &mut Tx,
-    env: &Env<'_>,
-    id: TaskId,
-    raw: Vec<u8>,
-) -> Result<()> {
-    let old = tx.line_of(id)?.clone();
-    let name = tx.name(id);
-    if raw == old.raw() {
-        tx.say(name.of(Of::Fixed(Fixed::Unchanged)));
-        return Ok(());
-    }
-    let new = tx.set_edited_on(env, id, &Line::parse(raw), Path::Typed)?;
-    tx.did(name.clone().of(Of::Line(new.raw().to_vec())));
-    tx.say_repeats(&name, &old, &new);
-    Ok(())
 }

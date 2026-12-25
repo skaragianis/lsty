@@ -2,14 +2,13 @@
 //! a task.
 
 use super::{
-    add::{backdated, own_priority},
     claim::{ClaimMode, Guard},
     env::Env,
-    lifecycle::ClaimOpts,
+    lifecycle::{ClaimOpts, hollowed},
     newline::refuse_break,
     refs::Target,
     result::Outcome,
-    rules::edit_text,
+    rules::{edit_text, needs_text},
     run::run,
     staged::Path,
     tokens::first_of_key,
@@ -19,8 +18,8 @@ use crate::{
     errs::{Code, Error, Fixed, Of, Piece, Result, Usage},
     list::TaskId,
     todotxt::{
-        Kind, Line, Parts, Priority, TokenView, build, inside_span,
-        is_claim_key, is_gap, trim, trim_range,
+        Kind, Line, Parts, Priority, TokenView, exact, inside_span,
+        is_claim_key, is_gap, trim, trim_range, typed_parts,
     },
 };
 
@@ -28,70 +27,96 @@ use crate::{
 /// of them needs no space before it.
 const SENTENCE_MARKS: [u8; 4] = *b",.:;";
 
-/// Makes the new raw line from the old line and the typed text.
-type Builder = fn(&Line, &[u8]) -> Vec<u8>;
-
 /// Adds `text` at the end of each target.
 ///
 /// # Errors
 ///
-/// A usage error for empty text, `invalid_value` for a bad text, and
-/// whatever the rules refuse. Nothing is written then.
+/// A usage error for empty text, `invalid_value` for a bad text, `wrong_state`
+/// for a text that makes a word of the line a stamp, and whatever the rules
+/// refuse. Nothing is written then.
 pub fn append(
     env: &Env<'_>,
     targets: &[Target],
     text: &str,
 ) -> Result<Outcome> {
-    typed(env, "append", targets, text, appended)
+    let text = edit_text(text, "append", env.clock.today())?;
+    run(env, "append", false, |tx| {
+        tx.each_edit(targets, &env.actor, |tx, id| {
+            let old = tx.line_of(id)?;
+            let raw = appended(old, text.as_bytes());
+            if turns_to_stamps(old, &raw) {
+                return Err(tx.stamp_word_refusal(id));
+            }
+            write_typed(tx, env, id, raw)
+        })
+    })
 }
 
-/// Puts `text` at the beginning of each target, after its priority and
-/// dates.
+/// Puts `text` at the beginning of each target. The done mark, priority
+/// and dates it starts with are read as [`replace`] reads them, and its
+/// words go before the old ones.
 ///
 /// # Errors
 ///
-/// As [`append`].
+/// As [`append`]; also `wrong_state` for a text whose words would read
+/// back as stamps.
 pub fn prepend(
     env: &Env<'_>,
     targets: &[Target],
     text: &str,
 ) -> Result<Outcome> {
-    typed(env, "prepend", targets, text, prepended)
-}
-
-fn typed(
-    env: &Env<'_>,
-    action: &str,
-    targets: &[Target],
-    text: &str,
-    build: Builder,
-) -> Result<Outcome> {
-    let text = edit_text(text, action, env.clock.today())?;
-    run(env, action, false, |tx| {
+    let text = edit_text(text, "prepend", env.clock.today())?;
+    let typed = typed_parts(text.as_bytes());
+    run(env, "prepend", false, |tx| {
         tx.each_edit(targets, &env.actor, |tx, id| {
-            type_into(tx, env, id, build, text.as_bytes())
+            let old = tx.line_of(id)?;
+            let words = [typed.description, b" ", old.description()];
+            let raw = restamped(old, &typed, trim(&words.concat()))
+                .ok_or_else(|| tx.stamp_word_refusal(id))?;
+            write_typed(tx, env, id, raw)
         })
     })
 }
 
-fn type_into(
+/// Writes `raw` as the typed new line of task `id`, or says it is
+/// unchanged.
+pub(super) fn write_typed(
     tx: &mut Tx,
     env: &Env<'_>,
     id: TaskId,
-    build: Builder,
-    typed: &[u8],
+    raw: Vec<u8>,
 ) -> Result<()> {
     let old = tx.line_of(id)?.clone();
     let name = tx.name(id);
-    let new = tx.set_edited_on(
-        env,
-        id,
-        &Line::parse(build(&old, typed)),
-        Path::Typed,
-    )?;
+    if raw == old.raw() {
+        tx.say(name.of(Of::Fixed(Fixed::Unchanged)));
+        return Ok(());
+    }
+    let new = tx.set_edited_on(env, id, Line::parse(raw), Path::Typed)?;
     tx.did(name.clone().of(Of::Line(new.raw().to_vec())));
     tx.say_repeats(&name, &old, &new);
     Ok(())
+}
+
+/// Whether `raw` (`old` with a text appended) is refused: `old` held its
+/// one word and the line now reads it as a stamp, so it holds less. A line
+/// of more words keeps one, so it is not parsed; a line with no word (a
+/// date alone) has none to lose, so a text added to it is written.
+fn turns_to_stamps(old: &Line, raw: &[u8]) -> bool {
+    if !lone_word(old) {
+        return false;
+    }
+    let new = Line::parse(raw);
+    hollowed(old, &new) && !old.same_stamps(&new)
+}
+
+/// Whether the line has one plain word at most: the only line an appended
+/// text can leave with none, when that word reads back as a stamp.
+fn lone_word(line: &Line) -> bool {
+    line.tokens()
+        .filter(|t| t.kind == Kind::Word)
+        .nth(1)
+        .is_none()
 }
 
 /// The text goes after the line, or before the `id:` that ends it, which
@@ -101,20 +126,22 @@ fn appended(line: &Line, text: &[u8]) -> Vec<u8> {
     line.splice(text, !glued, true)
 }
 
-fn prepended(line: &Line, text: &[u8]) -> Vec<u8> {
-    let joined = [text, b" ", line.description()].concat();
-    [line.head(), trim(&joined)].concat()
-}
-
-/// Gives each target the new text; a date in front of it is the new
-/// creation date, or the completion date of a done task that has none.
-/// The done mark, the dates the text does not give, the claim, the id and
-/// a done task's priority are kept.
+/// Gives each target the new text.
+///
+/// The text is read once: the done mark, priority and dates it starts
+/// with, in the grammar of a line, are its stamps, and a text of stamps
+/// alone is refused. Each stamp the text gives replaces the task's own and
+/// each it does not give is kept; on a done task with no completion date,
+/// a lone date is its completion date. The claim, the id and a done
+/// task's priority are kept. A line whose words would read back as other
+/// stamps is not written.
 ///
 /// # Errors
 ///
-/// As [`append`]; also `wrong_state` for a text that changes the done
-/// mark or the id, and
+/// As [`append`], and a usage error for a text of stamps alone; also
+/// `wrong_state` for a text that changes the done mark or the id, or
+/// whose words would read back as stamps, or that leaves the task with tags
+/// alone, and
 /// `claimed` for an agent on another actor's claim without `takeover`.
 pub fn replace(
     env: &Env<'_>,
@@ -123,6 +150,10 @@ pub fn replace(
     opts: ClaimOpts,
 ) -> Result<Outcome> {
     let text = edit_text(text, "replace", env.clock.today())?;
+    let typed = typed_parts(text.as_bytes());
+    if typed.description.is_empty() {
+        return Err(needs_text("replace"));
+    }
     run(env, "replace", false, |tx| {
         let guard = Guard {
             actor: &env.actor,
@@ -130,45 +161,47 @@ pub fn replace(
             opts,
         };
         tx.each_guarded(targets, guard, |tx, id| {
-            replace_task(tx, env, id, &text)
+            let old = tx.line_of(id)?;
+            let raw = replaced(old, &typed)
+                .ok_or_else(|| tx.stamp_word_refusal(id))?;
+            write_typed(tx, env, id, raw)
         })
     })
 }
 
-fn replace_task(
-    tx: &mut Tx,
-    env: &Env<'_>,
-    id: TaskId,
-    text: &str,
-) -> Result<()> {
-    let old = tx.line_of(id)?.clone();
-    let name = tx.name(id);
-    let raw = replacement(&old, text);
-    if raw == old.raw() {
-        tx.say(name.of(Of::Fixed(Fixed::Unchanged)));
-        return Ok(());
-    }
-    let new = tx.set_edited_on(env, id, &Line::parse(raw), Path::Typed)?;
-    tx.did(name.clone().of(Of::Line(new.raw().to_vec())));
-    tx.say_repeats(&name, &old, &new);
-    Ok(())
+/// `old` with the stamps and the words of `typed`, and the tokens of
+/// `old` it keeps.
+fn replaced(old: &Line, typed: &Parts<'_>) -> Option<Vec<u8>> {
+    let body = Line::parse(typed.description);
+    restamped(
+        old,
+        typed,
+        &[typed.description, &kept_tokens(old, &body)].concat(),
+    )
 }
 
-fn replacement(old: &Line, text: &str) -> Vec<u8> {
-    let (own, body) = own_priority(text);
-    let dated = backdated(body).map(Line::parse);
-    let priority = kept_priority(old, own);
-    let mut description = dated
-        .as_ref()
-        .map_or(body.as_bytes(), Line::description)
-        .to_vec();
-    description.extend(kept_tokens(old, &Line::parse(body)));
-    build(&Parts {
-        done: old.is_done(),
-        priority,
-        completed: old.parts().completed,
-        created: dated.as_ref().unwrap_or(old).parts().created,
-        description: &description,
+/// `old` with the stamps of `typed` and `description`: each stamp typed
+/// replaces the old one, the done mark is either's, and a done line with
+/// no completion date takes the creation date as one. `None` when the line
+/// would not read back with these stamps.
+fn restamped(
+    old: &Line,
+    typed: &Parts<'_>,
+    description: &[u8],
+) -> Option<Vec<u8>> {
+    let own = old.parts();
+    let done = typed.done || own.done;
+    let mut completed = typed.completed.or(own.completed);
+    let mut created = typed.created.or(own.created);
+    if done && completed.is_none() {
+        completed = created.take();
+    }
+    exact(&Parts {
+        done,
+        priority: kept_priority(old, typed.priority),
+        completed,
+        created,
+        description,
     })
 }
 
@@ -211,7 +244,8 @@ fn kept_tokens(old: &Line, next: &Line) -> Vec<u8> {
 /// # Errors
 ///
 /// A usage error for an empty term, `invalid_value` for a term with a
-/// line break, and whatever the rules refuse.
+/// line break, and whatever the rules refuse: `wrong_state` for a task left
+/// with tags alone.
 pub fn del_term(
     env: &Env<'_>,
     targets: &[Target],
@@ -255,7 +289,7 @@ fn delete_term(
     if !line.same_stamps(&edited) {
         return Err(tx.stamp_word_refusal(id));
     }
-    let new = tx.set_edited(env, id, &edited)?;
+    let new = tx.set_edited(env, id, edited)?;
     tx.did(name.of(Of::Line(new.raw().to_vec())));
     Ok(())
 }

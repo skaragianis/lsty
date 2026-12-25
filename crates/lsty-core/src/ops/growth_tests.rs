@@ -1,10 +1,66 @@
 //! What a write or a read costs, held as the lines grow.
 
 use super::{
-    ClaimOpts, del, dep,
-    test_util::{Counted, counted, folder, grows_linearly},
-    undo_apply_tests::{target, undo_it},
+    Actor, AddParams, ClaimOpts, DoOpts, Outcome, Placement, Target, Toggle,
+    add, append, archive_named,
+    claim::ByRow,
+    del, dep,
+    env::Env,
+    finish, id, parse_refs, reorder,
+    staged::LineRef,
+    start,
+    test_util::{Counted, Dir, counted, folder, grows_linearly, snapshot},
+    tx::Tx,
+    undep,
+    undo_apply_tests::{outside, target, undo_it},
 };
+use crate::{
+    errs::{Msg, Of, Result, Source},
+    todotxt::Line,
+};
+
+/// What is counted when `n` lines of each kind
+/// share one: `P id:p`, `n` tasks waiting for it, `n` todo lines of `id:t`
+/// that wait for it too, and `n` done copies of `id:p`; and `n` ids each on
+/// a todo line and a done one. The list is read as `ls --json` reads it,
+/// with its warnings, then the `t` lines are deleted, another writer adds a
+/// line, and they are put back, their ids checked.
+fn looked_at(n: usize) -> Counted {
+    let todo: Vec<String> = (0..n)
+        .map(|i| format!("W{i} dep:p id:w{i}"))
+        .chain((0..n).map(|i| format!("T{i} dep:p id:t")))
+        .chain((0..n).map(|i| format!("S{i} id:s{i}")))
+        .collect();
+    let todo = format!("P id:p\n{}\n", todo.join("\n"));
+    let done: Vec<String> = (0..n)
+        .map(|i| format!("x 2026-09-01 D{i} id:p"))
+        .chain((0..n).map(|i| format!("x 2026-09-01 S{i} id:s{i}")))
+        .collect();
+    let done = done.join("\n") + "\n";
+    let dir = folder(&todo, Some(&done));
+    counted(|| {
+        let snap = snapshot(&dir, todo.as_bytes(), done.as_bytes());
+        let tasks = snap.tasks().iter();
+        let found =
+            tasks.clone().filter(|t| snap.found_id(t).is_some()).count();
+        let warned = snap.warnings_for(tasks.clone()).count();
+        let blockers = tasks.flat_map(|t| snap.blockers_of(t));
+        let named: Vec<_> = blockers.map(|b| snap.ref_of(b).id).collect();
+        // P, each W and each todo S are found by their ids; each W and T waits
+        // for P; p is in both files and on n done lines, t on n lines, each s
+        // in both files.
+        assert_eq!((found, warned, named.len()), (2 * n + 1, n + 3, 2 * n));
+        assert!(named.iter().all(|id| id.as_deref() == Some("p")));
+        let t: Vec<String> =
+            (n + 2..2 * n + 2).map(|nr| nr.to_string()).collect();
+        let opts = ClaimOpts::default();
+        let mut gone =
+            del(&dir.env(), &target(&t.join(",")), opts).expect("del");
+        outside(&dir, &(dir.todo() + "Z\n"), "");
+        undo_it(&dir.env(), &gone.take_undo().expect("record")).expect("undo");
+        assert_eq!(dir.todo(), todo + "Z\n");
+    })
+}
 
 /// A chain of `n` tasks, each `dep` on the one before, all deleted and put
 /// back by an undo: each link comes back, and each is asked whether it
@@ -86,9 +142,14 @@ fn fan_beside_a_chain(n: usize) -> Counted {
     // the one held last, past the first 64 for the larger
     let pres = numbers(2..=n + 1) + ",1";
     let waiting = numbers(2 * n + 3..=3 * n + 2);
-    counted(|| {
+    let counts = counted(|| {
         dep(&dir.env(), &target(&waiting), &target(&pres), None).expect("dep");
-    })
+    });
+    // The links written grow with both, and each looks up its id.
+    Counted {
+        looked: 0,
+        ..counts
+    }
 }
 
 /// `X`, which waits for the `n` tasks `t0` on.
@@ -150,6 +211,84 @@ fn refused_past_a_held_task(n: usize) -> Counted {
     })
 }
 
+/// `n` tasks that share `ids` in turn, all deleted, `recorded` for an undo
+/// or not: the record of what an undo gives back asks which files held the
+/// id of each.
+fn shared_ids_deleted(n: usize, ids: &[&str], recorded: bool) -> Counted {
+    let each = ids.iter().cycle().take(n).enumerate();
+    let each = each.map(|(i, id)| format!("T{i} id:{id}\n"));
+    let dir = folder(each.collect::<String>(), Some("x D id:d\n"));
+    let mut env = dir.env();
+    env.record_undo = recorded;
+    let all = target(&numbers(1..=n));
+    counted(|| {
+        let gone = del(&env, &all, ClaimOpts::default());
+        let rec = gone.expect("del").take_undo();
+        let files = rec.iter().flat_map(|rec| &rec.files);
+        let kept = files.map(|f| f.elsewhere.len()).sum::<usize>();
+        assert_eq!(kept, 0, "lines of a file that held no such id");
+    })
+}
+
+/// The allocation calls that a start refused for `n` blockers makes for an
+/// agent, who reads each by its id, past those for a person, who reads its
+/// number.
+fn blockers_named_to_an_agent(n: usize) -> usize {
+    let each = (1..=n).map(|i| format!("B{i} id:b{i}\n"));
+    let deps = (1..=n).map(|i| format!(" dep:b{i}"));
+    let todo = each.chain(["W".to_owned()]).chain(deps).collect::<String>();
+    let dir = folder(todo + "\n", None);
+    let calls = |actor| {
+        let env = Env { actor, ..dir.env() };
+        let waits = target(&(n + 1).to_string());
+        let refused = || {
+            start(&env, &waits, ClaimOpts::default()).expect_err("blocked");
+        };
+        counted(refused).calls
+    };
+    let agent = calls(Actor::named("agent1").expect("actor"));
+    usize::try_from(agent.abs_diff(calls(Actor::Human))).expect("count")
+}
+
+/// The allocation calls made asking `n` rows whether a message says their
+/// line, when one message says another line and one says none.
+fn lines_no_message_says(n: usize) -> usize {
+    let each = (0..=n).map(|i| format!("T{i} dep:r\n"));
+    let todo = each.collect::<String>();
+    let dir = folder(&todo, None);
+    let mut tx = Tx::new(snapshot(&dir, todo.as_bytes(), b""), false);
+    let at = |index| LineRef {
+        source: Source::Todo,
+        index,
+    };
+    let other = Of::Line(b"T0 dep:r".to_vec());
+    tx.say(tx.row_name(at(0)).of(other));
+    tx.messages.push(Msg::default());
+    let said = ByRow::of(&tx.messages);
+    let line = |text: String| Line::parse(text.as_bytes());
+    let calls = (1..=n).map(|i| {
+        let (line, now) = (line(format!("T{i} dep:r")), line(format!("T{i}")));
+        counted(|| tx.restate((&said, at(i)), &line, &now)).calls
+    });
+    usize::try_from(calls.sum::<u64>()).expect("count")
+}
+
+/// The allocation calls made referring to `n` tasks by their ids, past one
+/// for each.
+fn tasks_referred_to(n: usize) -> usize {
+    let todo = chain(n);
+    let dir = folder(&todo, None);
+    let snap = snapshot(&dir, todo.as_bytes(), b"");
+    let refer = || {
+        for task in snap.tasks() {
+            assert!(snap.ref_of(task).id.is_some());
+        }
+    };
+    refer(); // what the first look for an id builds is not each task's
+    let calls = usize::try_from(counted(refer).calls).expect("count");
+    calls.saturating_sub(n)
+}
+
 /// `n` tasks in a chain: each has an id and waits for the one before.
 fn chain(n: usize) -> String {
     let each = |i: usize| match i {
@@ -159,9 +298,185 @@ fn chain(n: usize) -> String {
     (0..n).map(each).collect()
 }
 
+/// The line numbers `range`, as `refs` read them.
+fn nrs(range: std::ops::RangeInclusive<usize>) -> String {
+    range.map(|i| i.to_string()).collect::<Vec<_>>().join(",")
+}
+
 /// `n` tasks without links.
 fn plain(n: usize) -> String {
     "P\n".repeat(n)
+}
+
+/// Every task an id, every tenth repeating the one before, three in five
+/// waiting for the one before, the first claimed; read as `ls --json`
+/// reads a list.
+fn repeating(n: usize) -> Counted {
+    let id = |i: usize| if i % 10 == 9 { i - 1 } else { i };
+    let each = |i: usize| {
+        let dep = (i % 5 < 3 && i > 0).then(|| format!(" dep:r{}", id(i - 1)));
+        let dep = dep.unwrap_or_default();
+        let claim = match i {
+            0 => " started:2026-09-29T0800Z owner:agent2",
+            _ => "",
+        };
+        format!("R{i} id:r{}{dep}{claim}\n", id(i))
+    };
+    let todo: String = (0..n).map(each).collect();
+    let dir = folder(&todo, None);
+    counted(|| {
+        let snap = snapshot(&dir, todo.as_bytes(), b"");
+        let tasks = snap.tasks().iter();
+        let found = tasks.clone().filter(|t| snap.found_id(t).is_some());
+        let warned = snap.warnings_for(tasks).count();
+        assert!(found.count() > 0 && warned > 0);
+    })
+}
+
+/// `n` lines added to a file of `n` plain tasks, with a done file of `4 * n`
+/// lines (which the add fills too).
+fn added(n: usize) -> Counted {
+    let done = "x 2026-09-01 D\n".repeat(4 * n);
+    let dir = folder(plain(n), Some(&done));
+    let texts = (0..n).map(|i| format!("N{i}")).collect();
+    let params = AddParams {
+        texts,
+        ..AddParams::default()
+    };
+    counted(|| {
+        add(&dir.env(), &params).expect("add");
+    })
+}
+
+/// The second half of `n` tasks moved to the top.
+fn second_half_moved(n: usize) -> Counted {
+    // each line its own: a move of twins leaves the same bytes
+    let each = |i: usize| format!("T{i}\n");
+    let dir = folder((0..2 * n).map(each).collect::<String>(), None);
+    let half = parse_refs(&nrs(n + 1..=2 * n)).expect("refs");
+    counted(|| {
+        reorder(&dir.env(), &half, &Placement::Position(1)).expect("mv");
+    })
+}
+
+/// `n` recurring tasks done, each spawning the next.
+fn recurring_done(n: usize) -> Counted {
+    let each = |i: usize| format!("R{i} due:2026-10-10 rec:1w\n");
+    let dir = folder((0..n).map(each).collect::<String>(), None);
+    let all = parse_refs(&nrs(1..=n)).expect("refs");
+    counted(|| {
+        finish(&dir.env(), &all, DoOpts::default()).expect("do");
+    })
+}
+
+/// `P id:p` and `n` plain tasks each given a `dep:` on it by `append`.
+fn deps_appended(n: usize) -> Counted {
+    let dir = folder(format!("P id:p\n{}", plain(n)), None);
+    let waiting = parse_refs(&nrs(2..=n + 1)).expect("refs");
+    counted(|| {
+        append(&dir.env(), &waiting, "dep:p").expect("append");
+    })
+}
+
+/// `n` lines that wait for `P id:p` added.
+fn deps_added(n: usize) -> Counted {
+    let dir = folder("P id:p\n", None);
+    let params = AddParams {
+        texts: (0..n).map(|i| format!("N{i} dep:p")).collect(),
+        ..AddParams::default()
+    };
+    counted(|| {
+        add(&dir.env(), &params).expect("add");
+    })
+}
+
+/// `n` lines keyed by an id added if absent to the `n` tasks that hold the
+/// keys, each found by its key, the last first.
+fn keyed_if_absent(n: usize) -> Counted {
+    let each = |i: usize| format!("T{i} id:k{i}\n");
+    let dir = folder((0..n).rev().map(each).collect::<String>(), None);
+    let params = AddParams {
+        texts: (0..n).map(|i| format!("K{i} id:k{i}")).collect(),
+        if_absent: true,
+        ..AddParams::default()
+    };
+    counted(|| {
+        add(&dir.env(), &params).expect("add");
+    })
+}
+
+/// `n` tasks that wait for `P id:p` no longer do.
+fn undep_of_many(n: usize) -> Counted {
+    let waiting = (0..n).map(|i| format!("W{i} dep:p\n"));
+    let dir = folder(format!("P id:p\n{}", waiting.collect::<String>()), None);
+    let waiting = parse_refs(&nrs(2..=n + 1)).expect("refs");
+    counted(|| {
+        undep(&dir.env(), &waiting, &target("1")).expect("undep");
+    })
+}
+
+/// `n` lines that all carry `id:t` each given an id of its own.
+fn ids_of_twins(n: usize) -> Counted {
+    let each = |i: usize| format!("T{i} id:t\n");
+    let dir = folder((0..n).map(each).collect::<String>(), None);
+    let all = parse_refs(&nrs(1..=n)).expect("refs");
+    counted(|| {
+        id(&dir.env(), &all, None).expect("id");
+    })
+}
+
+/// `n` lines that share an id, each followed by a line without one, all
+/// given ids by one write.
+fn ids_between_twins(n: usize) -> Counted {
+    let each = |i: usize| format!("A{i} id:t{i}\nB{i} id:t{i}\nP{i}\n");
+    let dir = folder((0..n).map(each).collect::<String>(), None);
+    let all = parse_refs(&nrs(1..=3 * n)).expect("refs");
+    counted(|| {
+        id(&dir.env(), &all, None).expect("id");
+    })
+}
+
+/// `n` pairs of lines that share an id, each pair waiting for the one
+/// before, the first line of each given an id of its own.
+fn ids_of_chained_twins(n: usize) -> Counted {
+    let each = |i: usize| {
+        let dep = if i > 0 {
+            format!(" dep:t{}", i - 1)
+        } else {
+            String::new()
+        };
+        format!("A{i} id:t{i}{dep}\nB{i} id:t{i}{dep}\n")
+    };
+    let dir = folder((0..n).map(each).collect::<String>(), None);
+    let firsts: Vec<String> =
+        (0..n).map(|i| (2 * i + 1).to_string()).collect();
+    let firsts = target(&firsts.join(","));
+    counted(|| {
+        id(&dir.env(), &firsts, None).expect("id");
+    })
+}
+
+/// `n` tasks, each with an id of its own, all ended by one write `end`:
+/// each id it took off is asked whether a line still carries it.
+fn ended_with_ids(
+    n: usize,
+    end: impl Fn(&Env<'_>, &[Target]) -> Result<Outcome>,
+) -> Counted {
+    let each = |i: usize| format!("T{i} id:k{i}\n");
+    let dir = folder((0..n).map(each).collect::<String>(), None);
+    let all = target(&nrs(1..=n));
+    counted(|| {
+        end(&dir.env(), &all).expect("end");
+    })
+}
+
+/// `n` tasks with ids done, kept in the todo file or archived.
+fn done_with_ids(n: usize, archive: Toggle) -> Counted {
+    let opts = DoOpts {
+        archive,
+        ..DoOpts::default()
+    };
+    ended_with_ids(n, |env, all| finish(env, all, opts))
 }
 
 /// A name and what a write or read of `n` lines counts.
@@ -170,10 +485,15 @@ type Growth = (&'static str, fn(usize) -> Counted);
 /// A name and one count of a write of `n` lines.
 type Flat = (&'static str, fn(usize) -> usize);
 
-/// The writes whose cost each count holds: a loop is looked for in the
-/// class of a link, not in the list.
+/// The writes and reads whose cost each count holds: each lookup of an id
+/// in a built list or a write costs the same however many lines share it,
+/// and a loop is looked for in the class of a link, not in the list.
 const GROWTH_ROWS: &[Growth] = &[
+    ("one id on many lines", looked_at),
     ("a chain deleted and undone", chain_undone),
+    ("tasks sharing two ids deleted", |n| {
+        shared_ids_deleted(n, &["a", "b"], true)
+    }),
     ("tasks depending on the end of a chain", chain_depended_on),
     ("tasks holding a dep beside a chain", held_beside_a_chain),
     (
@@ -184,11 +504,40 @@ const GROWTH_ROWS: &[Growth] = &[
         "tasks holding one of many beside a chain",
         fan_beside_a_chain,
     ),
+    // four times the size: a tenth of the tasks repeat an id
+    ("ids repeated along dependencies", |n| repeating(4 * n)),
+    ("lines added with a done file", added),
+    ("the second half moved to the top", second_half_moved),
+    ("recurring tasks done", recurring_done),
+    ("dep: appended to many", deps_appended),
+    ("lines with a dep: added", deps_added),
+    ("keyed lines added if absent", keyed_if_absent),
+    ("undep of many on one", undep_of_many),
+    ("ids given to chained twins", ids_of_chained_twins),
+    ("ids given to plain lines between twins", ids_between_twins),
+    ("many with ids removed", |n| {
+        ended_with_ids(n, |env, all| del(env, all, ClaimOpts::default()))
+    }),
+    ("many with ids done", |n| done_with_ids(n, Toggle::Off)),
+    ("many with ids done and archived", |n| {
+        done_with_ids(n, Toggle::On)
+    }),
 ];
+
+/// The writes whose passes over a file are held to grow with the lines,
+/// where the ids they look at are not: each search of the id index looks
+/// at as many ids as the count of the lines of one id has bits.
+const LINEAR_ROWS: &[Flat] =
+    &[("ids given to lines that share one: scanned", |n| {
+        ids_of_twins(n).scanned
+    })];
 
 /// The writes that count the same however many lines there are: the tasks
 /// a class search enters, of one that asks about links reaching one task
-/// and of one that asks once; the tasks a refused `dep` walks to its loop.
+/// and of one that asks once; the tasks a refused `dep` walks to its loop;
+/// the calls that naming blockers by id makes past naming them by number,
+/// and those of rows a cascade changes that no message says; the lines the
+/// undo record of a delete looks at for each task that shares one id.
 const FLAT_ROWS: &[Flat] = &[
     ("two tasks depending on a plain one: entered", |n| {
         plain_depended_on(n).entered
@@ -202,17 +551,92 @@ const FLAT_ROWS: &[Flat] = &[
     ("a dep refused past a held task: reached", |n| {
         refused_past_a_held_task(n).reached
     }),
+    (
+        "blockers named to an agent: calls past a person's",
+        blockers_named_to_an_agent,
+    ),
+    ("lines no message says: calls", lines_no_message_says),
+    (
+        "tasks referred to: calls past one for each id",
+        tasks_referred_to,
+    ),
+    (
+        "the undo record of tasks sharing an id: looked for each",
+        |n| {
+            let looked =
+                |recorded| shared_ids_deleted(n, &["a"], recorded).looked;
+            (looked(true) - looked(false)) / n
+        },
+    ),
 ];
 
 /// Four times the lines cost about four times the work, not sixteen; and a
 /// search of classes enters what the links reach, not the list. Building
 /// the list is not counted.
 #[test]
-fn a_write_costs_each_line_the_same() {
+fn one_id_on_many_lines_costs_each_line_the_same() {
     for &(at, size) in GROWTH_ROWS {
         grows_linearly(at, size);
     }
     for &(at, size) in FLAT_ROWS {
         assert_eq!(size(25), size(100), "{at}");
     }
+    for &(at, size) in LINEAR_ROWS {
+        let (small, large) = (size(25), size(100));
+        assert!(large < 5 * small, "{at}: {small}, then {large}");
+    }
+}
+
+/// The rows each pass over a file visits, for a write of ten tasks with ids
+/// and a done file of two: the passes over every row of both files (those
+/// that look for what was edited, for the ids that are gone) and over the
+/// written order (the one that looks for a task already there) are each
+/// counted, so a pass cannot grow unseen.
+#[test]
+fn the_passes_over_a_file_are_counted_row_by_row() {
+    assert_eq!(scans("", adding(&["N"], false)), (true, 100), "add");
+    let if_absent = scans("", adding(&["N"], true));
+    assert_eq!(if_absent, (true, 110), "add if absent");
+    // one walk answers whether each new id is taken
+    let ids = scans("", adding(&["N id:n", "M id:m"], false));
+    assert_eq!(ids, (true, 106), "add two with ids");
+    // and names the line that holds it
+    let taken = scans("", adding(&["N id:t3"], false));
+    assert_eq!(taken, (false, 86), "add onto a taken id");
+    let twin = scans("x 2026-09-28 B id:t3\n", |env| {
+        archive_named(env, &target("1"))
+    });
+    assert_eq!(twin, (false, 42), "archive a twin");
+    let del = scans("", |env| del(env, &target("3"), ClaimOpts::default()));
+    assert_eq!(del, (true, 72), "del");
+}
+
+/// Ten tasks with ids after `first`, and a done file of two.
+fn ten(first: &str) -> Dir {
+    let todo = (0..10)
+        .fold(first.to_owned(), |all, i| all + &format!("T{i} id:t{i}\n"));
+    folder(todo, Some("x 2026-09-01 D\nx 2026-09-01 E\n"))
+}
+
+/// Whether `run` writes, and the rows its passes visit, on `ten(first)`.
+fn scans(
+    first: &str,
+    run: impl FnOnce(&Env<'_>) -> Result<Outcome>,
+) -> (bool, usize) {
+    let dir = ten(first);
+    let mut ok = false;
+    let n = counted(|| ok = run(&dir.env()).is_ok()).scanned;
+    (ok, n)
+}
+
+fn adding(
+    texts: &[&str],
+    if_absent: bool,
+) -> impl Fn(&Env<'_>) -> Result<Outcome> {
+    let params = AddParams {
+        texts: texts.iter().map(|&text| text.into()).collect(),
+        if_absent,
+        ..AddParams::default()
+    };
+    move |env| add(env, &params)
 }

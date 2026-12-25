@@ -3,7 +3,7 @@ start
 keys c c
 frame a-frame
 cursor a-cursor
-keys <C-c>
+keys x <C-c>
 keys S
 cursor b-cursor
 -- config.toml --

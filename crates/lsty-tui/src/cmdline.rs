@@ -297,7 +297,7 @@ impl Model {
             self.message.tone = messages::Tone::Alert;
             return None;
         }
-        let (a, c) = self.last_visual_rows()?;
+        let (a, c) = self.last_visual_rows().ok()?;
         Some((a.min(c), a.max(c)))
     }
 
@@ -421,10 +421,11 @@ impl Model {
             left = (!none).then(|| Left::of(outcome));
             summarize(outcome, chosen.len());
         }
+        let left = left.filter(|l| !l.why.is_empty());
         match inline {
             Inline::Wrote(outcome) => {
-                let said = self.adopt(*outcome, clock);
-                if let Some(left) = left.filter(|l| !l.why.is_empty()) {
+                let said = self.adopt(*outcome, clock, left.is_some());
+                if let Some(left) = left {
                     self.reword(&said, None, left.tail());
                 }
             }

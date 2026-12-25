@@ -343,7 +343,6 @@ const AGENT_ROWS: &[Case] = &[
 ];
 
 const HELD2: &str = "A started:2026-09-29T0800Z owner:agent2 id:a\n";
-const CLAIM2: &str = "a is claimed by agent2";
 const HELD2_AT: &str = "2026-09-29T08:00:00Z";
 
 const AGENT_GUARDS: &[Case] = &[
@@ -406,10 +405,7 @@ const AGENT_GUARDS: &[Case] = &[
             Op::Replace("B", TAKEOVER),
             Want::Done(
                 "B started:2026-09-29T0800Z owner:agent2 id:a\n",
-                &[
-                    "a B started:2026-09-29T0800Z owner:agent2 id:a",
-                    "a taken over from agent2",
-                ],
+                &["a B started:2026-09-29T0800Z owner:agent2 id:a"],
             ),
         )],
     },
@@ -433,7 +429,7 @@ const AGENT_GUARDS: &[Case] = &[
                 Op::Pri(Some(Priority::A)),
                 Want::Done(
                     "(A) A started:2026-09-29T0800Z owner:agent2 id:a\n",
-                    &["a prioritized (A)", CLAIM2],
+                    &["a prioritized (A)"],
                 ),
             ),
             step(
@@ -443,7 +439,7 @@ const AGENT_GUARDS: &[Case] = &[
                 Want::Done(
                     "(A) A started:2026-09-29T0800Z owner:agent2 \
                      due:2026-10-02 id:a\n",
-                    &["a due 2026-10-02", CLAIM2],
+                    &["a due 2026-10-02"],
                 ),
             ),
             step(
@@ -453,7 +449,7 @@ const AGENT_GUARDS: &[Case] = &[
                 Want::Done(
                     "(A) A started:2026-09-29T0800Z owner:agent2 \
                      due:2026-10-02 +x id:a\n",
-                    &["a tagged +x", CLAIM2],
+                    &["a tagged +x"],
                 ),
             ),
             step(
@@ -463,26 +459,23 @@ const AGENT_GUARDS: &[Case] = &[
                 Want::Done(
                     "(A) A started:2026-09-29T0800Z owner:agent2 \
                      due:2026-10-02 +x y id:a\n",
-                    &[
-                        "a (A) A started:2026-09-29T0800Z \
-                         owner:agent2 due:2026-10-02 +x y id:a",
-                        CLAIM2,
-                    ],
+                    &["a (A) A started:2026-09-29T0800Z \
+                         owner:agent2 due:2026-10-02 +x y id:a"],
                 ),
             ),
         ],
     },
     Case {
         name: "agent depri, del term and id on another's",
-        todo: "(A) A started:2026-09-29T0800Z owner:agent2 id:a\n",
+        todo: "(A) A B started:2026-09-29T0800Z owner:agent2 id:a\n",
         steps: &[
             step(
                 "agent1",
                 REF,
                 Op::Id(None),
                 Want::NoOp(
-                    "(A) A started:2026-09-29T0800Z owner:agent2 id:a\n",
-                    &["a is id:a (unchanged)", CLAIM2],
+                    "(A) A B started:2026-09-29T0800Z owner:agent2 id:a\n",
+                    &["a is id:a (unchanged)"],
                 ),
             ),
             step(
@@ -490,8 +483,8 @@ const AGENT_GUARDS: &[Case] = &[
                 REF,
                 Op::Depri,
                 Want::Done(
-                    "A started:2026-09-29T0800Z owner:agent2 id:a\n",
-                    &["a deprioritized", CLAIM2],
+                    "A B started:2026-09-29T0800Z owner:agent2 id:a\n",
+                    &["a deprioritized"],
                 ),
             ),
             step(
@@ -499,8 +492,8 @@ const AGENT_GUARDS: &[Case] = &[
                 REF,
                 Op::DelTerm("A "),
                 Want::Done(
-                    "started:2026-09-29T0800Z owner:agent2 id:a\n",
-                    &["a started:2026-09-29T0800Z owner:agent2 id:a", CLAIM2],
+                    "B started:2026-09-29T0800Z owner:agent2 id:a\n",
+                    &["a B started:2026-09-29T0800Z owner:agent2 id:a"],
                 ),
             ),
         ],
@@ -514,7 +507,7 @@ const AGENT_GUARDS: &[Case] = &[
             Op::Tag("+x"),
             Want::Done(
                 "A started:2026-09-29T0800Z +x id:a\n",
-                &["a tagged +x", "a is claimed by the human"],
+                &["a tagged +x"],
             ),
         )],
     },
@@ -653,10 +646,7 @@ const HUMAN_ROWS: &[Case] = &[
             Op::Replace("B", PLAIN),
             Want::Done(
                 "B started:2026-09-29T0800Z owner:agent1\n",
-                &[
-                    "1 B started:2026-09-29T0800Z owner:agent1",
-                    "1 is claimed by agent1",
-                ],
+                &["1 B started:2026-09-29T0800Z owner:agent1"],
             ),
         )],
     },
@@ -670,7 +660,7 @@ const HUMAN_ROWS: &[Case] = &[
                 Op::Tag("+x"),
                 Want::Done(
                     "A started:2026-09-29T0800Z owner:agent1 +x\n",
-                    &["1 tagged +x", "1 is claimed by agent1"],
+                    &["1 tagged +x"],
                 ),
             ),
             step(
@@ -682,7 +672,6 @@ const HUMAN_ROWS: &[Case] = &[
                     &[
                         "1 tagged owner:bob",
                         "1 already has owner:agent1; the first one counts",
-                        "1 is claimed by agent1",
                     ],
                 ),
             ),
@@ -713,7 +702,7 @@ const HUMAN_ROWS: &[Case] = &[
             Op::Tag("+x"),
             Want::NoOp(
                 "A started:2026-09-29T0800Z owner:agent1 +x\n",
-                &["1 already has +x", "1 is claimed by agent1"],
+                &["1 already has +x"],
             ),
         )],
     },
@@ -770,16 +759,13 @@ const HUMAN_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "deleting the claim drops an owner and dates the text it held off",
-        todo: "owner:agent2 started:2026-09-29T0800Z 2026-01-01 Work\n",
+        name: "deleting the claim keeps a text that reads as no stamp",
+        todo: "owner:agent2 started:2026-09-29T0800Z Work\n",
         steps: &[step(
             "",
             "1",
             Op::DelTerm("started:2026-09-29T0800Z"),
-            Want::Done(
-                "2026-09-29 2026-01-01 Work\n",
-                &["1 2026-09-29 2026-01-01 Work", "1 was claimed by agent2"],
-            ),
+            Want::Done("Work\n", &["1 Work", "1 was claimed by agent2"]),
         )],
     },
     Case {
@@ -963,7 +949,7 @@ const REOPEN_ROWS: &[Case] = &[
         ],
     },
     Case {
-        name: "lsty id moves a dep: that is a tag, in both files",
+        name: "lsty id moves a dep: that is a tag, in both files, once a line",
         todo: "Bad id:old/key\nA dep:zz dep:old/key\nB dep:old/key\tz\n\
                dep:old/key C\nD due:2026-10-01 dep:old/key due:x\n\
                E a:b dep:old/key c:d\nF dep:old/key dep:old/key\n\
@@ -982,17 +968,39 @@ const REOPEN_ROWS: &[Case] = &[
             Want::Done(
                 "Bad id:h8wz\nA dep:zz dep:h8wz\nB dep:h8wz\tz\n\
                  dep:h8wz C\nD due:2026-10-01 dep:h8wz due:x\n\
-                 E a:b dep:h8wz c:d\nF dep:h8wz dep:h8wz\n\
+                 E a:b dep:h8wz c:d\nF dep:h8wz\n\
                  N dep:old/key,x dep:old/keyx DEP:old/key Dep:old/key\n\
                  O xdep:old/key dep:old/key, `dep:old/key` +p@dep:old/key\n\
                  --- done.txt\nx 2026-01-01 dep:h8wz G\n\
                  x 2026-01-01 H dep:zz dep:h8wz\tz\n\
-                 x 2026-01-01 I a:b dep:h8wz dep:h8wz c:d\n\
+                 x 2026-01-01 I a:b dep:h8wz c:d\n\
                  x 2026-01-01 N dep:old/key,x dep:old/keyx DEP:old/key\n\
                  x 2026-01-01 O Dep:old/key xdep:old/key dep:old/key, \
                  `dep:old/key` +p@dep:old/key\n",
                 &[
                     "1 is now id:h8wz (was id:old/key); 2, 3, 4, 5, 6, 7 now wait for id:h8wz; done:1, done:2, done:3 now link to id:h8wz",
+                ],
+            ),
+        )],
+    },
+    Case {
+        name: "lsty id keeps a dep: that holds the text off a stamp",
+        todo: "A id:old/key\nB id:bad/key\n\
+               dep:old/key x Work dep:h8wz dep:bad/key\n\
+               dep:old/key Work dep:h8wz dep:bad/key\n--- done.txt\n\
+               x 2026-01-01 dep:old/key 2025-01-01 W dep:h8wz dep:bad/key\n",
+        steps: &[step(
+            "",
+            "1,2",
+            Op::Id(None),
+            Want::Done(
+                "A id:h8wz\nB id:1v3c\n\
+                 dep:h8wz x Work dep:h8wz dep:1v3c\n\
+                 Work dep:h8wz dep:1v3c\n--- done.txt\n\
+                 x 2026-01-01 dep:h8wz 2025-01-01 W dep:h8wz dep:1v3c\n",
+                &[
+                    "1 is now id:h8wz (was id:old/key); 3, 4 now wait for id:h8wz; done:1 now links to id:h8wz",
+                    "2 is now id:1v3c (was id:bad/key); 3, 4 now wait for id:1v3c; done:1 now links to id:1v3c",
                 ],
             ),
         )],

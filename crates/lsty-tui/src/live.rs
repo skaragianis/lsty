@@ -356,12 +356,8 @@ impl Model {
         let ends = self.selection_ends();
         let typed = self.typed_lines();
         let old = std::mem::replace(&mut self.snap, snap);
-        let moves = Moves::new(
-            &old,
-            &self.snap,
-            wrote.map(|w| w.record),
-            place.as_slice(),
-        );
+        let moves =
+            Moves::new(&old, &self.snap, wrote.map(|w| (w.record, w.step)));
         self.note_reading(&old, clock, wrote.is_some());
         self.remap_places(&moves);
         self.land_prompt(&moves);
@@ -478,7 +474,7 @@ impl Model {
     /// as its range.
     fn open_range(&self) -> Option<Vec<Place>> {
         let open = self.line.is_some() && self.visual.is_none();
-        let (a, c) = self.last_visual_rows().filter(|_| open)?;
+        let (a, c) = open.then(|| self.last_visual_rows().ok()).flatten()?;
         Some(places(
             &self.snap,
             &ids_of(self.rows_between(a.min(c), a.max(c))),
@@ -570,7 +566,7 @@ impl Model {
     /// cursor's task by [`Self::removal_landing`].
     fn landing(&self, w: &AfterWrite<'_>) -> Option<Place> {
         let acts = Acts::of(w.wrote.record);
-        if w.wrote.undone {
+        if w.wrote.step.rewound() {
             self.undo_landing(w, &acts)
         } else {
             self.removal_landing(w, &acts)
@@ -655,7 +651,7 @@ impl AfterWrite<'_> {
         let left = |r: &Row| {
             remap.track(r.place()).is_some() && !acted.contains(&r.place())
         };
-        let up = wrote.undone || wrote.record.action == "del";
+        let up = wrote.step.rewound() || wrote.record.action == "del";
         let stay = wrote.touched.iter().find(|t| !up && t.was == self.cursor);
         let at =
             nearest(self.old, from, up, left).map(|r| remap.place(r.place()));

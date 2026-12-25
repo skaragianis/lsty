@@ -1,5 +1,7 @@
 //! The claim guard: who may act on a task that is underway, and what a
-//! warning says when the actor is not its holder.
+//! note says when the action takes the claim of another.
+
+use std::{borrow::Cow, cell::OnceCell, sync::Arc};
 
 use super::{
     env::Actor,
@@ -10,8 +12,8 @@ use super::{
 };
 use crate::{
     errs::{
-        Clause, Code, Error, Field, Msg, Name, Of, Phrase, Place, Result,
-        Words, lossy,
+        Clause, Code, Error, Field, Msg, Name, Of, Phrase, Result, Words,
+        lossy,
     },
     list::{Snapshot, Task, TaskId},
     todotxt::Line,
@@ -47,14 +49,10 @@ impl<'a> Guard<'a> {
 /// How an operation treats a claim held by another actor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ClaimMode {
-    /// A metadata edit: allowed for everyone, with a warning.
+    /// A metadata edit: allowed for everyone.
     Edit,
-    /// Refuses an agent without `takeover`; the human is warned as for an
-    /// edit.
+    /// Refuses an agent without `takeover`.
     Guarded,
-    /// Ends or takes the claim: refuses an agent without `takeover`; the
-    /// human is told the claim was theirs to end.
-    Ends,
 }
 
 /// The `owner:` of a task, empty when it has none.
@@ -111,7 +109,7 @@ impl Tx {
         act(self)?;
         // A task left as it was has no claim touched.
         if self.passes.len() == passes {
-            self.note_claim(actor, id, mode);
+            self.note_claim(actor, id);
         }
         Ok(())
     }
@@ -144,84 +142,161 @@ impl Tx {
         self.each_guarded(targets, Guard::edit(actor), each)
     }
 
-    /// Says that the task was held by someone else, as `mode` touched its
-    /// claim; [`Tx::say_claims`] words it by the line the write leaves.
-    pub(super) fn note_claim(
-        &mut self,
-        actor: &Actor,
-        id: TaskId,
-        mode: ClaimMode,
-    ) {
+    /// Says that the claim someone else held on the task is gone from its
+    /// line, when the action took it: nothing while the line holds it.
+    pub(super) fn note_claim(&mut self, actor: &Actor, id: TaskId) {
         let task = self.task(id);
         let Some(holder) =
             task.and_then(|t| held_by_other(&self.snap, actor, t))
         else {
             return;
         };
-        let holder = holder.to_vec();
-        let phrase = claim_phrase(actor.is_human(), mode);
-        self.note(self.name(id).of(Of::Claim(phrase, holder, false, None)));
+        let name = self.name_sent(id);
+        let line = self.written(&name);
+        if line.as_ref().and_then(|l| other_holder(l, actor)) == Some(holder) {
+            return;
+        }
+        let claim =
+            Of::Claim(claim_phrase(actor), holder.to_vec(), false, None);
+        self.note(name.of(claim));
     }
 
-    /// Says every claim the write touched once, by the lines it read and
-    /// the lines it leaves: a note the person's key left a claim in says
-    /// whether the line still holds it, a reopen whose task is left without
-    /// a claim says no whose it is back to, and a task stopped says the
-    /// claim its line held in its stop, in the place of the note of it.
-    pub(super) fn say_claims(
-        &mut self,
-        actor: &Actor,
-        stops: Vec<(LineRef, Msg)>,
-    ) {
+    /// Says every claim the write touched once, by the lines it leaves: a
+    /// note says whether the human has the claim now, a reopen whose task
+    /// is left without a claim says no whose it is back to, and a task
+    /// stopped says the claim its line held in its stop, in the place of
+    /// the note of it.
+    pub(super) fn say_claims(&mut self, stops: Vec<(LineRef, Msg)>) {
+        let notes = OnceCell::new();
         for at in 0..self.messages.len() {
             let said = &self.messages[at];
-            let Some(name) = said.claimed() else {
+            let Some((name, _)) = said.claimed() else {
                 continue;
             };
-            let keep = matches!(said.clause(),
-                Some(Clause::Of(_, Of::Claim(how, ..)))
-                    if !actor.is_human() || *how != Phrase::Is);
-            if !keep {
-                let now = said_after(said, self.written(name).as_ref());
-                self.restate_note(at, now);
+            if let Some(now) = said_after(said, self.written(name).as_deref())
+            {
+                self.restate_note(&notes, at, now);
             }
         }
-        for (at, said) in stops {
-            self.say_stop(at, said);
+        let said = OnceCell::<ByRow>::new();
+        for stop in stops {
+            let said = said.get_or_init(|| ByRow::of(&self.messages));
+            self.say_stop((said, &notes), stop);
         }
     }
 
-    /// Says the stop of the task at row `at`, `said`, in the place of the
-    /// note of its claim, when the write said one.
-    fn say_stop(&mut self, at: LineRef, said: Msg) {
-        let theirs = self.messages.iter().position(|m| {
-            matches!(m.clause(),
-                Some(Clause::Of(name, Of::Claim(..))) if name.row == Some(at))
-        });
-        match theirs {
-            Some(at) => self.restate_note(at, said),
-            None => self.note(said),
+    /// Says the stop of the task at row `at`, `msg`, in the place of the
+    /// note of its claim, when the write said one: `said` finds it among
+    /// the messages, `notes` among the notes.
+    fn say_stop(
+        &mut self,
+        (said, notes): (&ByRow, &OnceCell<ByRow>),
+        (at, msg): (LineRef, Msg),
+    ) {
+        let is_claim =
+            |m: &Msg| matches!(m.clause(), Some(Clause::Of(_, Of::Claim(..))));
+        match said.first(&self.messages, Some(at), is_claim) {
+            Some(at) => self.restate_note(notes, at, msg),
+            None => self.note(msg),
         }
     }
 
     /// The line the task `name` has as the write leaves it; none when it
-    /// left it.
-    fn written(&self, name: &Name) -> Option<Line> {
-        let LineRef { source, index } = name.row?;
-        let row = self.file(source).rows().get(index)?;
-        (!row.removed).then(|| Line::parse_shared(&row.raw))
+    /// left it, when it is done or when it has no `started:`: it holds no
+    /// claim then, and a line that says so is not parsed.
+    fn written(&self, name: &Name) -> Option<Arc<Line>> {
+        let row = self.row_at(name.row()?)?;
+        let raw = &row.raw;
+        let open = !raw.starts_with(b"x ");
+        let started = || raw.windows(8).any(|w| w == b"started:");
+        (!row.removed && open && started()).then(|| row.line())
     }
 
-    /// Says `now` in the place of message `at`, a note too when it was one.
-    fn restate_note(&mut self, at: usize, now: Msg) {
+    /// Says `now` in the place of message `at`, a note too when it was
+    /// one, as `notes` finds it, indexed the first time it is sought.
+    fn restate_note(&mut self, notes: &OnceCell<ByRow>, at: usize, now: Msg) {
+        let notes = notes.get_or_init(|| ByRow::of(&self.notes));
         let Some(was) = self.messages.get_mut(at) else {
             return;
         };
         let was = std::mem::replace(was, now.clone());
-        if let Some(note) = self.notes.iter_mut().find(|n| **n == was) {
-            *note = now;
+        let row = about(&was).and_then(Name::row);
+        if let Some(i) = notes.first(&self.notes, row, |n| *n == was) {
+            self.notes[i] = now;
         }
     }
+}
+
+/// Where the one-clause messages of a list are, sorted by the row of the
+/// task each is about, then in the order said, so that a message is found
+/// again by its row. A message is only ever replaced by one about the same
+/// task, and one pushed after is never sought, so the index holds while the
+/// write says more.
+pub(super) struct ByRow(Vec<(Option<LineRef>, usize)>);
+
+impl ByRow {
+    /// The index of `said`.
+    pub(super) fn of(said: &[Msg]) -> Self {
+        sought(said.len());
+        let said = said.iter().enumerate();
+        let mut rows: Vec<_> = said
+            .filter_map(|(at, msg)| Some((about(msg)?.row(), at)))
+            .collect();
+        rows.sort_unstable();
+        Self(rows)
+    }
+
+    /// The first message of `said` about the task at `row` that `is`, as
+    /// it stands now.
+    pub(super) fn first(
+        &self,
+        said: &[Msg],
+        row: Option<LineRef>,
+        is: impl Fn(&Msg) -> bool,
+    ) -> Option<usize> {
+        self.each(row).find(|&at| said.get(at).is_some_and(&is))
+    }
+
+    /// Every message about the task at `row`, in the order said.
+    pub(super) fn each(
+        &self,
+        row: Option<LineRef>,
+    ) -> impl Iterator<Item = usize> {
+        let from = self.0.partition_point(|(of, _)| *of < row);
+        let of_row =
+            self.0[from..].iter().take_while(move |(of, _)| *of == row);
+        of_row.map(|&(_, at)| at).inspect(|_| sought(1))
+    }
+}
+
+/// The task a message of one clause is about; none for any other
+/// message, which is never sought by its row.
+fn about(msg: &Msg) -> Option<&Name> {
+    let Some(Clause::Of(name, _)) = msg.clause() else {
+        return None;
+    };
+    Some(name)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many messages were indexed or looked at to find one again by
+    /// its row, so that a test can hold a write to a cost that does not
+    /// grow with each message.
+    pub(super) static SOUGHT: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// Counts `messages` indexed or looked at (`SOUGHT`).
+fn sought(
+    #[cfg_attr(
+        not(test),
+        expect(unused_variables, reason = "counted in tests")
+    )]
+    messages: usize,
+) {
+    #[cfg(test)]
+    SOUGHT.with(|n| n.set(n.get() + messages));
 }
 
 /// Who holds the claim `line` carries, done or not, when it is not
@@ -242,7 +317,8 @@ enum Held {
     Still,
     /// It does not: the task is not underway, or another owner is first.
     Gone,
-    /// The owner is gone and `started:` stays: the human's now.
+    /// The owner is gone and `started:` stays on an open task: the
+    /// human's now.
     Yours,
 }
 
@@ -250,69 +326,63 @@ fn held(left: &Line, owner: &[u8]) -> Held {
     let tags = left.tags();
     match tags.owner {
         _ if !tags.underway => Held::Gone,
+        None | Some([]) if left.is_done() => Held::Gone,
         None | Some([]) => Held::Yours,
         Some(now) if now == owner => Held::Still,
         Some(_) => Held::Gone,
     }
 }
 
-/// How a note says the claim of `owner` of the `line` a task is left with:
-/// as `still` when the line holds it, as `none` when there is no line.
-fn phrased(
-    line: Option<&Line>,
-    owner: &[u8],
-    still: Phrase,
-    none: Phrase,
-) -> (Phrase, bool) {
+/// How a note that said `gone` says the claim of `owner` of the `line` a
+/// task is left with: `is` when the line holds it.
+fn phrased(line: Option<&Line>, owner: &[u8], gone: Phrase) -> (Phrase, bool) {
     match line.map(|l| held(l, owner)) {
-        Some(Held::Gone) => (Phrase::Was, false),
         Some(Held::Yours) => (Phrase::Was, true),
-        Some(Held::Still) => (still, false),
-        None => (none, false),
+        Some(Held::Still) => (Phrase::Is, false),
+        Some(Held::Gone) | None => (gone, false),
     }
 }
 
-/// What a note of a claim says of the lines `after` a write, by the line
-/// its task has there: the same holder, `is` while the line holds the
-/// claim, `was` once it does not; a reopen says whose claim it is back to
-/// only while the line is open and underway. Another message is as it was.
-pub fn claim_after(said: &Msg, after: &Snapshot) -> Msg {
-    let line = said.claimed().and_then(|name| match name.place {
-        Some(Place::Written(nr)) => {
-            after.file(name.source).lines.get(nr.index())
-        }
-        _ => None,
-    });
-    said_after(said, line)
+/// What a note of a claim says again by the line its task is left with
+/// after a write (none for no line): the same holder, `is` while the line
+/// holds the claim, `was` once it does not. A reopen says whose claim it is
+/// back to only while the line after is open and underway. Another message,
+/// or a note said as it was, is `said` itself, not a copy.
+#[must_use]
+pub fn claim_after<'a>(said: &'a Msg, after: Option<&Line>) -> Cow<'a, Msg> {
+    said_after(said, after).map_or(Cow::Borrowed(said), Cow::Owned)
 }
 
 /// [`claim_after`] by `line`, the line the task has after the write, none
-/// when it has none.
-fn said_after(said: &Msg, line: Option<&Line>) -> Msg {
+/// when it has none; none when `said` already says it, so the caller
+/// copies nothing.
+fn said_after(said: &Msg, line: Option<&Line>) -> Option<Msg> {
     match said.clause() {
-        Some(Clause::Of(name, Of::Claim(_, holder, _, since))) => {
-            let (phrase, yours) =
-                phrased(line, holder, Phrase::Is, Phrase::Was);
+        Some(Clause::Of(name, Of::Claim(how, holder, was_yours, since))) => {
+            let (phrase, yours) = phrased(line, holder, *how);
+            if (phrase, yours) == (*how, *was_yours) {
+                return None;
+            }
             let claim =
                 Of::Claim(phrase, holder.clone(), yours, since.clone());
-            name.clone().of(claim)
+            Some(name.clone().of(claim))
         }
         Some(Clause::Of(name, Of::Reopened(at, Some(_))))
             if !line.is_some_and(|l| !l.is_done() && l.tags().underway) =>
         {
-            name.clone().of(Of::Reopened(at.clone(), None))
+            Some(name.clone().of(Of::Reopened(at.clone(), None)))
         }
-        _ => said.clone(),
+        _ => None,
     }
 }
 
-/// What a note says about the holder of a claim that `mode` touched.
-pub(super) fn claim_phrase(human: bool, mode: ClaimMode) -> Phrase {
-    match (human, mode) {
-        (false, ClaimMode::Edit)
-        | (true, ClaimMode::Edit | ClaimMode::Guarded) => Phrase::Is,
-        (false, ClaimMode::Guarded | ClaimMode::Ends) => Phrase::TakenOver,
-        (true, ClaimMode::Ends) => Phrase::Was,
+/// What a note says about the holder of a claim `actor` took: an agent
+/// took it over, the human ended it.
+pub(super) const fn claim_phrase(actor: &Actor) -> Phrase {
+    if actor.is_human() {
+        Phrase::Was
+    } else {
+        Phrase::TakenOver
     }
 }
 

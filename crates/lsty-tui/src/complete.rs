@@ -1,11 +1,13 @@
 //! The completion popup of INSERT mode: it follows the word at the
 //! text cursor, offers what can follow, and has its own keys.
 
-use lsty_core::keys::{Action, Fed, Mode, Outcome as Pressed, Stroke};
+use lsty_core::{
+    keys::{Action, Fed, Mode, Outcome as Pressed, Stroke},
+    list::FoundId,
+};
 
 use crate::{
     field::Field,
-    grants::DEP,
     model::Model,
     track::{Moves, place_of},
 };
@@ -18,6 +20,9 @@ pub(crate) const POPUP_ROWS: usize = 8;
 pub(crate) enum Put {
     /// This text.
     Text(String),
+    /// The `dep:` word of this id, which the draft then needs a line to
+    /// hold.
+    Dep(FoundId),
     /// `dep:` and the id of the task at this line, which gets one now.
     NeedsId(lsty_core::list::TaskId),
 }
@@ -272,11 +277,12 @@ impl Model {
             Put::NeedsId(id) => {
                 moves.old.task(*id).and_then(|t| moves.follow(place_of(t)))
             }
-            Put::Text(_) => None,
+            Put::Text(_) | Put::Dep(_) => None,
         };
         let at = self.popup().and_then(|p| {
             p.cands.iter().position(|c| match (&c.put, &old.put) {
                 (Put::Text(x), Put::Text(y)) => x == y,
+                (Put::Dep(x), Put::Dep(y)) => x == y,
                 (Put::NeedsId(id), Put::NeedsId(_)) => {
                     self.snap.task(*id).map(place_of) == kept
                 }
@@ -310,13 +316,17 @@ impl Model {
 
     /// Whether accepting would leave the text as it is: the selected
     /// candidate is the word already typed, with no text run into it.
-    fn accepts_nothing(&self) -> bool {
+    pub(crate) fn accepts_nothing(&self) -> bool {
         let open = self.edit.as_ref().zip(self.popup());
         open.is_some_and(|(draft, popup)| {
             let word = draft.field.slice(draft.field.word_before());
             let chosen = popup.cands.get(popup.at);
             !draft.field.word_after(draft.field.cursor())
-                && chosen.is_some_and(|c| c.put == Put::Text(word))
+                && chosen.is_some_and(|c| match &c.put {
+                    Put::Text(text) => *text == word,
+                    Put::Dep(id) => id.dep_word() == word,
+                    Put::NeedsId(_) => false,
+                })
         })
     }
 
@@ -333,11 +343,11 @@ impl Model {
             return;
         };
         let text = match &cand.put {
-            Put::Text(text) => {
-                if let Some(id) = text.strip_prefix(DEP) {
-                    self.hold_id(id);
-                }
-                text.clone()
+            Put::Text(text) => text.clone(),
+            Put::Dep(id) => {
+                let id = id.clone();
+                self.hold_id(&id);
+                id.dep_word()
             }
             Put::NeedsId(task) => match self.give_id(*task) {
                 Ok(text) => text,

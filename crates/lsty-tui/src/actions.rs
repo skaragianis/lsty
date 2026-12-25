@@ -7,25 +7,25 @@ use lsty_cli::Places;
 use lsty_core::{
     dates::Clock,
     errs::{
-        self, Clause, Code, Count, Did, Fixed, Msg, Notice, Nr, Of, Screen,
-        Shown, Source, Tasks,
+        self, Clause, Code, Count, Did, Fixed, Msg, Notice, Nr, Of, Role,
+        Screen, Shown, Source, Tasks,
     },
     keys::Action,
     list::{Claim, Snapshot, TaskId},
     ops::{
         self, ClaimOpts, DoOpts, Env, Outcome, Pass, PriPair, Target, Unmarked,
     },
-    todotxt::Priority,
+    todotxt::{Line, Priority},
 };
 
 use crate::{
     hint::Hint,
-    history::{Again, Heard, pairs_of},
+    history::{Again, Heard, Step, StepId, pairs_of},
     messages::{self, Tone},
     model::{Lost, Model},
     press::{self, Answer, Command, Refusal},
     prompt::summarize,
-    track::{Moves, Place, Touched, Wrote, place_of},
+    track::{Moves, Place, Stepped, Touched, Wrote, place_of},
 };
 
 /// A task an action is about, as the list showed it.
@@ -124,12 +124,14 @@ impl Model {
         let moves = result.as_ref().map_or(0, |(outcome, _)| {
             outcome.said().iter().filter(|m| moved(m).is_some()).count()
         });
-        let Some(said) = self.settle(result).filter(|_| passes) else {
+        let reworded = !left.why.is_empty();
+        let Some(said) = self.settle(result, reworded).filter(|_| passes)
+        else {
             self.message.tone = Tone::Alert;
             self.cursor = cursor;
             return false;
         };
-        if let Some(did) = command.did().filter(|_| !left.why.is_empty()) {
+        if let Some(did) = command.did().filter(|_| reworded) {
             // A selection keeps the whole message.
             let head = (!selected)
                 .then(|| shortened(said.len() - moves, &left, did))
@@ -159,13 +161,14 @@ impl Model {
     }
 
     /// Takes what an operation did, or shows why it did not run. Gives
-    /// the messages shown when the operation ran.
+    /// the messages shown, when `keep`, once the operation ran.
     pub(crate) fn settle(
         &mut self,
         result: errs::Result<(Outcome, Clock)>,
+        keep: bool,
     ) -> Option<Vec<Msg>> {
         match result {
-            Ok((outcome, clock)) => Some(self.adopt(outcome, clock)),
+            Ok((outcome, clock)) => Some(self.adopt(outcome, clock, keep)),
             Err(e) => {
                 self.fail(&e);
                 None
@@ -251,65 +254,73 @@ impl Model {
     }
 
     /// Takes the files an operation wrote as the state shown, keeps its
-    /// undo record and shows its messages, which it gives back.
+    /// undo record and shows its messages, which it gives back when `keep`.
     pub(crate) fn adopt(
         &mut self,
         outcome: Outcome,
         clock: Clock,
+        keep: bool,
     ) -> Vec<Msg> {
-        self.adopt_then(outcome, clock, |_| ())
+        self.adopt_then((outcome, clock), keep, |_, _| ())
     }
 
     /// `adopt`, running `then` once the list is installed and before the
     /// messages name its rows.
     pub(crate) fn adopt_then(
         &mut self,
-        mut outcome: Outcome,
-        clock: Clock,
-        then: impl FnOnce(&mut Self),
+        (mut outcome, clock): (Outcome, Clock),
+        keep: bool,
+        then: impl FnOnce(&mut Self, Option<(&ops::UndoRecord, StepId)>),
     ) -> Vec<Msg> {
         let was = self.accept_read(outcome.read(), &clock);
-        let msgs = outcome.said().to_vec();
-        let heads = said_again(&outcome);
         if outcome.no_op() {
-            then(self);
-            let said = self.put_said(&msgs, &was);
+            let msgs = outcome.take_said();
+            then(self, None);
+            let said = self.put_said(msgs.clone(), &was, keep);
             self.live.no_op = Some((msgs, self.message.count()));
             return said;
         }
         let touched = touched(&outcome);
+        let pairs = pairs_of(&touched, [outcome.read(), outcome.after()]);
         let record = outcome.take_undo();
+        let kept = record.as_ref().map(|_| said_again(&outcome));
+        let msgs = outcome.take_said();
         let snap = outcome.into_after();
+        let step = self.hist.new_step();
         let wrote = record.as_ref().map(|record| Wrote {
             record,
             touched: &touched,
-            undone: false,
+            step: Stepped::New(step),
         });
         let from = self.cursor_place();
         let landed = self.install(snap, clock, wrote.as_ref());
         if let Some(record) = &record {
-            self.keep_links(record);
+            self.keep_links(record, Stepped::New(step));
         }
-        then(self);
-        let said = self.put_said(&msgs, &was);
+        then(self, record.as_ref().map(|record| (record, step)));
+        let said = self.put_said(msgs, &was, keep);
         if !landed {
             self.stick_cursor(&touched, from);
         }
         self.keep_sticky(&touched);
         // Any write empties redo, one with nothing to undo too.
         self.hist.redo.clear();
-        if let Some(record) = record {
-            let pairs = pairs_of(&record, &touched);
-            let said = heard(&msgs, &heads);
-            self.hist.record(record, said, pairs);
+        if let Some((record, kept)) = record.zip(kept) {
+            self.hist.undo.push(Step::new(step, record, kept, pairs));
         }
         said
     }
 
     /// Puts up `msgs` as `placed` says them, a warning about the text a
     /// write was given first and in the warning tone: the status line then
-    /// gives it the whole width, before the line it echoes.
-    fn put_said(&mut self, msgs: &[Msg], was: &Places) -> Vec<Msg> {
+    /// gives it the whole width, before the line it echoes. Gives them back
+    /// as put up when `keep`, else none.
+    fn put_said(
+        &mut self,
+        mut msgs: Vec<Msg>,
+        was: &Places,
+        keep: bool,
+    ) -> Vec<Msg> {
         let warns = |m: &Msg| {
             m.clauses().iter().any(|c| {
                 matches!(
@@ -321,14 +332,14 @@ impl Model {
                 )
             })
         };
-        let mut msgs = msgs.to_vec();
         msgs.sort_by_key(|m| !warns(m));
         if msgs.first().is_some_and(warns) {
             self.message.tone = self.message.tone.max(Tone::Warning);
         }
-        let said = self.placed(&msgs, was);
-        self.message.put(said.clone(), self.visual.is_some());
-        said
+        let said = self.placed(msgs, was);
+        let kept = if keep { said.clone() } else { Vec::new() };
+        self.message.put(said, self.visual.is_some());
+        kept
     }
 
     /// Shows `read`, the list an operation read under the lock, when it is
@@ -344,10 +355,12 @@ impl Model {
         if read.serial() == self.snap.serial() {
             return self.lines();
         }
-        let moves = Moves::new(&self.snap, read, None, &[]);
+        let moves = Moves::new(&self.snap, read, None);
         let at =
             |(place, row): (Place, usize)| Some((moves.follow(place)?, row));
         let was = self.lines().into_iter().filter_map(at).collect();
+        // `accept` works the moves out again: not both held at once.
+        drop(moves);
         self.accept(read.clone(), clock.clone());
         was
     }
@@ -372,13 +385,13 @@ impl Model {
         let places = self.lines();
         let mut said = said.map_or_else(
             || self.message.said().to_vec(),
-            |said| self.placed(&[said], &places),
+            |said| self.placed([said], &places),
         );
         said.extend(hint.map(|hint| self.hint_tail(hint, &places)));
         // A `:` line typed without the range does not run over the tasks
         // selected, so its hint is not aimed at them.
         let selected = self.visual.is_some() && !self.live.unranged;
-        self.message.put(said, selected);
+        self.message.rename(said, selected);
     }
 
     /// Names the tasks of a message of a write that changed nothing by the
@@ -388,7 +401,7 @@ impl Model {
             return;
         };
         if self.message.count() == count && self.message.text().is_some() {
-            let said = self.placed(&msgs, &self.lines());
+            let said = self.placed(msgs, &self.lines());
             self.message.put(said, self.visual.is_some());
         }
     }
@@ -402,40 +415,43 @@ impl Model {
 
     /// `msgs` with each task named by its place in the list shown, or in
     /// `was` when the write removed it; a task with no row by its `id:`,
-    /// else its line. The clause that says where a task went (archived or
-    /// moved) is left out when it shows at the row it had, and a message
-    /// that only says a task no row shows is the id it was named by goes.
-    pub(crate) fn placed(&self, msgs: &[Msg], was: &Places) -> Vec<Msg> {
+    /// else its line, and by its line in a clause that says its id. The
+    /// clause that says where a task went (archived or moved) is left out
+    /// when it shows at the row it had.
+    pub(crate) fn placed(
+        &self,
+        msgs: impl IntoIterator<Item = Msg>,
+        was: &Places,
+    ) -> Vec<Msg> {
         let now = self.lines();
         let row = |source, place| match place? {
             errs::Place::Written(nr) => now.get(&Place { source, nr }),
             errs::Place::Read(nr) => was.get(&Place { source, nr }),
         };
         // A task the write only adds is the field open for it.
-        let shown = |name: &errs::Name| match name.place {
+        let shown = |name: &errs::Name, by_id| match name.place {
             None if self.new_field() => Shown::Row(self.field_at() + 1),
             place => row(name.source, place).map_or_else(
-                || unshown(&self.snap, name),
+                || unshown(&self.snap, name, by_id),
                 |&at| Shown::Row(at),
             ),
         };
-        let in_view = |n: &errs::Name| row(n.source, n.place).is_some();
         // a task that shows at the row it had did not go anywhere
         let stays = |m: Moved<'_>| {
             let from = row(m.from.0, Some(m.from.1));
             from.is_some() && from == row(m.to.source, m.to.place)
         };
-        msgs.iter()
-            .filter(|msg| !unseen_id(msg, in_view))
-            .map(|msg| {
-                let mut msg = if moved(msg).is_some_and(stays) {
-                    msg.unmoved()
-                } else {
-                    msg.clone()
-                };
-                for name in msg.names_mut() {
-                    name.shown = Some(shown(name));
+        msgs.into_iter()
+            .map(|mut msg| {
+                if moved(&msg).is_some_and(stays) {
+                    msg.unmove();
                 }
+                // `id:t001 is id:t001` would not say which task it is
+                let by_id =
+                    !matches!(msg.clause(), Some(Clause::Of(_, Of::IsId(..))));
+                msg.each_name(&mut |name| {
+                    name.shown = Some(shown(name, by_id));
+                });
                 msg
             })
             .collect()
@@ -466,7 +482,7 @@ impl Model {
             Refusal::Emptied => self.emptied(tasks),
             Refusal::Closed
             | Refusal::Archived
-            | Refusal::NoId
+            | Refusal::NoId(_)
             | Refusal::AllDone
                 if names_x && tasks.iter().any(|task| task.emptied) =>
             {
@@ -475,17 +491,25 @@ impl Model {
             Refusal::Closed | Refusal::Archived => {
                 self.named(tasks, Screen::Archived, archived)
             }
-            Refusal::NoId => self.named(tasks, Screen::NoId, archived),
+            Refusal::NoId(has_id) => {
+                let task = |c: &Chosen| self.snap.at(c.source, c.nr);
+                let twins = tasks.first().and_then(task);
+                if let Some(e) = twins.and_then(|t| self.snap.twins_error(t)) {
+                    return self.fail(&e);
+                }
+                let one = if has_id {
+                    Screen::IdFindsNone
+                } else {
+                    Screen::NoId
+                };
+                self.named(tasks, one, archived)
+            }
             Refusal::AllDone => {
                 self.named(tasks, Screen::Closed, Notice::AllDone)
             }
             Refusal::DueToday => Screen::Notice(Notice::DueToday),
             Refusal::SomeDone => Screen::Notice(Notice::SomeDone),
             Refusal::Changed => return self.look_again(Fixed::ListChanged),
-            Refusal::LastChanged => {
-                self.last_visual = None;
-                return self.look_again(Fixed::ListChanged);
-            }
         };
         let said = Clause::Screen(said);
         if matches!(why, Refusal::Sorted | Refusal::Says(_)) {
@@ -537,7 +561,7 @@ impl Model {
         };
         let todo = task.source() == Source::Todo;
         let place = todo.then(|| self.lines().get(&place_of(task)).copied());
-        let words = || Shown::Words(messages::name_of(self.snap.line(task)));
+        let words = || Shown::Words(messages::words_of(self.snap.line(task)));
         one(place.flatten().map_or_else(words, Shown::Row))
     }
 
@@ -591,10 +615,10 @@ impl Model {
     pub(crate) fn hint_tail(&self, hint: Hint, places: &Places) -> Msg {
         let scope = self.scope();
         let task = |at: &errs::At| self.snap.at(at.source, at.nr);
-        let hint =
-            hint.renaming(|at| task(at).is_some_and(|t| self.snap.twinned(t)));
+        let renames = |t| self.snap.found_text(t).is_none();
+        let hint = hint.renaming(|at| task(at).is_some_and(renames));
         let said = |msg: &Msg| {
-            let mut named = self.placed(std::slice::from_ref(msg), places);
+            let mut named = self.placed([msg.clone()], places);
             named.pop().unwrap_or_default()
         };
         hint.tail(places, |at| task(at).and_then(|t| scope.hiding(t)), said)
@@ -654,115 +678,32 @@ struct Moved<'a> {
     to: &'a errs::Name,
 }
 
-/// Where each line a step says again begins in what `outcome` said: the
-/// messages of each task the write ran on (the first message, when it did
-/// not run on them one by one), and each change it reported that is no
-/// note, a second change of one task too.
-fn said_again(outcome: &Outcome) -> Vec<usize> {
-    let msgs = outcome.said();
-    let lines = (outcome.reports().iter())
-        .filter(|&&at| msgs.get(at).is_some_and(|m| !is_note(m)));
-    let heads = outcome.heads();
-    let first = if heads.is_empty() { &[0][..] } else { heads };
-    let mut heads: Vec<usize> = first.iter().chain(lines).copied().collect();
-    heads.sort_unstable();
-    heads.dedup();
-    heads
-}
-
-/// What a step says again: each line (`heads`, see [`said_again`]), and
-/// after it where the task went and the notes that are its own.
-fn heard(msgs: &[Msg], heads: &[usize]) -> Vec<Heard> {
-    let ends = heads.iter().skip(1).copied().chain([msgs.len()]);
+/// What a step says again of what `outcome` said, by the role of each
+/// message ([`Msg::role`]): each change, and each note on one, which a
+/// redo alone says again unless it is a head (the first message of a task
+/// the write ran on, the first of all when it did not run on them one by
+/// one). No other note: not one of a task the write passed over.
+fn said_again(outcome: &Outcome) -> Vec<Heard> {
+    let heads = outcome
+        .heads()
+        .first()
+        .map_or(&[0][..], |_| outcome.heads());
     let mut said = Vec::new();
-    for (&start, end) in heads.iter().zip(ends) {
-        let [line, notes @ ..] = msgs.get(start..end).unwrap_or_default()
-        else {
-            continue;
+    for (at, msg) in outcome.said().iter().enumerate() {
+        let head = heads.binary_search(&at).is_ok();
+        let (kept, redo_only) = match msg.role() {
+            Role::Line => (true, false),
+            Role::Redone => (true, !head),
+            Role::Note | Role::Renewed => (false, false),
         };
-        said.push(Heard {
-            msg: line.clone(),
-            redo_only: false,
-        });
-        let task = subject(line);
-        // The spawn of the task comes before its claim note.
-        let notes = notes.iter().filter(|m| !next_added(m));
-        let told = |(i, m): &(usize, &Msg)| {
-            (*i == 0 && moved(m).is_some()) || repeats(m, task.as_ref())
-        };
-        said.extend(notes.enumerate().take_while(told).map(|(_, m)| Heard {
-            msg: m.clone(),
-            redo_only: true,
-        }));
+        if kept {
+            said.push(Heard {
+                msg: msg.clone(),
+                redo_only,
+            });
+        }
     }
     said
-}
-
-/// The task a message is about, by its row after the write: where a move
-/// went, else the first task it names; none for a message that names no
-/// task (a count, `pasted 1 task`).
-fn subject(line: &Msg) -> Option<errs::Name> {
-    match line.clause() {
-        Some(Clause::Moved {
-            second: Some(second),
-            ..
-        }) => Some(second.clone()),
-        _ => line.first_name(),
-    }
-}
-
-/// Whether a message is a note a reader acts on rather than a change it
-/// reports: where a task went, a finished move, dependents linked again, a
-/// loop, a spawn, a claim, an id given, a stop, a reopen back to a claim.
-fn is_note(msg: &Msg) -> bool {
-    matches!(
-        msg.clause(),
-        Some(
-            Clause::Moved { .. }
-                | Clause::Archived(..)
-                | Clause::FinishedMove(_)
-                | Clause::Relinked(_)
-                | Clause::Looped(_)
-                | Clause::Of(
-                    _,
-                    Of::NextAdded(..)
-                        | Of::Claim(..)
-                        | Of::IsId(_, false)
-                        | Of::Stopped(..)
-                        | Of::Reopened(_, Some(_))
-                )
-        )
-    )
-}
-
-/// Whether a message is a note that a redo says again: a retry finished an
-/// interrupted move, dependents were linked again, a task was stopped, or
-/// the claim of the task `task` of the first message was touched; with no
-/// such task (a count), the claim of any task of the step.
-fn repeats(msg: &Msg, task: Option<&errs::Name>) -> bool {
-    match msg.clause() {
-        Some(
-            Clause::FinishedMove(_)
-            | Clause::Relinked(_)
-            | Clause::Of(_, Of::Stopped(..)),
-        ) => true,
-        Some(Clause::Of(name, Of::Claim(..))) => task
-            .is_none_or(|t| (t.source, t.place) == (name.source, name.place)),
-        _ => false,
-    }
-}
-
-/// Whether a message says the next occurrence of a recurring task was added.
-fn next_added(msg: &Msg) -> bool {
-    matches!(msg.clause(), Some(Clause::Of(_, Of::NextAdded(..))))
-}
-
-/// Whether `msg` only says the id of a task no row shows (`in_view`).
-fn unseen_id(msg: &Msg, in_view: impl Fn(&errs::Name) -> bool) -> bool {
-    let Some(Clause::Of(n, Of::IsId(_, false))) = msg.clause() else {
-        return false;
-    };
-    !in_view(n)
 }
 
 /// What a message that says where a task went names: an archived task, or a
@@ -814,13 +755,17 @@ pub(crate) fn places(snap: &Snapshot, ids: &[TaskId]) -> Vec<Place> {
         .collect()
 }
 
-/// How a message names a task no row shows (see `Snapshot::unplaced`), or as
-/// the command line does when it has no line.
-fn unshown(snap: &Snapshot, name: &errs::Name) -> Shown {
+/// How a message names a task no row shows (see `Snapshot::unplaced`), by
+/// its id only `by_id`; one a refused write would have added by its words,
+/// as no row or line of a file is the one it would have taken; else as the
+/// command line does when it has no line.
+fn unshown(snap: &Snapshot, name: &errs::Name, by_id: bool) -> Shown {
     let nr = name.place.map(|place| match place {
         errs::Place::Written(nr) | errs::Place::Read(nr) => nr,
     });
-    snap.unplaced(name.source, nr, name.id.as_ref())
+    let added = name.added().map(Line::parse);
+    snap.unplaced(name.source, nr, name.id.as_ref().filter(|_| by_id))
+        .or_else(|| Some(Shown::Words(messages::words_of(&added?))))
         .unwrap_or_else(|| Shown::Typed(name.cli()))
 }
 

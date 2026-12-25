@@ -7,7 +7,7 @@ status manual\)  x reopen\s+2\|2\s+9
 show_sidebar = false
 show_detail = false
 [hints]
-normal = ["cycle_state", "wontdo", "toggle_complete"]
+normal = ["toggle_start", "wontdo", "toggle_complete"]
 -- todo.txt --
 Open
 x 2026-09-01 Decided wontdo:true

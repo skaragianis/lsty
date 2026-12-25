@@ -5,7 +5,7 @@
 use std::{collections::HashSet, io};
 
 use crate::{
-    errs::{Code, Error, Refusal, Result, Sys},
+    errs::{Code, Error, FoundId, Refusal, Result, Sys},
     list::Snapshot,
     todotxt::{ID_ALPHABET, Id},
 };
@@ -68,8 +68,9 @@ pub(super) fn seeded(seed: &[u8]) -> impl FnMut(usize) -> String {
 }
 
 /// The ids that may not be drawn: those of the lines of the snapshot (found
-/// in its id index), the ids held up front (those of the lines the
-/// transaction changed or added, and any others) and the ids already drawn.
+/// in its id index), the ids held up front by whoever builds it (those of
+/// lines the transaction staged with an id the snapshot does not hold) and
+/// the ids already drawn.
 #[derive(Debug)]
 pub(super) struct Taken {
     held: HashSet<Vec<u8>>,
@@ -138,11 +139,11 @@ fn unusable() -> Error {
 /// `io` when the source fails or gives an id lsty may not write.
 pub fn fresh_id(
     snap: &Snapshot,
-    held: &[Id],
+    held: &[FoundId],
     src: &dyn IdSource,
-) -> Result<Id> {
-    let taken = held.iter().map(|id| id.as_str().as_bytes().to_vec());
-    Taken::new(taken).draw(snap, src)
+) -> Result<FoundId> {
+    let taken = held.iter().map(|id| id.bytes().to_vec());
+    Taken::new(taken).draw(snap, src).map(FoundId::new)
 }
 
 #[cfg(test)]

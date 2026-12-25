@@ -23,7 +23,6 @@ use crate::{
     panel::Panel,
     prompt::Kind as PromptKind,
     rows::Row,
-    visual::run_ends,
 };
 
 /// The `lsty` command a key resolves to.
@@ -76,17 +75,17 @@ pub(crate) enum Refusal {
     Quiet,
     /// `J` and `K` in a view that is not in file order.
     Sorted,
-    /// `go` on an archived task without an id.
-    NoId,
+    /// `go` on an archived task without an id that finds it; `true` when
+    /// it has an id, which says the lines that share it, if any do.
+    NoId(bool),
     /// The key has nothing to work on, and says this.
     Says(Notice),
     /// `gD` on tasks that are all due today or done.
     DueToday,
-    /// `t` in the window after it stopped tasks whose lines changed since.
+    /// `t` in the window after it stopped tasks whose lines changed since;
+    /// `gv`, or a recalled range, when the rows between the ends of the
+    /// last selection are not its tasks.
     Changed,
-    /// `gv`, or a recalled range, after an outside edit changed the last
-    /// selection: it is dropped.
-    LastChanged,
 }
 
 /// What a press would do.
@@ -161,7 +160,7 @@ impl Summary {
         let chosen: HashSet<_> = rows.iter().map(|row| row.id).collect();
         for task in rows.iter().filter_map(|row| snap.task(row.id)) {
             s.total += 1;
-            s.waiting += usize::from(task.waits_outside(&chosen));
+            s.waiting += usize::from(snap.waits_outside(task, &chosen));
             let blocked = usize::from(task.blocked());
             s.undue += usize::from(changes_due(task, snap, today));
             let emptied = usize::from(emptied(snap, task));
@@ -436,12 +435,13 @@ fn filter_like_cursor(m: &Model) -> Answer {
     lit_if(m.like_cursor().is_some(), Refusal::Says(Notice::NoTags))
 }
 
-/// A dependent needs an id, which an archived task without one lacks.
+/// A dependent of an archived task needs an id that finds it.
 fn insert_dependent(m: &Model) -> Answer {
-    let no_id = m.cursor_task().is_some_and(|task| {
-        task.source() == Source::Done && m.snap.id_of(task).is_none()
+    let no_id = m.cursor_task().filter(|task| {
+        task.source() == Source::Done && m.snap.found_text(task).is_none()
     });
-    lit_if(!no_id, Refusal::NoId)
+    let has_id = no_id.is_some_and(|task| m.snap.id_text(task).is_some());
+    lit_if(no_id.is_none(), Refusal::NoId(has_id))
 }
 
 /// `.`: as the key it repeats over the tasks it stored or the count typed over
@@ -496,16 +496,8 @@ fn put_back_answer(m: &Model) -> Answer {
 /// `gv`: lit while the tasks of the last selection are all shown, as one run
 /// and as they were; dim, with a reason, when not or none was ever made.
 fn reselect_visual(m: &Model) -> Answer {
-    let Some(last) = &m.last_visual else {
-        return Answer::Refused(Refusal::Says(Notice::NoLastVisual));
-    };
-    let Some(shown) = m.last_visual_shown() else {
-        return Answer::Refused(Refusal::Says(Notice::VisualNotShown));
-    };
-    lit_if(
-        !last.changed && run_ends(&shown).is_some(),
-        Refusal::LastChanged,
-    )
+    m.last_visual_rows()
+        .map_or_else(Answer::Refused, |_| Answer::Applies)
 }
 
 /// Whether the command line holds a recalled range with a command after it,
@@ -585,9 +577,9 @@ pub(crate) fn decide(action: Action, m: &Model, s: &Summary) -> Answer {
         Action::Unfold => return quiet(
             m.focused_panel().and_then(Panel::to_unfold).is_some(),
         ),
-        Action::MoreRows => return quiet(m.can_add_row()),
-        Action::FewerRows => return quiet(m.rows_shown() > 1),
-        Action::DefaultRows => return quiet(m.can_default_rows()),
+        Action::MoreLines => return quiet(m.can_add_line()),
+        Action::FewerLines => return quiet(m.lines_shown() > 1),
+        Action::DefaultLines => return quiet(m.can_default_lines()),
         Action::ClearFilters => return clear_filters(m),
         Action::FocusLeft
         | Action::FocusDown

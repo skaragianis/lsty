@@ -77,8 +77,8 @@ fn stage(tx: &mut Tx, named: Option<&HashSet<TaskId>>) -> Result<()> {
     if blanks > 0 {
         tx.did(Count::Blanks(blanks));
     }
-    for at in finished {
-        tx.say_interrupted(at)?;
+    for (at, key) in finished {
+        tx.say_interrupted(at, &key)?;
     }
     Ok(())
 }
@@ -88,7 +88,7 @@ fn stage(tx: &mut Tx, named: Option<&HashSet<TaskId>>) -> Result<()> {
 fn say_left(tx: &mut Tx, left: &[TaskId]) {
     let name = tx.file_of(Source::Todo);
     let ids: BTreeSet<_> =
-        left.iter().filter_map(|&id| tx.id_bytes(id)).collect();
+        left.iter().filter_map(|&id| tx.id_text(id)).collect();
     for id in ids {
         let twins = tx.snap.tasks_with_id(&id);
         let lines = twins.filter(|t| t.source() == Source::Todo).count();
@@ -117,8 +117,9 @@ fn say_ignored(tx: &mut Tx, named: &HashSet<TaskId>, moved: usize) {
 pub(super) struct Moved {
     /// How many lines moved.
     pub(super) count: usize,
-    /// The lines of those that went over a copy.
-    finished: Vec<LineRef>,
+    /// The lines of those that went over a copy, with the id that paired
+    /// them.
+    finished: Vec<(LineRef, Vec<u8>)>,
     /// The done lines left in the todo file because another line that
     /// stays has their id: moving one would be refused.
     left: Vec<TaskId>,
@@ -150,10 +151,11 @@ impl Tx {
             let (line, over) =
                 self.stage_in(Source::Done, id, Arc::clone(raw))?;
             self.push_primary(line);
-            if over {
-                finished.push(line);
+            if let Some(key) = over {
+                finished.push((line, key));
             }
         }
+        self.write_over(finished.iter().map(|&(line, _)| line));
         Ok(Moved {
             count: done.len(),
             finished,
@@ -168,7 +170,7 @@ impl Tx {
         id: TaskId,
         named: Option<&HashSet<TaskId>>,
     ) -> bool {
-        let Some(key) = self.id_bytes(id) else {
+        let Some(key) = self.id_text(id) else {
             return true;
         };
         let twins = self.snap.tasks_with_id(&key);

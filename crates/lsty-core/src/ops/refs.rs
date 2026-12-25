@@ -9,8 +9,8 @@ use super::{
 };
 use crate::{
     errs::{
-        Accepted, At, Clause, Code, Error, Field, Invalid, Nr, Result, Source,
-        Usage, Words, help_hint,
+        Accepted, At, Clause, Code, Error, Field, Invalid, Name, Nr, Result,
+        Source, Usage, Words, help_hint,
     },
     list::{self, Snapshot, Task},
     todotxt::Id,
@@ -132,7 +132,8 @@ impl Target {
     }
 
     /// A bare number read as the place of a row in a list shown: the target
-    /// at the line `line` gives for it, still as the caller wrote it.
+    /// at the line `line` gives for it. Its reference is then that line's,
+    /// except of a number written `012`, which keeps its text.
     /// `done:` and `id:` references stay as they are.
     ///
     /// # Errors
@@ -193,6 +194,14 @@ impl Target {
         self.given.as_deref()
     }
 
+    /// Whether [`Target::reference`] is [`Target::handle`] after `id:`.
+    pub(super) fn is_id_typed(&self) -> bool {
+        match self.given() {
+            Some(given) => given.starts_with("id:"),
+            None => self.id().is_some(),
+        }
+    }
+
     /// How messages name the target: the reference as written without
     /// `id:`, or its id, or its number, with `done:` before a number in
     /// the done file.
@@ -201,6 +210,15 @@ impl Target {
         match text.strip_prefix("id:") {
             Some(id) => id.to_owned(),
             None => text,
+        }
+    }
+
+    /// `name` as this reference calls it.
+    pub(super) fn naming(&self, name: Name) -> Name {
+        let by_id = self.id().is_some();
+        Name {
+            by_id,
+            ..name.typed(self.reference())
         }
     }
 
@@ -249,7 +267,8 @@ pub fn parse_one(command: &str, arg: &str) -> Result<Target> {
 fn parse_ref(text: &str) -> Result<Target> {
     if let Some(id) = text.strip_prefix("id:").filter(|id| !id.is_empty()) {
         let id = Id::new(id).ok_or_else(|| invalid_id(id))?;
-        return Ok(Target::by_id(id).written(text));
+        // Written as its key is: nothing to keep.
+        return Ok(Target::by_id(id));
     }
     let (source, digits) = match text.strip_prefix("done:") {
         Some(rest) => (Source::Done, rest),
@@ -257,7 +276,12 @@ fn parse_ref(text: &str) -> Result<Target> {
     };
     let all_digits = digits.bytes().all(|b| b.is_ascii_digit());
     match digits.parse::<i64>() {
-        Ok(nr) if all_digits => Ok(Target::at(source, nr).written(text)),
+        Ok(nr) if all_digits => {
+            let at = Target::at(source, nr);
+            // Only a number its key writes otherwise (`012`) is kept.
+            let padded = digits.len() > 1 && digits.starts_with('0');
+            Ok(if padded { at.written(text) } else { at })
+        }
         _ => Err(Error::new(Code::Usage, Invalid::NotAReference(text.into()))
             .with_hint(Words::RefForms)),
     }

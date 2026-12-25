@@ -23,7 +23,7 @@ hidden_tasks = ["done", "later"]
 │                                                                                  ││ nr          2                    │
 │                                                                                  ││ blocked by  Call client (2)      │
 │                                                                                  ││ blocked by  Twin (line 4)        │
-│                                                                                  ││ blocked by  Lone (line 6)        │
+│                                                                                  ││ blocked by  Lone (id:t2)         │
 │                                                                                  ││ missing prerequisite zz          │
 │                                                                                  ││                                  │
 │                                                                                  ││                                  │

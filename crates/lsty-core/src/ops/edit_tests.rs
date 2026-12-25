@@ -6,7 +6,7 @@ use super::{
     test_util::{Dir, folder, parts, said},
 };
 use crate::{
-    errs::Code,
+    errs::{Code, Lsty},
     list::{Params, load},
     lock::Cancel,
 };
@@ -124,14 +124,11 @@ const ROWS: &[Row] = &[
         )),
     ),
     (
-        "a claim edited out drops an owner and dates a text it held off",
+        "a claim edited out whose owner held off a date word",
         "owner:agent1 started:2026-09-29T0800Z 2026-01-01 A\n",
         "owner:agent1 started:2026-09-29T0800Z 2026-01-01 A\n",
         "owner:agent1 2026-01-01 A",
-        Ok((
-            "2026-09-29 2026-01-01 A\n",
-            "1 2026-09-29 2026-01-01 A\n1 was claimed by agent1",
-        )),
+        Err(Code::WrongState),
     ),
     (
         "a line cleared meanwhile",
@@ -250,10 +247,16 @@ fn an_edit_under_a_held_claim_needs_takeover_too() {
 fn an_archived_task_cannot_be_edited() {
     let dir = folder("Open\n", Some("x 2026-09-01 Old id:o\n"));
     let target = parse_one("edit", "id:o").unwrap();
-    let err = plan_for(&dir, &Actor::Human, &target, ClaimOpts::default())
-        .unwrap_err();
-    assert_eq!(err.code(), Code::WrongState);
-    assert_eq!(err.hint().as_deref(), Some("use lsty reopen id:o first"));
+    // an id takes no guard, an agent's either
+    for actor in [Actor::Human, Actor::named("agent1").unwrap()] {
+        let err =
+            plan_for(&dir, &actor, &target, ClaimOpts::default()).unwrap_err();
+        assert_eq!(err.code(), Code::WrongState);
+        assert_eq!(
+            err.hint(&Lsty::CLI).as_deref(),
+            Some("use lsty reopen id:o first")
+        );
+    }
 }
 
 #[test]
@@ -321,6 +324,18 @@ fn the_plan_carries_the_line_and_the_name_the_target_used() {
         plan_for(&dir, &Actor::Human, &target, ClaimOpts::default()).unwrap();
     assert_eq!(by_id.raw(), b"Call client id:k3f9");
     assert_eq!(by_id.unchanged().cli(), b"k3f9 unchanged");
+    // a refusal after the editor names the task as it was typed
+    for (typed, want) in [
+        ("id:k3f9", "use lsty pri id:k3f9 A"),
+        ("01", "use lsty pri 01 A"),
+    ] {
+        let target = parse_one("edit", typed).unwrap();
+        let opts = ClaimOpts::default();
+        let plan = plan_for(&dir, &Actor::Human, &target, opts).unwrap();
+        let text = b"Call client id:k3f9 pri:A";
+        let err = edit(&dir.env(), &plan, text, opts).unwrap_err();
+        assert_eq!(err.hint(&Lsty::CLI).as_deref(), Some(want));
+    }
 }
 
 #[test]

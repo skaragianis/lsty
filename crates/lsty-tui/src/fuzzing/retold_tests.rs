@@ -30,11 +30,12 @@ fn retold() -> Vec<Retold> {
         retold_others(),
         retold_pastes(),
         retold_unkept(),
+        retold_waits(),
     ]
     .concat()
 }
 
-/// [`retold`] of keys that said words a step drops ([`Kind::dropped`]),
+/// [`retold`] of keys that said words a step drops ([`Role::Note`]),
 /// which neither an undo nor a redo says again.
 fn retold_unkept() -> Vec<Retold> {
     let line = of(1, O::Line(b"A x:1 x:2".to_vec()));
@@ -45,8 +46,7 @@ fn retold_unkept() -> Vec<Retold> {
         first(b"x:1", None),
         of(1, O::NotDates(vec![b"due:soon".to_vec()])),
         of(1, O::NotValid(vec![b"rec:zz".to_vec()])),
-        of(1, O::WouldCloseCycle("b".into())),
-        of(1, O::NextAdded(b"t".to_vec(), "due 2026-01-02".into())),
+        of(1, O::NextAdded(task_words("t"), "due 2026-01-02".into())),
     ] {
         let key = vec![word, line.clone()];
         for (way, stacks) in [(Way::Redo, [1, 0]), (Way::Undo, [0, 1])] {
@@ -85,7 +85,7 @@ fn retold_counts() -> Vec<Retold> {
         (
             counted(),
             &[],
-            undid(&[done(1, "A"), of(2, O::Done(true, b"B".to_vec()))]),
+            undid(&[done(1, "A"), of(2, O::Done(true, task_words("B")))]),
             &["A", "B"],
             ([0, 1], false),
         ),
@@ -126,7 +126,6 @@ fn retold_pastes() -> Vec<Retold> {
     let moved = C::Count(Count::Pasted(1, 1, 0));
     let changed = fixed(1, Fixed::ChangedSince);
     let unrestored = C::Unrestored("b".into());
-    let closes = of(2, O::WouldCloseCycle("b".into()));
     vec![
         (
             vec![moved.clone(), changed.clone(), unrestored.clone()],
@@ -134,13 +133,6 @@ fn retold_pastes() -> Vec<Retold> {
             undid(std::slice::from_ref(&moved)),
             &[],
             ([0, 1], true),
-        ),
-        (
-            vec![moved.clone(), closes],
-            &["H"],
-            redid(std::slice::from_ref(&moved)),
-            &[],
-            ([1, 0], true),
         ),
         (
             vec![moved.clone(), changed.clone(), unrestored],
@@ -240,10 +232,39 @@ fn retold_archives() -> Vec<Retold> {
     ]
 }
 
+/// [`retold`] of keys that gave or took a `dep:`.
+fn retold_waits() -> Vec<Retold> {
+    let waits = |how| of(2, O::Waits(how, vec![row(1)]));
+    vec![
+        (
+            vec![waits(Waits::NoLonger)],
+            &["B"],
+            again(Way::Redo, [waits(Waits::Now)]),
+            &["B"],
+            ([1, 0], false),
+        ),
+        // The `dep:` given back on an id no line holds: `no task` says it,
+        // which taking it off never does.
+        (
+            vec![waits(Waits::NoLonger)],
+            &["B", "id:x"],
+            undid(&[C::NoTask("id:x".into())]),
+            &[],
+            ([0, 1], true),
+        ),
+        (
+            vec![waits(Waits::Now)],
+            &["B", "id:x"],
+            undid(&[]),
+            &[],
+            ([0, 1], true),
+        ),
+    ]
+}
+
 /// [`retold`] of keys that named their tasks otherwise.
 fn retold_others() -> Vec<Retold> {
     let twins = C::Twins("b".into(), 2, vec![]);
-    let waits = |how| of(2, O::Waits(how, vec![row(1)]));
     vec![
         (
             vec![of(1, O::Prioritized(pri(b'A')))],
@@ -251,13 +272,6 @@ fn retold_others() -> Vec<Retold> {
             undid(&[of(1, O::Prioritized(pri(b'B')))]),
             &["A"],
             ([0, 1], false),
-        ),
-        (
-            vec![waits(Waits::NoLonger)],
-            &["B"],
-            again(Way::Redo, [waits(Waits::Now)]),
-            &["B"],
-            ([1, 0], false),
         ),
         (
             vec![done(1, "A"), archived_to(Some(1))],
@@ -308,7 +322,9 @@ fn retold_others() -> Vec<Retold> {
 fn heads(press: &Press<'_>, words: Texts) -> [Vec<Head>; 2] {
     let mut words = words.iter().map(|w| w.as_bytes().to_vec());
     let undo = press.aim == Some(Action::Undo);
-    heads_of(&press.said, undo, |_, _| words.next().unwrap_or_default())
+    heads_of(&press.said, undo, |_, _, _| {
+        words.next().unwrap_or_default()
+    })
 }
 
 pub(super) fn undos_count_what_their_key_did() {
@@ -317,7 +333,7 @@ pub(super) fn undos_count_what_their_key_did() {
         let mut steps = Steps::default();
         let mut press = press(&rows, &[]);
         press.said = read(key.clone());
-        steps.follow(&press, [1, 0], || heads(&press, named));
+        steps.push(&press, ([1, 0], [&NONE; 2]), || heads(&press, named));
         // A redo takes the step an undo put on its stack.
         let redo = said[0] == C::Way(Way::Redo, true);
         press.said = read(said.clone());
@@ -325,9 +341,29 @@ pub(super) fn undos_count_what_their_key_did() {
             steps.0.swap(0, 1);
         }
         let way = if redo { Action::Redo } else { Action::Undo };
-        press.aim = press.said.undone.then_some(way);
-        let follow = || steps.follow(&press, stacks, || heads(&press, words));
+        press.aim = press.said.way.and(Some(way));
+        let follow = || {
+            steps.held(&press, (stacks, [&NONE; 2]), || heads(&press, words));
+        };
         let held = catch_unwind(AssertUnwindSafe(follow)).is_ok();
         assert_eq!(held, holds, "{key:?} {said:?} {stacks:?}");
+    }
+}
+
+/// The undos and redos of a paste into a selection the filter hides, each
+/// of which takes the pasted task out or gives it back, save it once.
+#[test]
+fn a_write_undone_and_redone_is_remembered_once() {
+    let mut side = Side::new(b"A\nB\nC", 0);
+    for key in ["yy", "p", "v", "k", "<Esc>"] {
+        side.checked(key, &[]);
+    }
+    keys(&mut side.model, "/C<CR>");
+    for round in 0..3 {
+        side.checked("u", &[]);
+        side.checked("<C-r>", &[]);
+        let last = side.last.as_ref().unwrap();
+        let lines = last.tasks.iter().flatten().count();
+        assert_eq!((lines, last.out.len()), (2, 1), "round {round}");
     }
 }

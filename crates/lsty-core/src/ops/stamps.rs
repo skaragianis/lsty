@@ -3,12 +3,10 @@
 //! `pri`, not by a `pri:` tag.
 
 use super::{
-    env::Actor,
-    finish::do_hint,
     lifecycle::{emptied, hollowed},
     pri::parse_letter,
     staged::{Path, Row},
-    tx::{Tx, gone, run_hint, stamped, wrong_state},
+    tx::{Tx, gone, stamped, wrong_state},
 };
 use crate::{
     errs::{
@@ -16,17 +14,17 @@ use crate::{
         Result, Source, Verb, Words, lossy,
     },
     list::{State, Task, TaskId},
-    todotxt::{Line, Priority},
+    todotxt::{Line, Priority, is_gap},
 };
 
 impl Tx {
     /// Checks every line staged on the text path against the line it
     /// replaces, and refuses any write that leaves a task with no text.
-    pub(super) fn check_stamps(&self, actor: &Actor) -> Result<()> {
+    pub(super) fn check_stamps(&self) -> Result<()> {
         for source in [Source::Todo, Source::Done] {
             for row in self.file(source).rows() {
                 self.check_emptied(row)?;
-                self.check_row(row, actor)?;
+                self.check_row(row)?;
             }
         }
         Ok(())
@@ -40,38 +38,36 @@ impl Tx {
             return Ok(());
         };
         let task = self.snap.task(id).ok_or_else(gone)?;
-        if hollowed(self.snap.line(task), &Line::parse_shared(&row.raw)) {
+        if hollowed(self.snap.line(task), &row.line()) {
             return Err(emptied(self, id));
         }
         Ok(())
     }
 
-    fn check_row(&self, row: &Row, actor: &Actor) -> Result<()> {
+    fn check_row(&self, row: &Row) -> Result<()> {
         let Some(cur) = row.edited_line() else {
             return Ok(());
         };
         if row.added {
             new_line_error(&cur)?;
         } else if let Some(id) = row.task {
-            self.stamp_error((id, actor), &cur, row.path)?;
+            self.stamp_error(id, &cur, row.path)?;
         }
         self.check_written_tags(row, &cur)
     }
 
     /// Refuses a change `cur` makes to the stamps of task `id` that a text
-    /// by `actor` on `path` may not make.
+    /// on `path` may not make.
     pub(super) fn stamp_error(
         &self,
-        (id, actor): (TaskId, &Actor),
+        id: TaskId,
         cur: &Line,
         path: Path,
     ) -> Result<()> {
         let handle = self.handle(id);
         let task = self.snap.task(id).ok_or_else(gone)?;
         let old = self.snap.line(task);
-        if let Some(hint) =
-            self.life_hint(cur, (id, actor), path == Path::Typed)
-        {
+        if let Some(hint) = self.life_hint(cur, id, path == Path::Typed) {
             return Err(stamped(&self.snap, id, &handle, hint));
         }
         if self.id_fixed(task, cur) {
@@ -87,36 +83,64 @@ impl Tx {
     }
 }
 
+/// The first word of the head of `line`, empty without a head.
+fn first_word(line: &Line) -> &[u8] {
+    line.head()
+        .split(|b| is_gap(*b))
+        .find(|w| !w.is_empty())
+        .unwrap_or_default()
+}
+
+/// Whether the stamp `cur` starts with is new and was a word of the text of
+/// `old`: it is not the first word of `old`'s head, and `old` reads it at
+/// least as often as all of `cur`, so a word typed in front of an equal one
+/// is not.
+pub(super) fn word_read(old: &Line, cur: &Line) -> bool {
+    let count = |text: &[u8], word: &[u8]| {
+        text.split(|b| is_gap(*b)).filter(|w| *w == word).count()
+    };
+    let word = first_word(cur);
+    !word.is_empty()
+        && word != first_word(old)
+        && count(old.description(), word) >= count(cur.raw(), word)
+}
+
+/// The hint for a change of a date.
+fn date_hint(old: &Line, cur: &Line) -> Option<Hint> {
+    if old.completed() != cur.completed() {
+        Some(Hint::Words(Words::CompletionStamped))
+    } else if old.created() != cur.created() {
+        Some(Hint::Words(Words::CreationStamped))
+    } else {
+        None
+    }
+}
+
 impl Tx {
     /// The hint for a change of the done mark or, unless the dates are
     /// `typed` text, of a date, if there is one.
-    fn life_hint(
-        &self,
-        cur: &Line,
-        (id, actor): (TaskId, &Actor),
-        typed: bool,
-    ) -> Option<Hint> {
+    fn life_hint(&self, cur: &Line, id: TaskId, typed: bool) -> Option<Hint> {
         let old = self.line(id)?;
-        let named = || (id, self.typed(id));
+        let task = self.task(id)?;
+        let run =
+            |verb| self.call_step(verb, (task, self.typed(id)), After::None);
         if !old.is_done() && cur.is_done() {
-            Some(do_hint(self, actor, id))
+            Some(if word_read(old, cur) {
+                Hint::Words(Words::StampWord)
+            } else {
+                run(Verb::Do)
+            })
         } else if old.is_done() && !cur.is_done() {
-            Some(self.reopen_hint(named(), After::None))
-        } else if typed {
-            None
-        } else if old.completed() != cur.completed() {
-            Some(Hint::Words(Words::CompletionStamped))
-        } else if old.created() != cur.created() {
-            Some(Hint::Words(Words::CreationStamped))
+            Some(run(Verb::Reopen))
         } else {
-            None
+            date_hint(old, cur).filter(|_| !typed)
         }
     }
 
     /// Whether `cur` changes the id of `task`, which only a twin may.
     fn id_fixed(&self, task: &Task, cur: &Line) -> bool {
         self.snap
-            .id_of(task)
+            .id_text(task)
             .is_some_and(|id| cur.tags().id != Some(id))
             && !self.twinned(task)
     }
@@ -138,7 +162,7 @@ impl Tx {
         for dep in self.new_deps(row, cur) {
             self.check_dep_target(&dep)?;
         }
-        let old = Line::parse_shared(&row.orig);
+        let old = super::staged::parse(&row.orig);
         match new_pri(&old, cur)? {
             Some(priority) => Err(self.pri_tag_error(row, priority)),
             None => Ok(()),
@@ -156,10 +180,11 @@ impl Tx {
         let Some(task) = self.snap.task(id) else {
             return gone();
         };
-        // `pri` gives one priority to each task named: the refused one, or
-        // under a selection every task of it
-        let name = self.typed(id).called();
-        let hint = run_hint(Verb::Pri, [name], After::Priority(priority));
+        let hint = self.call_step(
+            Verb::Pri,
+            (task, self.typed(id)),
+            After::Priority(priority),
+        );
         let said = (Fixed::PriorityByTag, hint.into());
         self.refused(task, self.handle(id), said)
     }

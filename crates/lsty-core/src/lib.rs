@@ -20,11 +20,11 @@ pub mod visible;
 
 pub mod priority;
 
-pub mod errs;
-
 pub mod case;
 
 pub mod todotxt;
+
+pub mod errs;
 
 pub mod dates;
 

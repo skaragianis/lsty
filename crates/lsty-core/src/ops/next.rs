@@ -5,7 +5,7 @@
 use super::{
     claim::owner_of,
     env::{Actor, Env},
-    id::with_drawn_id,
+    id::{Pick, own_id},
     ids::Taken,
     lifecycle::{blockers, by_actor, undep_hint, with_claim},
     result::Outcome,
@@ -16,8 +16,10 @@ use super::{
 use crate::{
     errs::{
         Clause, Count, Fixed, Hint, Msg, Name, Of, Ref, Result, Skip, Source,
+        TaskWords,
     },
-    list::{Snapshot, SortField, State, Task, TaskId},
+    list::{Order, Snapshot, SortField, State, Task, TaskId},
+    priority::Priority,
     query::{Context, Query},
 };
 
@@ -67,6 +69,9 @@ pub struct Reading {
     pub snapshot: Snapshot,
     /// The chosen task, if there is one.
     pub task: Option<TaskId>,
+    /// The waiting task whose letter the chosen task ranks by, when it is
+    /// not the chosen task's own.
+    lender: Option<TaskId>,
     /// What was seen on the way.
     pub seen: Survey,
     /// What to tell the caller.
@@ -74,8 +79,18 @@ pub struct Reading {
 }
 
 impl Reading {
-    /// What to tell the caller, as the command line prints it.
-    pub fn messages(&self) -> Vec<Vec<u8>> {
+    /// The waiting task the chosen one ranks by and its letter, named
+    /// only when asked: a text answer never needs it.
+    pub fn lent_by(&self) -> Option<(Priority, Ref)> {
+        lent_by(&self.snapshot, self.lender)
+    }
+}
+
+#[cfg(test)]
+impl Reading {
+    /// What to tell the caller, each command after a bare `lsty`, for
+    /// tests; the command line repeats the call's options.
+    pub(crate) fn messages(&self) -> Vec<Vec<u8>> {
         self.said.iter().map(Msg::cli).collect()
     }
 }
@@ -85,17 +100,39 @@ impl Reading {
 pub struct Started {
     /// What was written; its tasks are the claimed task, if there was one.
     pub outcome: Outcome,
+    /// The waiting task whose letter the claimed task ranks by, in
+    /// `outcome.read()`, when it is not its own.
+    lender: Option<TaskId>,
     /// What was seen on the way.
     pub seen: Survey,
+}
+
+impl Started {
+    /// The waiting task the claimed one ranks by and its letter, named in
+    /// the lists that chose, only when asked.
+    pub fn lent_by(&self) -> Option<(Priority, Ref)> {
+        lent_by(self.outcome.read(), self.lender)
+    }
 }
 
 /// The choice: a task, and what was seen on the way.
 #[derive(Debug)]
 struct Chosen {
     task: Option<TaskId>,
+    /// The waiting task the chosen one ranks by, when not itself.
+    lender: Option<TaskId>,
     /// The own claim does not match the filter.
     mismatch: bool,
     seen: Survey,
+}
+
+/// `lender` and its letter, named in `snap`, which chose.
+fn lent_by(
+    snap: &Snapshot,
+    lender: Option<TaskId>,
+) -> Option<(Priority, Ref)> {
+    let lender = snap.task(lender?)?;
+    Some((snap.line(lender).priority()?, snap.ref_of(lender)))
 }
 
 /// Reads the lists under shared locks and chooses; nothing is written.
@@ -120,6 +157,7 @@ pub fn next_read(env: &Env<'_>, params: &NextParams) -> Result<Reading> {
     said.extend(snapshot.warnings_for(task));
     Ok(Reading {
         task: task.map(Task::task_id),
+        lender: chosen.lender,
         seen: chosen.seen,
         said,
         snapshot,
@@ -134,8 +172,10 @@ pub fn next_read(env: &Env<'_>, params: &NextParams) -> Result<Reading> {
 /// Whatever the operation refuses with.
 pub fn next_start(env: &Env<'_>, params: &NextParams) -> Result<Started> {
     let mut seen = Survey::default();
+    let mut lender = None;
     let outcome = run(env, "next", false, |tx| {
         let chosen = choose(tx.snapshot(), env, params);
+        lender = chosen.lender;
         let planned = plan(tx, env, &chosen);
         seen = chosen.seen;
         for note in filter_notes(&params.filter) {
@@ -143,7 +183,11 @@ pub fn next_start(env: &Env<'_>, params: &NextParams) -> Result<Started> {
         }
         planned
     })?;
-    Ok(Started { outcome, seen })
+    Ok(Started {
+        outcome,
+        lender,
+        seen,
+    })
 }
 
 fn plan(tx: &mut Tx, env: &Env<'_>, chosen: &Chosen) -> Result<()> {
@@ -174,32 +218,33 @@ fn claim(
     chosen: &Chosen,
     id: TaskId,
 ) -> Result<()> {
+    let given = own_id(
+        tx,
+        env,
+        id,
+        Pick {
+            chosen: None,
+            taken: &mut Taken::new([]),
+        },
+    )?;
+    if given.is_some() {
+        tx.did_last();
+    }
+    let mut line = tx.current(id).ok_or_else(gone)?;
     let task = tx.task(id).ok_or_else(gone)?;
     let snap = tx.snapshot();
-    let mut line = snap.line(task).clone();
-    let text = line.text();
-    let fresh = if snap.id_of(task).is_some() {
-        None
-    } else {
-        Some(Taken::new(tx.edited_ids()).draw(snap, env.ids)?)
-    };
-    let handle = fresh
+    let text = TaskWords::of(snap.line(task));
+    let handle = given
         .as_ref()
         .map_or_else(|| handle_of(snap, task), ToString::to_string);
     let name = snap.name(task, task.nr().to_string());
     let notes = self_notes(snap, task, chosen, &name.clone().typed(&handle));
-    if let Some(fresh) = fresh {
-        line = with_drawn_id(&line, &fresh, env.clock.today_stamp());
-        let id = Some(fresh.clone());
-        let given = Of::IsId(fresh.to_string(), false);
-        tx.did(Name { id, ..name.clone() }.of(given));
-    }
     if !chosen.seen.resumed {
         line = with_claim(&line, env);
         let by = Of::StartedBy(env.actor.name().to_owned(), text);
         tx.did(name.typed(handle).of(by));
     }
-    tx.set(id, line.raw(), Path::Action);
+    tx.set_line(id, line, Path::Action);
     for note in notes {
         tx.say(note);
     }
@@ -224,7 +269,7 @@ fn self_notes(
         return Vec::new();
     }
     let said = |of| name.clone().of(of);
-    let mut notes = vec![said(Of::Resumed(snap.line(task).text()))];
+    let mut notes = vec![said(Of::Resumed(TaskWords::of(snap.line(task))))];
     if task.blocked() {
         notes.push(blocked_note(snap, task, name.clone()));
     }
@@ -263,7 +308,8 @@ struct Scan<'a> {
     /// The oldest own claim, and whether the filter matches it.
     own: Option<(&'a Task, bool)>,
     seen: Survey,
-    ready: Vec<&'a Task>,
+    /// The first ready task by the sort, ties in file order.
+    best: Option<(Order<'a>, &'a Task)>,
 }
 
 fn choose(snap: &Snapshot, env: &Env<'_>, params: &NextParams) -> Chosen {
@@ -273,7 +319,7 @@ fn choose(snap: &Snapshot, env: &Env<'_>, params: &NextParams) -> Chosen {
         ctx: Context::from_clock(env.clock),
         own: None,
         seen: Survey::default(),
-        ready: Vec::new(),
+        best: None,
     };
     for task in snap.in_source(Source::Todo) {
         scan.visit(snap, task);
@@ -303,8 +349,16 @@ impl<'a> Scan<'a> {
             if task.blocked() {
                 self.seen.blocked += 1;
             } else if !task.later() {
-                self.ready.push(task);
+                self.offer(snap, task);
             }
+        }
+    }
+
+    /// Keeps `task`, which is ready, when it sorts before the best so far.
+    fn offer(&mut self, snap: &'a Snapshot, task: &'a Task) {
+        let order = snap.order(task, self.params.sort);
+        if self.best.as_ref().is_none_or(|(best, _)| order < *best) {
+            self.best = Some((order, task));
         }
     }
 
@@ -312,20 +366,35 @@ impl<'a> Scan<'a> {
         let Self {
             own,
             mut seen,
-            mut ready,
+            best,
             params,
+            ctx,
             ..
         } = self;
-        let (task, mismatch) = if let Some((own, matches)) = own {
+        if let Some((own, matches)) = own {
             seen.resumed = true;
-            (Some(own.task_id()), !matches)
-        } else {
-            snap.sort(&mut ready, params.sort);
-            (ready.first().map(|i| i.task_id()), false)
-        };
+            return Chosen {
+                task: Some(own.task_id()),
+                lender: None,
+                mismatch: !matches,
+                seen,
+            };
+        }
+        let best = best.map(|(_, task)| task);
+        let lent = best
+            .filter(|_| params.sort == SortField::Priority)
+            .and_then(|best| {
+                snap.lent(best, |t| {
+                    t.state() == State::Todo
+                        && !t.later()
+                        && params.filter.matches(snap, t, &ctx)
+                })
+            });
         Chosen {
-            task,
-            mismatch,
+            task: lent
+                .map_or_else(|| best.map(Task::task_id), |l| Some(l.task)),
+            lender: lent.map(|l| l.lender),
+            mismatch: false,
             seen,
         }
     }

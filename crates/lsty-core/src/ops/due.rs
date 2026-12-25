@@ -59,7 +59,7 @@ fn set_due(tx: &mut Tx, env: &Env<'_>, id: TaskId, date: Date) -> Result<()> {
         }
         Applied::Added(next) | Applied::Set(next, _) => next,
     };
-    tx.set_edited(env, id, &next)?;
+    tx.set_edited(env, id, next)?;
     tx.did(name.of(Of::Due(date.into())));
     Ok(())
 }
@@ -74,7 +74,7 @@ fn clear_due(tx: &mut Tx, env: &Env<'_>, id: TaskId) -> Result<()> {
     let next = line
         .remove_token(at)
         .map_err(|_| tx.stamp_word_refusal(id))?;
-    tx.set_edited(env, id, &next)?;
+    tx.set_edited(env, id, next)?;
     tx.did(name.of(Of::Fixed(Fixed::DueCleared)));
     Ok(())
 }

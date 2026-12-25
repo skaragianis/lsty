@@ -1,8 +1,10 @@
 //! VISUAL mode: a selection of whole shown rows, from the anchor to the
 //! cursor, that an action takes as its tasks.
 
+use std::cell::Cell;
+
 use lsty_core::{
-    errs::Fixed,
+    errs::{Fixed, Notice, Nr, Source},
     keys::{Action, Mode},
     list::{Snapshot, TaskId},
     ops::Landing,
@@ -10,37 +12,259 @@ use lsty_core::{
 
 use crate::{
     counts::ids_of,
+    history::StepId,
     model::{Lost, Model},
+    press::Refusal,
     rows::Row,
-    track::{Moves, Place, Went, landed_at},
+    track::{Moves, Place, landed_at, text},
 };
 
-/// The last selection: its lines, from the anchor to the cursor, as the
-/// readings since have found them, and whether an outside edit rewrote
-/// one of them or left it not known to be the same task.
+#[cfg(any(test, feature = "fuzzing"))]
+thread_local! {
+    /// How many selections have ended into the last one, which tells the
+    /// fuzz which one `gv` takes.
+    pub(crate) static ENDED: Cell<usize> = const { Cell::new(0) };
+}
+
+/// What `gv` would select: the rows of the anchor and the cursor, or why
+/// not.
+type Reselect = Result<(usize, usize), Refusal>;
+
+/// The last selection: its tasks, and the answer of `gv` for the rows
+/// shown, until they are built again.
 pub(crate) struct Last {
-    pub(crate) lines: Vec<Place>,
-    pub(crate) changed: bool,
+    tasks: Tasks,
+    seen: Cell<Option<Reselect>>,
 }
 
 impl Last {
-    /// The selection after a reading `moves` made, `new`; none when one of
-    /// its tasks is gone.
-    fn follow(self, moves: &Moves<'_>, new: &Snapshot) -> Option<Self> {
-        let unknown = |at| moves.outside() && moves.went(at) == Went::Unknown;
-        let changed = self.changed
-            || (self.lines.iter())
-                .any(|&at| unknown(at) || moves.rewritten(at, new));
-        let lines = (self.lines.into_iter())
-            .map(|at| {
-                if unknown(at) {
-                    moves.held(at)
-                } else {
-                    moves.follow(at)
-                }
+    /// Takes the lines of the tasks from `rows`, built from `snap`, before
+    /// they are built again, and forgets the answer kept for them.
+    pub(crate) fn settle(&mut self, rows: &[Row], snap: &Snapshot) {
+        if let Tasks::Shown(anchor, cursor) = self.tasks {
+            let was = shown(rows, (anchor, cursor));
+            let mut marks = Marks::none(was.ends, snap);
+            was.lines.for_each(|at| marks.mark(at));
+            let out = Vec::new();
+            self.tasks = Tasks::Held(Held { marks, out });
+        }
+        self.seen.set(None);
+    }
+}
+
+/// What became of the tasks of the last selection.
+enum Tasks {
+    /// The rows from the anchor to the cursor, as they were built when the
+    /// selection ended.
+    Shown(usize, usize),
+    /// Known, whether they stand or a write of this session took them.
+    Held(Held),
+    /// Another program changed one of them, or left one not known to be
+    /// the same task, or changed the files while one was out; or an undo
+    /// did not give the files back as they were.
+    Changed,
+}
+
+/// The tasks of a selection that stand, on these lines of the reading
+/// shown, and those the writes of this session took, the latest last.
+struct Held {
+    marks: Marks,
+    out: Vec<Took>,
+}
+
+/// The tasks of a selection one write took out, or put in the other file:
+/// its undo, or its redo when it was an undo, gives them back: the next
+/// rewind of that step.
+struct Took {
+    step: StepId,
+    /// How many lines the files held before it.
+    len: usize,
+    /// Their lines before it, and those of the ends of the selection.
+    lines: Vec<Place>,
+    ends: (Place, Place),
+}
+
+/// The lines of the tasks of a selection, a mark for each line of todo.txt
+/// and then of done.txt, and the lines of its anchor and its cursor.
+struct Marks {
+    on: Vec<bool>,
+    /// How many of them are lines of todo.txt.
+    todo: usize,
+    len: usize,
+    ends: (Place, Place),
+}
+
+/// How many lines todo.txt and done.txt hold in `snap`.
+fn files(snap: &Snapshot) -> [usize; 2] {
+    [Source::Todo, Source::Done].map(|s| snap.file(s).lines.len())
+}
+
+impl Marks {
+    /// Marks none of the lines of `snap` yet.
+    fn none(ends: (Place, Place), snap: &Snapshot) -> Self {
+        let [todo, done] = files(snap);
+        Self {
+            on: vec![false; todo + done],
+            todo,
+            len: 0,
+            ends,
+        }
+    }
+
+    fn index(&self, at: Place) -> usize {
+        at.source.pick(0, self.todo) + at.nr.index()
+    }
+
+    fn mark(&mut self, at: Place) {
+        let i = self.index(at);
+        if let Some(on) = self.on.get_mut(i) {
+            *on = true;
+            self.len += 1;
+        }
+    }
+
+    fn has(&self, at: Place) -> bool {
+        self.on.get(self.index(at)) == Some(&true)
+    }
+
+    /// The marked lines of both files.
+    fn lines(&self) -> impl Iterator<Item = Place> {
+        let on = self.on.iter().enumerate().filter(|(_, on)| **on);
+        on.filter_map(|(i, _)| {
+            let (source, i) = match i.checked_sub(self.todo) {
+                Some(i) => (Source::Done, i),
+                None => (Source::Todo, i),
+            };
+            let nr = Nr::from_index(i)?;
+            Some(Place { source, nr })
+        })
+    }
+}
+
+impl Held {
+    /// The marks when every task stands; else why `gv` selects none.
+    fn standing(&self) -> Result<&Marks, Refusal> {
+        if self.marks.len == 0 {
+            Err(Refusal::Says(Notice::NoLastVisual))
+        } else if self.out.is_empty() {
+            Ok(&self.marks)
+        } else {
+            Err(Refusal::Changed)
+        }
+    }
+}
+
+impl Tasks {
+    /// The tasks after the reading `new` that `moves` made of the lines
+    /// `rows` were built from: an outside edit or a write of this session.
+    fn follow(self, rows: &[Row], moves: &Moves<'_>, new: &Snapshot) -> Self {
+        let held = match self {
+            Self::Shown(anchor, cursor) => {
+                shown(rows, (anchor, cursor)).follow(moves, new)
+            }
+            Self::Held(Held { marks, out }) => {
+                let (ends, lines) = (marks.ends, marks.lines());
+                Was { lines, ends, out }.follow(moves, new)
+            }
+            Self::Changed => None,
+        };
+        held.map_or(Self::Changed, Self::Held)
+    }
+}
+
+/// The tasks of a selection in the reading before the one shown: the lines
+/// of those that stood, and of the ends, and those out.
+struct Was<I> {
+    lines: I,
+    ends: (Place, Place),
+    out: Vec<Took>,
+}
+
+/// The tasks of a selection from the row `anchor` of `rows` to `cursor`.
+fn shown(
+    rows: &[Row],
+    (anchor, cursor): (usize, usize),
+) -> Was<impl Iterator<Item = Place>> {
+    let selected = &rows[anchor.min(cursor)..=anchor.max(cursor)];
+    Was {
+        lines: selected.iter().map(Row::place),
+        ends: (rows[anchor].place(), rows[cursor].place()),
+        out: Vec::new(),
+    }
+}
+
+impl<I: Iterator<Item = Place>> Was<I> {
+    fn follow(self, moves: &Moves<'_>, new: &Snapshot) -> Option<Held> {
+        match moves.wrote {
+            Some((_, by)) => self.wrote(moves, new, by.id()),
+            None => self.edited(moves, new),
+        }
+    }
+
+    /// The marks in the reading `new`, each line where `to` puts its task,
+    /// the lines of those it puts nowhere, and those already out.
+    fn moved(
+        self,
+        new: &Snapshot,
+        to: impl Fn(Place) -> Option<Place>,
+    ) -> (Marks, Vec<Place>, Vec<Took>) {
+        let (anchor, cursor) = self.ends;
+        let ends = to(anchor).zip(to(cursor));
+        let mut marks = Marks::none(ends.unwrap_or(self.ends), new);
+        let mut gone = Vec::new();
+        for at in self.lines {
+            match to(at) {
+                Some(now) => marks.mark(now),
+                None => gone.push(at),
+            }
+        }
+        (marks, gone, self.out)
+    }
+
+    /// The tasks after an outside edit: none when it changed one of them,
+    /// or came while one was out.
+    fn edited(self, moves: &Moves<'_>, new: &Snapshot) -> Option<Held> {
+        // A line the edit kept has its text: only the rest are compared.
+        let (marks, gone, out) = self.moved(new, |at| {
+            moves.kept(at).or_else(|| {
+                let now = moves.follow(at)?;
+                (text(moves.old, at) == text(new, now)).then_some(now)
             })
-            .collect::<Option<_>>()?;
-        Some(Self { lines, changed })
+        });
+        let all = gone.is_empty() && out.is_empty();
+        all.then_some(Held { marks, out })
+    }
+
+    /// The tasks after a write of this session: none when it is an undo
+    /// that did not give the files back as they were.
+    fn wrote(
+        self,
+        moves: &Moves<'_>,
+        new: &Snapshot,
+        step: StepId,
+    ) -> Option<Held> {
+        let ends = self.ends;
+        let (mut marks, lines, mut out) =
+            self.moved(new, |at| moves.follow(at));
+        // A new write is of a new step: it gives nothing back.
+        if let Some(back) = out.pop_if(|took| took.step == step) {
+            // An undo that leaves out a line numbers the rest anew.
+            if back.len != marks.on.len() {
+                return None;
+            }
+            marks.ends = back.ends;
+            back.lines.into_iter().for_each(|at| marks.mark(at));
+        }
+        if !lines.is_empty() {
+            let len = files(moves.old).iter().sum();
+            out.push(Took {
+                step,
+                len,
+                lines,
+                ends,
+            });
+        }
+        Some(Held { marks, out })
     }
 }
 
@@ -77,14 +301,18 @@ impl Model {
         self.visual = Some(at);
     }
 
-    /// `exit_visual`: ends the selection, remembering its lines for `gv`,
-    /// and what a reading took from under it; the cursor stays.
+    /// `exit_visual`: ends the selection, remembering it for `gv`, and
+    /// what a reading took from under it; the cursor stays.
     pub(crate) fn exit_visual(&mut self) {
-        if let Some(lines) = self.selected_lines() {
+        if let Some((anchor, cursor)) = self.selection_ends()
+            && anchor.max(cursor) < self.rows.len()
+        {
             self.last_visual = Some(Last {
-                lines,
-                changed: false,
+                tasks: Tasks::Shown(anchor, cursor),
+                seen: Cell::default(),
             });
+            #[cfg(any(test, feature = "fuzzing"))]
+            ENDED.with(|n| n.set(n.get() + 1));
         }
         if self.visual.take().is_some() {
             self.lost = Lost::None;
@@ -105,13 +333,13 @@ impl Model {
     }
 
     /// `gv`: selects again the tasks of the last selection, the cursor
-    /// back on the end it was on; dim (with a reason) when either task is
-    /// no longer shown or none was ever made.
+    /// back on the end it was on; dim, with the reason
+    /// [`Model::last_visual_rows`] gives, when it cannot.
     pub(crate) fn reselect_visual(&mut self) {
         if self.refused(Action::ReselectVisual, 1) {
             return;
         }
-        let Some((anchor, cursor)) = self.last_visual_rows() else {
+        let Ok((anchor, cursor)) = self.last_visual_rows() else {
             return;
         };
         self.visual = self.rows.get(anchor).map(Row::place);
@@ -120,42 +348,59 @@ impl Model {
         self.scroll();
     }
 
-    /// The lines of the selection, when it holds a task on every row.
-    fn selected_lines(&self) -> Option<Vec<Place>> {
-        let Selected(lines) = self.held()?;
-        lines.into_iter().collect()
+    /// The rows of the anchor and the cursor of the last selection, which
+    /// `gv` and a range over the marks take: when its tasks are all shown,
+    /// as one run from end to end with nothing else between. Else why not:
+    /// none was made; one of them is not shown; or the list changed.
+    /// Worked out once for the rows shown, for it is asked every frame
+    /// while a range waits on the command line.
+    pub(crate) fn last_visual_rows(&self) -> Reselect {
+        let Some(last) = &self.last_visual else {
+            return Err(Refusal::Says(Notice::NoLastVisual));
+        };
+        let answer = last.seen.get().unwrap_or_else(|| self.reselect(last));
+        last.seen.set(Some(answer));
+        answer
     }
 
-    /// The rows of the lines of the last selection, when every one is still
-    /// shown.
-    pub(crate) fn last_visual_shown(&self) -> Option<Vec<usize>> {
-        let last = self.last_visual.as_ref()?;
-        let row_of = self.row_index();
-        last.lines.iter().map(|&at| row_of(at)).collect()
-    }
-
-    /// The rows of the ends of the last selection, when every one of its
-    /// lines is still shown and they stand as one run, as a selection
-    /// put back after a reading is.
-    pub(crate) fn last_visual_rows(&self) -> Option<(usize, usize)> {
-        run_ends(&self.last_visual_shown()?)
+    fn reselect(&self, last: &Last) -> Reselect {
+        let marks = match &last.tasks {
+            Tasks::Shown(anchor, cursor) => return Ok((*anchor, *cursor)),
+            Tasks::Held(held) => held.standing()?,
+            Tasks::Changed => return Err(Refusal::Changed),
+        };
+        let on = |row: &Row| marks.has(row.place());
+        let Some(lo) = self.rows.iter().position(on) else {
+            return Err(Refusal::Says(Notice::VisualNotShown));
+        };
+        let run = self.rows[lo..].iter().take_while(|r| on(r)).count();
+        let hi = lo + run - 1;
+        if run == marks.len {
+            let (anchor, cursor) = marks.ends;
+            let ends = self.row_at(anchor) <= self.row_at(cursor);
+            return Ok(if ends { (lo, hi) } else { (hi, lo) });
+        }
+        let rest = self.rows[hi + 1..].iter().filter(|r| on(r)).count();
+        Err(if run + rest == marks.len {
+            Refusal::Changed
+        } else {
+            Refusal::Says(Notice::VisualNotShown)
+        })
     }
 
     /// Follows the places remembered across a reading `moves` made: the
     /// history, the clipboard, the sticky lines, the peek, the pointer, the
-    /// last selection's ends (gone when either line is gone, not merely
-    /// unshown) and the jump list (`jumps.rs`).
+    /// last selection and the jump list (`jumps.rs`).
     pub(crate) fn remap_places(&mut self, moves: &Moves<'_>) {
         self.hist.follow(&moves.remap);
         self.remap_clip(moves);
         self.sticky.remap(moves);
         self.remap_peek(moves);
         self.remap_pointer(moves);
-        let new = &self.snap;
-        self.last_visual = self
-            .last_visual
-            .take()
-            .and_then(|last| last.follow(moves, new));
+        self.last_visual = self.last_visual.take().map(|last| Last {
+            tasks: last.tasks.follow(&self.rows, moves, &self.snap),
+            seen: Cell::default(),
+        });
         self.remap_jumps(moves);
     }
 
@@ -250,7 +495,8 @@ impl Model {
         let Some(ends) = self.selection_ends() else {
             return run(self);
         };
-        let (old, rows) = (self.snap.clone(), self.rows.clone());
+        let old = self.snap.clone();
+        let rows: Vec<Place> = self.rows.iter().map(Row::place).collect();
         self.exit_visual();
         if let Some(i) = tasks.first().and_then(|id| self.row_of(*id)) {
             self.cursor = i;
@@ -262,7 +508,7 @@ impl Model {
             self.cursor = ends.1;
         } else {
             let landing = Landing::of(&old, &self.snap);
-            let at = |i: usize| landed_at(&landing, rows.get(i)?.place());
+            let at = |i: usize| landed_at(&landing, *rows.get(i)?);
             self.resume(Some(Selected::of(ends, at)));
         }
         self.reset_keys();
@@ -336,7 +582,7 @@ impl Model {
 /// The anchor and cursor rows of a selection that holds the rows `shown`,
 /// the first and the last in order: none unless they stand as one run, so
 /// that a selection never takes in a row it never held.
-pub(crate) fn run_ends(shown: &[usize]) -> Option<(usize, usize)> {
+fn run_ends(shown: &[usize]) -> Option<(usize, usize)> {
     let (&lo, &hi) = shown.iter().min().zip(shown.iter().max())?;
     (hi - lo + 1 == shown.len()).then(|| {
         if shown.first() > shown.last() {

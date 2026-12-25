@@ -1,7 +1,7 @@
 //! What a clause says the line of its task holds, and counts.
 
 use lsty_core::{
-    errs::{self, Tasks},
+    errs::{self, TaskWords, Tasks},
     ops::Pass,
     todotxt::{Line, Priority},
 };
@@ -32,8 +32,12 @@ pub(in crate::fuzzing) fn left_by(c: Command) -> Option<Pass> {
 pub(in crate::fuzzing) enum Tagged {
     /// The due date of this day.
     Due(String),
-    /// The id.
-    Id(String),
+    /// The id, and the one it replaced when the message says so
+    /// (`(was id:X)`).
+    Id(String, Option<String>),
+    /// The id another task's line holds (`id:I is taken by N`), which the
+    /// key did not act on.
+    Taken(String),
     /// Any other word, as the line holds it.
     Word(Vec<u8>),
 }
@@ -43,19 +47,44 @@ impl Tagged {
     pub(in crate::fuzzing) fn on(&self, line: &Line) -> bool {
         let [key, value] = match self {
             Self::Due(day) => [&b"due"[..], day.as_bytes()],
-            Self::Id(id) => [&b"id"[..], id.as_bytes()],
+            Self::Id(id, _) | Self::Taken(id) => [&b"id"[..], id.as_bytes()],
             Self::Word(w) => return line.tokens().any(|t| t.text == *w),
         };
         line.tokens().any(|t| t.is_tag(key) && t.value == value)
+    }
+
+    /// Whether `line` holds the tag (`has`), or not, and `was`, the line
+    /// before the key, did as well when `already`, else not; and held as its
+    /// first `id:` the id this one replaced, when the message says which
+    /// (`(was id:X)`).
+    pub(in crate::fuzzing) fn held(
+        &self,
+        has: bool,
+        already: bool,
+        [line, was]: [&Line; 2],
+    ) -> bool {
+        let holds = |l: &Line| self.on(l) == has;
+        let replaced = match self {
+            Self::Id(_, Some(old)) => {
+                let first = was.tokens().find(|t| t.is_tag(b"id"));
+                first.is_some_and(|t| String::from_utf8_lossy(t.value) == *old)
+            }
+            Self::Id(_, None)
+            | Self::Taken(_)
+            | Self::Due(_)
+            | Self::Word(_) => true,
+        };
+        holds(line) && holds(was) == already && replaced
     }
 }
 
 /// What a clause says the line of its task holds once the key wrote it.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::fuzzing) enum Echo {
-    /// ` started`, or (`false`) ` stopped`: whether it is underway (started,
-    /// not done), and was not before the key.
-    Underway(bool),
+    /// ` started` (` by X`), or (`false`) ` stopped`: whether it is
+    /// underway (started, not done), and was not before the key; and the
+    /// `owner:` it then holds, X or none.
+    Underway(bool, Option<String>),
     /// ` is <why>`, as [`errs::pass_words`] says it: the line is in that
     /// state, and was before the key; ` is already due D` is due `D`.
     Passed { why: Pass, due: Option<String> },
@@ -64,7 +93,7 @@ pub(in crate::fuzzing) enum Echo {
     /// the clause after tells where it was archived to.
     Done {
         state: Pass,
-        text: String,
+        text: TaskWords,
         archived: bool,
     },
     /// ` tagged X`, ` due D` and ` is id:I` (a task given an id), or (`has`

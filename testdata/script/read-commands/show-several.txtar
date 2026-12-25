@@ -10,6 +10,10 @@ cmp stdout want-raw
 exec lsty show 3 1 --json --no-config
 stdout '"tasks":\[\{"nr":3,.*\},\{"nr":1,.*\}\],"messages":\["id:parser is in .*"\]\}$'
 
+# A blocker with no plain words is named by its tags.
+exec lsty show 5 --no-config
+stdout '^  blocked by: 4 \+proj id:k \(id:k\)$'
+
 # One bad reference fails the whole call; nothing is shown.
 exit 3 lsty show 1 9 2 --no-config
 stderr '^lsty: no task 9$'
@@ -17,12 +21,14 @@ stderr '^lsty: no task 9$'
 
 exit 2 lsty show --no-config
 stderr '^lsty: missing argument$'
-stderr '^hint: usage: lsty show REFS…$'
+stderr '^hint: usage: lsty --no-config show REFS…$'
 
 -- todo.txt --
 Write parser +spec id:parser
 (C) Add CLI ls +spec dep:parser
 Buy milk dep:gone
++proj id:k
+Wait dep:k
 -- done.txt --
 x 2026-09-28 Write parser id:parser
 -- want-text --

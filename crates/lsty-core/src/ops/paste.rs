@@ -18,9 +18,9 @@ use super::{
     typed::{Warning, soft_tags},
 };
 use crate::{
-    errs::{Code, Count, Error, Msg, Refusal, Result, Source},
+    errs::{Code, Count, Error, FoundId, Msg, Refusal, Result, Source},
     list::Snapshot,
-    todotxt::{Line, one_line, trim},
+    todotxt::{Holds, Line, build, one_line, trim, typed_parts},
 };
 
 /// A line to paste. An own line comes from lsty's own yank; the other
@@ -119,7 +119,7 @@ fn added_deps(
 ) -> impl Iterator<Item = Vec<u8>> {
     let id = line.tags().id;
     let have = id
-        .and_then(|id| snap.tasks_with_id(id).next())
+        .and_then(|id| snap.first_with(id))
         .map_or_else(Vec::new, |task| snap.line(task).tags().deps);
     let skip = copy && id.is_none();
     line.tags()
@@ -138,7 +138,7 @@ struct Pasting<'a> {
     taken: Taken,
     /// The `dep:` ids the own lines bring, to be found in the list.
     deps: Vec<Vec<u8>>,
-    /// The own lines that went in as moves.
+    /// The own lines that went in, as moves or as copies.
     moved: Vec<Moved<'a>>,
     /// The number of lines a foreign text was joined from, when several.
     joined: usize,
@@ -157,7 +157,7 @@ fn stage(
         env,
         after: insert_point(tx, place)?,
         held: Holdings::of(tx, lines),
-        taken: Taken::new(tx.edited_ids().into_iter().chain(own_ids(lines))),
+        taken: Taken::new(own_ids(lines)),
         deps: Vec::new(),
         moved: Vec::new(),
         joined: 0,
@@ -222,11 +222,17 @@ impl<'a> Pasting<'a> {
             let id = self.taken.draw(tx.snapshot(), self.env.ids)?;
             let today = self.env.clock.today_stamp();
             let line = with_drawn_id(&copied, &id, today);
+            self.moved.push(Moved {
+                id: parsed.tags().id.unwrap_or_default().to_vec(),
+                copy: Some(FoundId::new(id)),
+                relink,
+            });
             return Ok((line.raw().to_vec(), Path::Action));
         }
         self.held.take(&parsed);
         self.moved.push(Moved {
             id: parsed.tags().id.unwrap_or_default().to_vec(),
+            copy: None,
             relink,
         });
         Ok((raw.to_vec(), Path::Action))
@@ -235,19 +241,21 @@ impl<'a> Pasting<'a> {
     /// `raw` with a new id drawn for it.
     fn drawn(&mut self, tx: &Tx, raw: Vec<u8>) -> Result<Vec<u8>> {
         let line = Line::parse(raw);
-        Ok(drawn_id(tx, self.env, &mut self.taken, &line)?.to_vec())
+        Ok(drawn_id(tx, self.env, &mut self.taken, &line)?.0.to_vec())
     }
 
-    /// The line of foreign text: joined into one line, with the priority
-    /// in capitals and a new id; and the warning about its values.
+    /// The line of foreign text: joined into one line, its stamps read as a
+    /// typed text's (`typed_parts`), then made a new open task as `spawn`
+    /// makes one (a typed creation date gives way to today's); with a new
+    /// id; and the warning about its values.
     fn foreign(&mut self, tx: &Tx, text: &[u8]) -> Result<(Vec<u8>, Warning)> {
         let (text, lines) = join_foreign(text);
         if lines > 1 {
             self.joined = lines;
         }
-        let text = capital_priority(text);
-        let (raw, warning) = self.copied(&Line::parse(text), &Line::parse([]));
-        if !Line::parse(&raw).has_text() {
+        let line = Line::parse(build(&typed_parts(&text)));
+        let (raw, warning) = self.copied(&line, &Line::parse([]));
+        if Line::parse(&raw).holds() < Holds::Text {
             return Err(invalid_text(
                 Refusal::EmptyTask.into(),
                 Msg::default(),
@@ -265,7 +273,8 @@ impl<'a> Pasting<'a> {
     }
 
     fn summary(&self, n: usize) -> Count {
-        Count::Pasted(n, self.moved.len(), self.joined)
+        let moves = self.moved.iter().filter(|m| m.copy.is_none()).count();
+        Count::Pasted(n, moves, self.joined)
     }
 }
 
@@ -281,12 +290,4 @@ fn join_foreign(text: &[u8]) -> (Vec<u8>, usize) {
         lines += breaks;
     }
     (flat, lines)
-}
-
-/// The text with a priority of its own, `(b)`, written as `(B)`.
-fn capital_priority(mut text: Vec<u8>) -> Vec<u8> {
-    if let [b'(', letter, b')', b' ', ..] = text.as_mut_slice() {
-        letter.make_ascii_uppercase();
-    }
-    text
 }

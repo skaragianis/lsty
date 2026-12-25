@@ -388,6 +388,70 @@ const ROWS: &[Row] = &[
         ..BASE
     },
     Row {
+        case: "an old action name still counts, with a warning",
+        text: "[normal]\nmore_rows = [\"+\"]",
+        action: Action::MoreLines,
+        want: &["+"],
+        warnings: &["[normal] more_rows is now more_lines"],
+        ..BASE
+    },
+    Row {
+        case: "default_rows is now default_lines",
+        text: "[normal]\ndefault_rows = [\"=\"]",
+        action: Action::DefaultLines,
+        want: &["="],
+        warnings: &["[normal] default_rows is now default_lines"],
+        ..BASE
+    },
+    Row {
+        case: "the new action name wins over the old, in either order",
+        text: "[normal]\nmore_lines = [\"+\"]\nfewer_rows = [\"-\"]\n\
+               fewer_lines = [\"=\"]\nmore_rows = [\"x\"]",
+        action: Action::MoreLines,
+        want: &["+"],
+        warnings: &[
+            "[normal] fewer_rows is now fewer_lines",
+            "[normal] more_rows is now more_lines",
+        ],
+        ..BASE
+    },
+    Row {
+        case: "an old name is warned of once, for the first mode that has it",
+        text: "[normal]\nmore_rows = [\"+\"]\n[visual]\nmore_rows = [\"+\"]",
+        action: Action::MoreLines,
+        want: &["+"],
+        warnings: &["[normal] more_rows is now more_lines"],
+        ..BASE
+    },
+    Row {
+        case: "an old name no key of the mode takes is unknown, not renamed",
+        text: "[insert]\nmore_rows = [\"x\"]",
+        mode: Mode::Insert,
+        action: Action::Commit,
+        want: &["<CR>", "<Esc>", "<C-c>"],
+        warnings: &[r#"[insert] unknown action "more_rows""#],
+        ..BASE
+    },
+    Row {
+        case: "cycle_state is now toggle_start",
+        text: "[normal]\ncycle_state = [\"<F5>\"]",
+        action: Action::ToggleStart,
+        want: &["<F5>"],
+        warnings: &["[normal] cycle_state is now toggle_start"],
+        ..BASE
+    },
+    Row {
+        case: "an old name keeps its place in the file for a key it shares",
+        text: "[normal]\ntoggle_sidebar = [\"+\"]\nmore_rows = [\"+\"]",
+        action: Action::MoreLines,
+        want: &["+"],
+        warnings: &[
+            "[normal] more_rows is now more_lines",
+            r#"[normal] "+" is bound to toggle_sidebar and more_lines; more_lines wins"#,
+        ],
+        ..BASE
+    },
+    Row {
         case: "unknown mode",
         text: "[vizual]\ndelete = [\"d\"]",
         mode: Mode::Visual,

@@ -1,0 +1,45 @@
+size 40 9
+start
+fg fg
+frame frame
+keys j
+frame second-whole
+-- config.toml --
+show_sidebar = false
+show_detail = false
+list_lines = 3
+-- todo.txt --
+Buy milk
+Draft the quarterly planning review for the whole finance team and send it round +work @phone
+(A) Call the plumber about the leak in the upstairs bathroom and ask for a quote +home
+Fix the tap
+-- fg --
+EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
+E.tt.......tttttttt....................E
+E.mm.......ttttttttttttttttttt.........E
+E..........ttttttttttttttttttttttt.....E
+E..........tttttttttttttttcccccctppppp.E
+E.mm...AAA.tttttttttttttttttttttttttt..E
+E..........tttttttttttttttttttt........E
+EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
+NNN.mmmmmmmmmmmm..k.yyy.....NNNNN.mmmmm.
+-- frame --
+┌[1]─"~/todo.txt"──────────────────────┐
+│  1       Buy milk                    │
+│  1       Draft the quarterly         │
+│          planning review for the     │
+│          whole finance… @phone +work │
+│  2   (A) Call the plumber about the  │
+│          leak in the upstairs        │
+└──────────────────────────────────────┘
+ N  sort(manual)  n new      1|4  9.9.9
+-- second-whole --
+┌[1]─"~/todo.txt"──────────────────────┐
+│  1       Buy milk                    │
+│  2       Draft the quarterly         │
+│          planning review for the     │
+│          whole finance… @phone +work │
+│  1   (A) Call the plumber about the  │
+│          leak in the upstairs        │
+└──────────────────────────────────────┘
+ N  sort(manual)  n new      2|4  9.9.9

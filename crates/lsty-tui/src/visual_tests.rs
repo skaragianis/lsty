@@ -87,29 +87,454 @@ type Outside = (
 #[test]
 fn gv_after_an_outside_edit_selects_the_same_tasks_or_says_why_not() {
     let moved = "A id:a\nC id:c\nB id:b\nD id:d\nE id:e\n";
-    let rows: [Outside; 5] = [
+    let twins = "A\nB\nC\nD\nC\n";
+    let rows: [Outside; 13] = [
         // The lines moved: gv follows them, not the rows they were on.
         (LIST, "Z\nA\nB\nC\nD\nE\n", "jvjj<Esc>", Some((2, 4))),
-        // Reordered, with ids: all of them, by task.
+        // So too when selected from below, and when a filter had the rows
+        // built again before the edit.
+        (LIST, "Z\nA\nB\nC\nD\nE\n", "jjjvkk<Esc>", Some((2, 4))),
+        (
+            LIST,
+            "Z\nA\nB\nC\nD\nE\n",
+            "jvjj<Esc>/A<CR>/<C-u><CR>",
+            Some((2, 4)),
+        ),
+        // The person's own edits are followed by line: of the selected C,
+        // then of A to the same text, lit; of the twin C past the end, then
+        // the selected C rewritten the same way by another program, dim.
+        (
+            LIST,
+            "C z\nB\nC z\nD\nE\n",
+            "jvjj<Esc>kA z<CR>ggccC z<CR>",
+            Some((1, 3)),
+        ),
+        (
+            twins,
+            "A\nB\nx 2026-09-29 C\nD\nx 2026-09-29 C\n",
+            "jvjj<Esc>jx",
+            None,
+        ),
+        // Reordered, with ids, among themselves: still by task, whichever
+        // of them is the end.
+        (
+            IDS,
+            "A id:a\nB id:b\nD id:d\nC id:c\nE id:e\n",
+            "jvjj<Esc>",
+            Some((1, 3)),
+        ),
         (IDS, moved, "jvjj<Esc>", Some((1, 3))),
-        // A task rewritten.
+        // A task between the ends gone.
+        (LIST, "A\nB\nD\nE\n", "jvjj<Esc>", None),
+        // A task rewritten, at another length or at the same.
         (LIST, "Z\nA\nB +k\nC\nD\nE\n", "jvjj<Esc>", None),
+        (LIST, "A\nB\nQ\nD\nE\n", "jvjj<Esc>", None),
         // Reordered without ids: not known to be the same tasks.
         (LIST, "B\nA\nC\nD\nE\n", "ggvjj<Esc>", None),
         // A task put between the ends: all shown, not as one run.
         (LIST, "A\nZ\nB\nC\nD\nE\n", "ggvj<Esc>", None),
+        // Every task of it gone.
+        (LIST, "A\nE\n", "jvjj<Esc>", None),
     ];
     for (file, after, typed, want) in rows {
         let mut model = then_after(file, typed, after, "gv");
         assert_eq!(model.selected_rows(), want, "{typed} {after:?}");
         if want.is_none() {
-            // Dim with the reason, and looking again finds none.
+            // Dim with the reason, which looking again finds again: a dim
+            // press drops nothing.
             assert_eq!(model.message.text(), Some(LIST_CHANGED), "{after:?}");
             press(&mut model, "gv");
-            let none = Some(Notice::NoLastVisual.words());
-            assert_eq!(model.message.text(), none, "{after:?}");
+            assert_eq!(model.message.text(), Some(LIST_CHANGED), "{after:?}");
         }
     }
+}
+
+/// On the list, after the keys typed, the rows `gv` selected, the reason
+/// it said when it was dim (none: not checked), and the file once `d` is
+/// pressed.
+type GvThenD = (
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+    &'static str,
+    Option<(usize, usize)>,
+);
+
+/// What `gv` says when it is dim, and the lists of [`GV_THEN_D`].
+const GONE: Option<&str> = Some(Notice::NoLastVisual.words());
+const HIDDEN: Option<&str> = Some(Notice::VisualNotShown.words());
+const CHANGED: Option<&str> = Some(LIST_CHANGED);
+const KEEP: &str = "A\nB k\nC\nD k\nE\n";
+const PASTED: &str = "A\nB\n2026-09-29 A id:t001\nC\nD\nE\n";
+const TAKEN: &str = "A\n\n\n\nE\n";
+const REV: &str = "A\nD\nC\nB\nE\n";
+const MIXED: &str = "B\nA\nC\nD\nE\n";
+const Z_LIST: &str = "A\nB\nZ\nC\nE\n";
+const SORTED_EDIT: &str = "jvjj<Esc>:sort alpha<CR>GA q<CR>:sort<CR>gv";
+const TWINS: &str = "C\nB\nA\nB\n";
+const FOUR: &str = "A z\nB k\nC z\nB k\n";
+const GIVEN: &str = "A z\n(D) B k\nC z\n(B) B k\n";
+const LIT: Option<(usize, usize)> = Some((1, 3));
+const TOP: Option<(usize, usize)> = Some((0, 2));
+
+const GV_THEN_D: &[GvThenD] = &[
+    (LIST, "jvjj<Esc>/D<CR>gv", HIDDEN, LIST, None),
+    (LIST, "jvjj<Esc>/A<CR>gv", HIDDEN, LIST, None),
+    (KEEP, "jvjj<Esc>/k<CR>gv", HIDDEN, KEEP, None),
+    (KEEP, "jvjj<Esc>/k<CR>gv/<C-u><CR>gv", None, TAKEN, LIT),
+    (LIST, "jvjjdgv", GONE, TAKEN, None),
+    (LIST, "jvjj<Esc>kddgv", CHANGED, "A\nB\n\nD\nE\n", None),
+    (LIST, "jvjj<Esc>kddgvugv", None, TAKEN, LIT),
+    (LIST, "jvjj<Esc>ggyyjpgv", CHANGED, PASTED, None),
+    (LIST, "jvjj<Esc>ggyyjpugv", None, TAKEN, LIT),
+    (LIST, "jvjj<Esc>kA z<CR>gv", None, TAKEN, LIT),
+    (LIST, "jvjj<Esc>A z<CR>ugv", None, TAKEN, LIT),
+    (LIST, "jvjj<Esc>gg:'<lt>,'>append z<CR>gv", None, TAKEN, LIT),
+    (REV, "jvjj<Esc>:sort alpha<CR>gv", None, TAKEN, LIT),
+    (REV, "jvjj<Esc>:sort alpha<CR>A z<CR>gv", None, TAKEN, LIT),
+    (MIXED, "jvjj<Esc>:sort alpha<CR>gv", CHANGED, MIXED, None),
+    (
+        MIXED,
+        "jvjj<Esc>:sort alpha<CR>:sort manual<CR>gv",
+        None,
+        "B\n\n\n\nE\n",
+        LIT,
+    ),
+    (Z_LIST, SORTED_EDIT, None, "A\n\n\n\nE\n", LIT),
+    (LIST, "jvjjdugv", None, TAKEN, LIT),
+    (LIST, "jvjjduugv", None, TAKEN, LIT),
+    (LIST, "jvjjdu<C-r>gv", GONE, TAKEN, None),
+    (LIST, "jvjj<Esc>ddgv", CHANGED, "A\nB\nC\n\nE\n", None),
+    (LIST, "jvjj<Esc>ddugv", None, TAKEN, LIT),
+    (LIST, "jvjj<Esc>ddu<C-r>gv", CHANGED, "A\nB\nC\n\nE\n", None),
+    (
+        LIST,
+        "jvjj<Esc>ddggA z<CR>gv",
+        CHANGED,
+        "A z\nB\nC\n\nE\n",
+        None,
+    ),
+    (LIST, "jvjj<Esc>ddggA z<CR>uugv", None, TAKEN, LIT),
+    (LIST, "jvjj<Esc>dduGA z<CR>gv", None, "A\n\n\n\nE z\n", LIT),
+    // Several writes took them: gone when none stands, however many did,
+    // and each undo gives back what its write took, the ends with it.
+    (LIST, "ggjvjj<Esc>ggjjddddggjddgv", GONE, TAKEN, None),
+    (
+        LIST,
+        "ggjvjj<Esc>ggjjdddduggjddgv",
+        CHANGED,
+        "A\n\n\nD\nE\n",
+        None,
+    ),
+    (LIST, "ggjvjj<Esc>ggjjddddggjdduuugv", None, TAKEN, LIT),
+    (
+        LIST,
+        "ggjvjj<Esc>ggjjddddggjddugv",
+        CHANGED,
+        "A\nB\n\n\nE\n",
+        None,
+    ),
+    (
+        LIST,
+        "ggjvjj<Esc>ggjjddddggjdduuu<C-r><C-r><C-r>gv",
+        GONE,
+        TAKEN,
+        None,
+    ),
+    (
+        "B z\nx 2026-01-01 X z\nC\n",
+        "Gkvk<Esc>:archive<CR>u/z<CR>gvj",
+        None,
+        "B z\n\nC\n",
+        Some((1, 1)),
+    ),
+    (
+        // The undo of an archive leaves out the blank line.
+        "\nx 2026-01-01 X\nC\nD\n",
+        "ggv<Esc>:archive<CR>ugv",
+        CHANGED,
+        "x 2026-01-01 X\nC\nD\n",
+        None,
+    ),
+    // Only the undo of the very write gives it back, or its redo, which the
+    // next write ends.
+    (
+        LIST,
+        "jvjj<Esc>ddggA z<CR>ugv",
+        CHANGED,
+        "A\nB\nC\n\nE\n",
+        None,
+    ),
+    (
+        LIST,
+        "GoN<Esc>vk<Esc>uggA z<CR>gv",
+        CHANGED,
+        "A z\nB\nC\nD\nE\n",
+        None,
+    ),
+    (LIST, "GoN<Esc>vk<Esc>uggA z<CR>ugv", CHANGED, LIST, None),
+    (
+        LIST,
+        "GoN<Esc>v<Esc>uggA z<CR>gv",
+        GONE,
+        "A z\nB\nC\nD\nE\n",
+        None,
+    ),
+    // Twins: one rewritten or put back is never taken for the other.
+    (
+        TWINS,
+        "ggvjj<Esc>:sort alpha<CR>gg4<C-a>:sort manual<CR>gv",
+        None,
+        "\n\n\n(D) B\n",
+        TOP,
+    ),
+    (
+        FOUR,
+        "ggvjj<Esc>/k<CR>GA q<CR>/<C-u><CR>gv",
+        None,
+        "\n\n\nB k q\n",
+        TOP,
+    ),
+    (
+        FOUR,
+        "ggvjj<Esc>/k<CR>ggA q<CR>/<C-u><CR>gv",
+        None,
+        "\n\n\nB k\n",
+        TOP,
+    ),
+    (
+        GIVEN,
+        "ggvjj<Esc>/k<CR>gg:pri 1 B<CR>u/<C-u><CR>gv",
+        None,
+        "\n\n\n(B) B k\n",
+        TOP,
+    ),
+    (
+        GIVEN,
+        "ggvjj<Esc>:pri 2 B<CR>/k<CR>u/<C-u><CR>gv",
+        None,
+        "\n\n\n(B) B k\n",
+        TOP,
+    ),
+    // A selected task that is not shown, whatever stands beside it in the
+    // file and however it left the view: a sort, a filter, a switch, an
+    // edit, a blocker opened again. One deleted since is the change that is
+    // said. An edit of a task never selected takes nothing from it.
+    (
+        "D k\nC k\nX\nB\nA k\n",
+        ":sort alpha<CR>ggvjjj<Esc>/k<CR>gv",
+        HIDDEN,
+        "D k\nC k\nX\nB\nA k\n",
+        None,
+    ),
+    (
+        "A k\nX\nB\nC k\n",
+        ":sort alpha<CR>ggvjj<Esc>/k<CR>gv",
+        HIDDEN,
+        "A k\nX\nB\nC k\n",
+        None,
+    ),
+    (
+        "A k\nX k\nB\nC k\n",
+        ":sort alpha<CR>ggvjj<Esc>:sort<CR>/k<CR>gv",
+        HIDDEN,
+        "A k\nX k\nB\nC k\n",
+        None,
+    ),
+    (
+        "A k z\nX\nB k\nC k z\n",
+        "/k<CR>Gvkk<Esc>/<C-u>z<CR>gv",
+        HIDDEN,
+        "A k z\nX\nB k\nC k z\n",
+        None,
+    ),
+    (
+        "A k\nx 2026-01-01 B\nC k\n",
+        "ggvjj<Esc><C-w>5x<CR>/k<CR>gv",
+        HIDDEN,
+        "A k\nx 2026-01-01 B\nC k\n",
+        None,
+    ),
+    (
+        "A k z\nX\nB k\nC k z\n",
+        "/k<CR>ggvjj<Esc>kA<C-w>q<CR>/<C-u>z<CR>gv",
+        HIDDEN,
+        "A k z\nX\nB q\nC k z\n",
+        None,
+    ),
+    (
+        "A k z\nX\nB k\nC k z\n",
+        "/k<CR>ggvjj<Esc>kA<C-w><C-w>X<CR>/<C-u><CR>ggjjA q<CR>/z<CR>gv",
+        HIDDEN,
+        "A k z\nX\nX q\nC k z\n",
+        None,
+    ),
+    (
+        "A k z\nB k\nB k\nC k z\n",
+        "/k<CR>ggvjjj<Esc>ggjA<C-w><C-w>Q<CR>ggjA<C-w><C-w>Q<CR>\
+         /<C-u><CR>ggjA r<CR>/z<CR>gv",
+        HIDDEN,
+        "A k z\nQ r\nQ\nC k z\n",
+        None,
+    ),
+    (
+        "A k z\nQ\nB k\nB k\nC k z\n",
+        "/k<CR>ggvjjj<Esc>ggjA<C-w><C-w>Q<CR>ggjA<C-w><C-w>Q<CR>\
+         /<C-u><CR>ggjj2<C-a>/z<CR>gv",
+        HIDDEN,
+        "A k z\nQ\n(D) Q\n(D) Q\nC k z\n",
+        None,
+    ),
+    (
+        "A k\nX\nB\nC k\n",
+        "ggvjjj<Esc>ggjdd/k<CR>gv",
+        CHANGED,
+        "A k\n\nB\nC k\n",
+        None,
+    ),
+    (
+        "(A) A z\n(B) B\n(C) C z\nX\n",
+        ":sort priority<CR>ggvjj<Esc>ggj<C-a><C-a>/z<CR>gv",
+        HIDDEN,
+        "(A) A z\nB\n(C) C z\nX\n",
+        None,
+    ),
+    (
+        "A k\nB\nC k\nD\n",
+        ":sort alpha<CR>ggvjj<Esc>kIZ<CR>/k<CR>gv",
+        HIDDEN,
+        "A k\nZB\nC k\nD\n",
+        None,
+    ),
+    (
+        "A z\nB dep:x\nC z\nX id:x\n",
+        "<C-w>5jjx<CR>Gxggvjj<Esc>ugv",
+        HIDDEN,
+        "A z\nB dep:x\nC z\nX id:x\n",
+        None,
+    ),
+    (
+        "A z\nB dep:x\nC z\nX id:x\n",
+        "Gx/-is:blocked<CR>ggvjj<Esc>/<C-u><CR>u/-is:blocked<CR>gv",
+        HIDDEN,
+        "A z\nB dep:x\nC z\nX id:x\n",
+        None,
+    ),
+    (
+        "A k z\nC k\nB k z\n",
+        "/k<CR>Gcc<C-u>B q z<CR>vkk<Esc>/<C-u>z<CR>gv",
+        HIDDEN,
+        "A k z\nC k\nB q z\n",
+        None,
+    ),
+    (
+        "A k\nX\nB\nC k\n",
+        ":sort alpha<CR>ggvjj<Esc>:add Bb<CR>/k<CR>gv",
+        HIDDEN,
+        "A k\nX\nB\nC k\n2026-09-29 Bb id:t001\n",
+        None,
+    ),
+    (
+        "A k\nB\nB\nC k\nD\n",
+        "ggvjjj<Esc>ggjdd/k<CR>gv",
+        CHANGED,
+        "A k\n\nB\nC k\nD\n",
+        None,
+    ),
+    (
+        "A k z\nX\nB k\nC k z\n",
+        "/k<CR>ggvjj<Esc>/<C-u><CR>ggjA q<CR>/k<CR>gv",
+        None,
+        "\nX q\n\n\n",
+        TOP,
+    ),
+    (
+        "A k z\nX\nB k\nC k z\n",
+        "/k<CR>ggvjj<Esc>/<C-u><CR>ggj<C-a>/k<CR>gv",
+        None,
+        "\n(D) X\n\n\n",
+        TOP,
+    ),
+    (
+        "A k z\nX\nB k\nC k z\n",
+        "/k<CR>ggvjj<Esc>/<C-u><CR>ggj2<C-a>/k<CR>gv",
+        None,
+        "\n(D) X\n\n\n",
+        TOP,
+    ),
+    (
+        "A k z\nX\nB k\nC k z\n",
+        "/k<CR>ggvjj<Esc>/<C-u><CR>gg4<C-a>/k<CR>gv",
+        None,
+        "\n(D) X\n\n\n",
+        TOP,
+    ),
+    (
+        "A k z\nX\nB k\nC k z\n",
+        "/k<CR>ggvjj<Esc>/<C-u><CR>ggjA q<CR>/z<CR>gv",
+        HIDDEN,
+        "A k z\nX q\nB k\nC k z\n",
+        None,
+    ),
+    (
+        "B\nA\nC\nD\nE\n",
+        "jvjj<Esc>:sort alpha<CR>ggjA z<CR>:sort manual<CR>gv",
+        None,
+        "B z\n\n\n\nE\n",
+        LIT,
+    ),
+    (
+        "C\nB\nB\nA\n",
+        ":sort alpha<CR>ggvj<Esc>j2<C-a>gv",
+        None,
+        "(D) C\n\n(D) B\n\n",
+        Some((0, 1)),
+    ),
+    // The ends go with their tasks: `j` moves the end the cursor was on.
+    (LIST, "jvjj<Esc>gvj", None, "A\n\n\n\n\n", Some((1, 4))),
+    (
+        "Z\nY\nA\nB\n",
+        "Gvk<Esc>ggyyp:sort alpha<CR>gvj",
+        None,
+        "Z\n2026-09-29 Z id:t001\nY\nA\n\n",
+        Some((1, 1)),
+    ),
+    // Archived tasks, which take no `d`.
+    (
+        "A\nx 2026-01-01 B\nx 2026-01-01 C\n",
+        ":archive<CR><C-w>5x<C-w>5jjjx<CR>Gvkk<Esc>ggA z<CR>gv",
+        None,
+        "A z\n",
+        TOP,
+    ),
+    // Without the open task on the same line of its own file.
+    (
+        "A\nx 2026-01-01 B\nx 2026-01-01 C\n",
+        ":archive<CR><C-w>5x<C-w>5jjjx<CR>Gvk<Esc>ggA z<CR>A q<CR>gv",
+        None,
+        "A z q\n",
+        Some((1, 2)),
+    ),
+    // One the undo took out of done.txt, whose redo a new write drops: the
+    // undo of that write does not give it back.
+    (
+        "A\nx 2026-01-01 B\n",
+        ":archive<CR><C-w>5x<C-w>5jjjx<CR>Gvk<Esc>uggA z<CR>ugv",
+        CHANGED,
+        "A\nx 2026-01-01 B\n",
+        None,
+    ),
+];
+
+fn gv_then_d((list, typed, says, file, want): GvThenD) {
+    let dir = workdir(list);
+    let mut model = model_of(dir.path());
+    keys(&mut model, typed);
+    assert_eq!(model.selected_rows(), want, "{typed}");
+    let said = model.message.text();
+    assert_eq!(says.or(said), said, "{typed}");
+    keys(&mut model, "d");
+    assert_eq!(todo_of(dir.path()), file, "{typed}");
 }
 
 #[test]
@@ -132,30 +557,45 @@ fn gv_follows_the_last_selection_across_a_reading() {
     assert_eq!(model.selected_rows(), Some((1, 4)));
 
     // A recalled range after an outside edit that puts a task between
-    // them is dim, and the selection is dropped.
+    // them is dim, as gv is.
     let put = "A\n(A) B\nZ\n(A) C\n(A) D\nE\n";
     let mut model = then_after(LIST, "jvjj:pri A<CR>", put, ":<Up><CR>");
     assert_eq!(model.message.text(), Some(LIST_CHANGED));
     keys(&mut model, "<Esc>gv");
-    assert_eq!(model.message.text(), Some(Notice::NoLastVisual.words()));
+    assert_eq!(model.message.text(), Some(LIST_CHANGED));
 
-    // A filter that hides one of the two tasks without deleting its
-    // line: dim, with the reason that it is not shown. A write that
-    // removes the tasks: the lines are gone, so there is nothing to
-    // select again.
-    let gone = Some(Notice::NoLastVisual.words());
-    let hidden = Some(Notice::VisualNotShown.words());
-    for (typed, says) in [("jvjj<Esc>/D<CR>gv", hidden), ("jvjjdgv", gone)] {
-        let dir = workdir(LIST);
-        let mut model = model_of(dir.path());
-        keys(&mut model, typed);
-        assert_eq!(model.message.text(), says, "{typed}");
+    // A filter that hides an end, or a task between the ends, without
+    // deleting its line: dim, with the reason that it is not shown. A
+    // write that removes the tasks: nothing to select again until it is
+    // undone. One that removes some, an end or not, or puts a task
+    // between the ends: dim. Then `d` writes nothing; undone, gv is lit
+    // again, and `d` takes B to D. The person's own edit of a selected
+    // task keeps it, wherever the task is sorted and whatever twins it has.
+    // A sort that keeps the tasks in one run keeps them; one that puts a
+    // task between them is dim, and lit again when sorted back.
+    for row in GV_THEN_D {
+        gv_then_d(*row);
     }
 
     // An outside edit that takes the tasks while they are selected ends
     // the selection: nothing to select again either.
     let model = then_after(LIST, "jvj", "A\nD\nE\n", "gv");
     assert_eq!(model.message.text(), Some(Notice::NoLastVisual.words()));
+}
+
+// The lines kept for the undo of a delete no longer fit the file once another
+// program wrote it.
+#[test]
+fn a_delete_undone_after_an_outside_edit_leaves_gv_dim() {
+    let dir = workdir(LIST);
+    let mut model = model_of(dir.path());
+    keys(&mut model, "jvjj<Esc>kdd");
+    fs::write(dir.path().join("todo.txt"), "A\nB\n\nD\nE z\n")
+        .unwrap_or_else(|e| panic!("{e}"));
+    reload(&mut model);
+    keys(&mut model, "ugv");
+    assert_eq!(todo_of(dir.path()), "A\nB\nC\nD\nE z\n");
+    assert_eq!(model.message.text(), CHANGED);
 }
 
 #[test]
@@ -1297,6 +1737,31 @@ const RANGED: &[Ranged] = &[
     kept("jvj:archive 5<CR>", "'<,'>archive 5", ONLY),
     kept("jvj:reorder 3 5<CR>", "'<,'>reorder 3 5", ONLY),
     kept("jvj:dep 3 on 5<CR>", "'<,'>dep 3 on 5", ONLY),
+    // A task between the ends gone, or hidden: the line stays, with gv's
+    // reason; undone, the range is the selection again.
+    Ranged {
+        file: "A\nB\n\nD\nE\n",
+        rows: None,
+        ..kept(
+            "jvjj<Esc>kdd:'<lt>,'>append z<CR>",
+            "'<,'>append z",
+            LIST_CHANGED,
+        )
+    },
+    ran(
+        "jvjj<Esc>kddu:'<lt>,'>append z<CR>",
+        "A\nB z\nC z\nD z\nE\n",
+    ),
+    Ranged {
+        list: "A\nB k\nC\nD k\nE\n",
+        file: "A\nB k\nC\nD k\nE\n",
+        rows: None,
+        ..kept(
+            "jvjj<Esc>/k<CR>:'<lt>,'>append z<CR>",
+            "'<,'>append z",
+            Notice::VisualNotShown.words(),
+        )
+    },
     // No selection was ever made: the line stays, with gv's reason.
     Ranged {
         rows: None,
@@ -1335,7 +1800,8 @@ fn a_range_runs_the_command_on_the_selected_tasks() {
         assert_eq!(alert.unwrap_or(tone), tone, "{name}: tone");
         assert_eq!(says.or(said), said, "{name}");
         assert_eq!(cursor.unwrap_or(at), at, "{name}: cursor");
-        if file != list {
+        // A line kept open takes `u` as text.
+        if file != list && line.is_none() {
             press(&mut model, "u");
             assert_eq!(todo_of(dir.path()), list, "{name}: one undo step");
         }
@@ -1355,8 +1821,10 @@ fn a_range_after_an_outside_edit_says_the_list_changed() {
         ("jvjj<Esc>:", "'<,'>", "A\nB more\nC\nD\nE\n"),
         ("jvjj<Esc>:", "'<,'>", "A\nB\nC more\nD\nE\n"),
         ("jvjj<Esc>:", "'<,'>", "A\nB\nC\nD more\nE\n"),
-        // A line put between the last selection's tasks before `:`.
+        // A line put between the last selection's tasks before `:`, or
+        // one of them taken.
         ("jvj<Esc>", ":'<,'>", "A\nB\nX\nC\nD\nE\n"),
+        ("jvjj<Esc>", ":'<,'>", "A\nB\nD\nE\n"),
     ];
     for (open, range, text) in rows {
         let dir = workdir(LIST);

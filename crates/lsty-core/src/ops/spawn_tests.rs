@@ -4,8 +4,8 @@ use super::{
     test_util::{folder, said},
 };
 use crate::{
-    errs::{Code, Result},
-    todotxt::{Line, Priority},
+    errs::{Code, Msg, Place, Result, Source},
+    todotxt::{Line, Nr, Priority},
 };
 
 const BEGAN: &str = "started:2026-09-29T0800Z";
@@ -13,6 +13,7 @@ const BEGAN: &str = "started:2026-09-29T0800Z";
 #[derive(Clone, Copy)]
 enum Op {
     Do,
+    Wontdo,
     Reopen,
 }
 
@@ -24,6 +25,7 @@ struct Case {
     agent: &'static str,
     creation: bool,
     priority: Option<char>,
+    archive: bool,
     ops: &'static [Op],
     want: &'static str,
     msgs: &'static [&'static str],
@@ -39,6 +41,7 @@ const BASE: Case = Case {
     agent: "",
     creation: true,
     priority: None,
+    archive: false,
     ops: &[Op::Do],
     want: "",
     msgs: &[],
@@ -178,6 +181,65 @@ const SHAPE: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "bad rec of an archived task names its done line",
+        todo: "A rec:often\nB\n",
+        done: Some("x 2026-09-01 Old\n"),
+        archive: true,
+        want: "\nB\n",
+        msgs: &[
+            "1 done: A",
+            "archived to done.txt as done:2",
+            "1 has a bad rec: value; no next occurrence",
+        ],
+        spawned: &[],
+        ..BASE
+    },
+    Case {
+        name: "a bad rec of a done line after an archive names its own line",
+        todo: "A\nB\n",
+        done: Some("x 2026-09-01 Old\nC rec:zz\n"),
+        refs: "1,done:2",
+        archive: true,
+        want: "\nB\n",
+        msgs: &[
+            "1 done: A",
+            "archived to done.txt as done:3",
+            "done:2 done: C",
+            "done:2 has a bad rec: value; no next occurrence",
+        ],
+        spawned: &[],
+        ..BASE
+    },
+    Case {
+        name: "a series ended of an archived task names its done line",
+        todo: "A rec:1w\nB\n",
+        done: Some("x 2026-09-01 Old\n"),
+        archive: true,
+        ops: &[Op::Wontdo],
+        want: "\nB\n",
+        msgs: &[
+            "1 won't do: A",
+            "archived to done.txt as done:2",
+            "1 has rec:; the series ended",
+        ],
+        spawned: &[],
+        ..BASE
+    },
+    Case {
+        name: "a claim note of an archived task names its done line",
+        todo: "A id:k3f9 started:2026-09-29T0800Z owner:agent1\nB\n",
+        done: Some("x 2026-09-01 Old\n"),
+        archive: true,
+        want: "\nB\n",
+        msgs: &[
+            "1 done: A",
+            "archived to done.txt as done:2",
+            "1 was claimed by agent1",
+        ],
+        spawned: &[],
+        ..BASE
+    },
+    Case {
         name: "first rec counts",
         todo: "A rec:1w rec:1d\n",
         want: "x 2026-09-29 A rec:1w rec:1d\n\
@@ -298,10 +360,7 @@ const SHAPE: &[Case] = &[
         ops: &[Op::Do, Op::Reopen],
         want: "(B) 2026-09-01 Pay rent due:2026-09-30 rec:1m\n\
                (B) 2026-09-29 Pay rent due:2026-10-29 rec:1m\n",
-        msgs: &[
-            "1 reopened",
-            "1 has rec:; its next occurrence stays in the list",
-        ],
+        msgs: &["1 reopened"],
         spawned: &[],
         ..BASE
     },
@@ -311,14 +370,36 @@ fn apply(env: &Env<'_>, op: Op, refs: &str) -> Result<Outcome> {
     let targets = parse_refs(refs)?;
     match op {
         Op::Do => finish(env, &targets, DoOpts::default()),
+        Op::Wontdo => finish(
+            env,
+            &targets,
+            DoOpts {
+                wontdo: true,
+                ..DoOpts::default()
+            },
+        ),
         Op::Reopen => reopen(env, &targets, ClaimOpts::default()),
     }
+}
+
+/// The CLI says what it said; the line is the one the task is on.
+fn named_in_done(case: &Case, out: &Outcome) {
+    if !case.archive {
+        return;
+    }
+    let said = out.said().last().and_then(Msg::first_name).expect("name");
+    assert_eq!(said.place, Some(Place::Written(Nr::new(2).expect("nr"))));
+    assert_eq!(said.source, Source::Done, "{}", case.name);
+    // the id the task was read with is the one the note names it by
+    let id = case.todo.contains("id:k3f9");
+    assert_eq!(said.id.is_some(), id, "{}", case.name);
 }
 
 fn check(case: &Case) {
     let dir = folder(case.todo, case.done);
     let mut config = dir.config.clone();
     config.include_creation = case.creation;
+    config.auto_archive = case.archive;
     config.default_priority =
         case.priority.and_then(|c| Priority::new(c as u8));
     let mut env = Env::new(&dir.found, &config, &dir.clock);
@@ -340,6 +421,7 @@ fn check(case: &Case) {
         .map(|task| task.nr().get())
         .collect();
     assert_eq!(spawned, case.spawned, "{}", case.name);
+    named_in_done(case, &out);
     if case.name == "several spawn" {
         assert_eq!(out.undo().map(|u| u.files.len()), Some(1));
     }

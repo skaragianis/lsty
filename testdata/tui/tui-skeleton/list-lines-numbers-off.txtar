@@ -1,0 +1,38 @@
+size 40 11
+start
+fg fg
+frame frame
+-- config.toml --
+show_sidebar = false
+show_detail = false
+list_lines = 3
+line_numbers = "off"
+-- todo.txt --
+Draft the quarterly planning review for the whole finance team and send it round +work @phone
+Buy milk
+(A) Call the plumber about the leak in the upstairs bathroom and ask for a quote +home
+Fix the tap
+-- fg --
+EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
+E.......tttttttttttttttttttttttttttt...E
+E.........tttttttttttttttttttttttttttt.E
+E.........tttttttttttttttcccccctppppp..E
+E.......tttttttt.......................E
+E...AAA.tttttttttttttttttttttttttt.....E
+E.........tttttttttttttttttttt.........E
+E.........ttttttttttttttttttttttppppp..E
+E.......ttttttttttt....................E
+EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
+NNN.mmmmmmmmmmmm..k.yyy.....NNNNN.mmmmm.
+-- frame --
+┌[1]─"~/todo.txt"──────────────────────┐
+│       Draft the quarterly planning   │
+│         review for the whole finance │
+│         team and send… @phone +work  │
+│       Buy milk                       │
+│   (A) Call the plumber about the     │
+│         leak in the upstairs         │
+│         bathroom and ask for… +home  │
+│       Fix the tap                    │
+└──────────────────────────────────────┘
+ N  sort(manual)  n new      1|4  9.9.9

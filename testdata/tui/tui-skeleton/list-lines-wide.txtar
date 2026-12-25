@@ -1,0 +1,35 @@
+size 110 10
+start
+fg fg
+frame frame
+-- config.toml --
+show_sidebar = false
+show_detail = false
+list_lines = 3
+-- todo.txt --
+Draft the quarterly planning review for the whole finance team and send it round before the board meets on the first of next month +work @phone
+Buy milk
+(A) Call the plumber about the leak in the upstairs bathroom and ask for a quote +home
+Fix the tap
+-- fg --
+EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
+E.tt.......ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt.E
+E..........tttttttttttttttttttttttttttttttttppppptcccccc.....................................................E
+E.mm.......tttttttt..........................................................................................E
+E.mm...AAA.tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttppppp................E
+E.mm.......ttttttttttt.......................................................................................E
+E............................................................................................................E
+E............................................................................................................E
+EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE
+NNN.mmmmmmmmmmmm..k.yyy..k.yyyy..k.yyyyy..k.yyyy..kk.yyyyy..kk.yyyyyy..D.DDDD..k.yyyyyy..k.yyyy...NNNNN.mmmmm.
+-- frame --
+┌[1]─"~/todo.txt"────────────────────────────────────────────────────────────────────────────────────────────┐
+│  1       Draft the quarterly planning review for the whole finance team and send it round before the board │
+│          meets on the first of next month +work @phone                                                     │
+│  1       Buy milk                                                                                          │
+│  2   (A) Call the plumber about the leak in the upstairs bathroom and ask for a quote +home                │
+│  3       Fix the tap                                                                                       │
+│                                                                                                            │
+│                                                                                                            │
+└────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+ N  sort(manual)  n new  x done  t start  T wont  gD today  dd delete  u undo  / search  ? help    1|4  9.9.9

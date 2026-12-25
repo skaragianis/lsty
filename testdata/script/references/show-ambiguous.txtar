@@ -1,5 +1,5 @@
 env TODO_FILE=$WORK/todo.txt
-exit 3 lsty show id:k --json --no-config
+exit 3 lsty show id:k --json --no-config --human
 cmpjson stdout want
 
 -- todo.txt --
@@ -7,5 +7,5 @@ A id:k
 B id:k
 -- want --
 {"version": 3, "file": "$WORK/todo.txt", "done_file": "$WORK/done.txt", "today": "2026-09-29",
- "error": {"code": "ambiguous", "exit": 3, "message": "id:k is on 2 lines", "hint": "use lsty id 1 --expect 'A' to give one a new id",
-  "id": "k", "refs": [{"nr": 1, "source": "todo", "id": "k"}, {"nr": 2, "source": "todo", "id": "k"}]}}
+ "error": {"code": "ambiguous", "exit": 3, "message": "id:k is on 2 lines", "hint": "use lsty --no-config --human id 1 --expect 'A' to give one a new id",
+  "id": "k", "refs": [{"nr": 1, "source": "todo", "id": null}, {"nr": 2, "source": "todo", "id": null}]}}

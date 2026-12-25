@@ -313,6 +313,10 @@ type Counted = (&'static str, &'static str, &'static str);
 
 /// The list, the keys and the message they leave, in a narrow window.
 const COUNTED: &[Counted] = &[
+    // a task of only tags is named by them
+    ("+proj id:k\n", "x", "1 done: +proj id:k"),
+    ("+proj id:k\n", "xu", "undid: 1 done: +proj id:k"),
+    ("+proj id:k\n", "xu<C-r>", "redid: 1 done: +proj id:k"),
     // a twin's hint names the row the key acted on, and its step gives
     // that row a new id, after which the move goes through
     (
@@ -324,6 +328,12 @@ const COUNTED: &[Counted] = &[
         "C|x 2026-12-01 A id:k\nx 2026-12-01 B id:k\n",
         "jx:id 2<CR>x",
         "2 reopened as 2",
+    ),
+    // one no row shows by its line, never the twin a row shows
+    (
+        "C|x 2026-12-01 A id:k\nx 2026-12-01 B id:k\n",
+        "/A<CR>:reopen done:2<CR>",
+        "id:k is on 2 lines, also on 1 \u{2014} :id done:2 gives one a new id",
     ),
     // twins no row shows: the hint names what brings them into view
     (
@@ -344,6 +354,14 @@ const COUNTED: &[Counted] = &[
         ":set hidden_tasks=<CR>/D<CR>:do id:k<CR>",
         "id:k is on 2 lines, none shown \u{2014} gc shows them",
     ),
+    // the line the key acted on has no row, another twin has: the hint is
+    // of the line acted on, never of the twin a row shows
+    (
+        "x 2026-12-01 A id:k\nB id:k\nD\n",
+        ":set hidden_tasks=<CR>/B<CR>:do id:k<CR>",
+        "id:k is on 2 lines, the line it acted on is not shown \u{2014} gc \
+         shows it",
+    ),
     // a move that would leave a twin names the twin by the row it is on,
     // and its hint the row moved
     (
@@ -355,6 +373,19 @@ const COUNTED: &[Counted] = &[
         "Blocker id:b\nA\nBlocker id:b\n",
         ":set auto_archive<CR>:do 1<CR>",
         "id:b is on 2 lines, also on 3 \u{2014} :id 1 gives one a new id",
+    ),
+    // an id lsty may not write: its twins are named as any twin's
+    (
+        "Blocker id:old/key\nA\nBlocker id:old/key\n",
+        ":set auto_archive<CR>:do 1<CR>",
+        "id:old/key is on 2 lines, also on 3 \u{2014} :id 1 gives one a new \
+         id",
+    ),
+    (
+        "Blocker id:old/key\nA\nBlocker id:old/key\n",
+        ":set auto_archive<CR>x:id 1<CR>x",
+        "1 done: Blocker; archived to done.txt; hides at the next key or in \
+         2 seconds",
     ),
     (
         "Zed\nBlocker id:b\nAlpha id:b\n",
@@ -386,6 +417,59 @@ const COUNTED: &[Counted] = &[
         ":restore done:2<CR><Esc>:id 3<CR>:restore done:2<CR>",
         "finished an interrupted move of 2",
     ),
+    // nor on an id lsty may not write
+    (
+        "C id:old/key\nW\n",
+        ":dep 2 on 1<CR>",
+        "id old/key is not a valid id \u{2014} :id 1 gives it a new id",
+    ),
+    (
+        "C id:old/key\nW\n",
+        ":dep 2 on 1<CR><Esc>:id 1<CR>:dep 2 on 1<CR>",
+        "2 now waits for 1",
+    ),
+    // `go` gives no draft that its save refuses: not by an id that finds
+    // another line; one that two lines share, or that is not an id, the
+    // save puts a new one in place of
+    (
+        "Open id:o|x 2026-09-01 Old id:o\n",
+        "jgo",
+        "id:o is on 2 lines, also on 1 \u{2014} :id 2 gives one a new id",
+    ),
+    (
+        "Open|x 2026-09-01 Old id:old/key\n",
+        "jgo",
+        "Old is archived and its id finds no single task \u{2014} x reopens \
+         it first",
+    ),
+    (
+        "A id:t\nB id:t\n",
+        "jgoN<CR>",
+        "2 is now id:t001 (was id:t); 3 added as id:t002: N",
+    ),
+    (
+        "C id:old/key\n",
+        "goN<CR>",
+        "1 is now id:t001 (was id:old/key); 2 added as id:t002: N",
+    ),
+    // a done task that waits for it follows it to the new id, as with :id
+    (
+        "Call id:t\nCalm id:t|x 2026-09-01 W dep:t\n",
+        "goN<CR>",
+        "1 is now id:t001 (was id:t); 4 now links to id:t001; 2 added as \
+         id:t003: N",
+    ),
+    (
+        "Call id:t\nCalm id:t\nF|x 2026-09-01 W dep:t\n",
+        "jja dep:Call<Tab><CR>",
+        "3 F dep:t001; 1 is now id:t001 (was id:t); 4 now links to id:t001",
+    ),
+    // its `dep:` that followed to the id the save also wrote goes
+    (
+        "Call id:t\nCalm id:t\nF dep:t\n",
+        "jja dep:Call<Tab><CR>",
+        "3 F dep:t001; 1 is now id:t001 (was id:t); 3 now waits for id:t001",
+    ),
     // a line no row shows, in a message about its id, is named by its
     // line, not by that id
     (
@@ -397,6 +481,30 @@ const COUNTED: &[Counted] = &[
         "Buy\nCall id:c1\n",
         "/Buy<CR>OX id:c1<CR>",
         "id:c1 is taken by line 2",
+    ),
+    (
+        "Cat id:old/key\nW\n",
+        "/W<CR>a dep:Cat<Tab><CR>",
+        "1 W dep:t001; line 1 is now id:t001 (was id:old/key)",
+    ),
+    // the id a pick from the popup gives such a line; an undo and a redo
+    // of it show the line again
+    (
+        "Cat\nW\n",
+        "/W<CR>a dep:Cat<Tab><CR>",
+        "1 W dep:t001; line 1 is id:t001",
+    ),
+    (
+        "Cat\nW\n",
+        "/W<CR>a dep:Cat<Tab><CR>u",
+        "undid: 2 W dep:t001; 1 is id:t001; hides at the next key or in 2 \
+         seconds",
+    ),
+    (
+        "Cat\nW\n",
+        "/W<CR>a dep:Cat<Tab><CR>u<C-r>",
+        "redid: 2 W dep:t001; 1 is id:t001; hides at the next key or in 2 \
+         seconds",
     ),
     (
         "A id:a\nB\n",
@@ -527,12 +635,9 @@ const COUNTED: &[Counted] = &[
         HIDDEN,
     ),
     ("A|P\nQ\n", "/is:archived<CR>Vj:restore<CR>", HIDDEN),
-    // What a count cannot say stays after it.
-    (
-        CLAIMED,
-        "Vj:append z<CR>",
-        "2 tasks changed; 2 is claimed by agent1",
-    ),
+    // What a count cannot say stays after it; a claim the write left is
+    // not said.
+    (CLAIMED, "Vj:append z<CR>", "2 tasks changed"),
     (
         CLAIMED,
         "Vj:do<CR>",
@@ -556,12 +661,7 @@ const COUNTED: &[Counted] = &[
     (
         "A dep:c\nB\nC id:c\n",
         "Vj:do --ignore-blocked<CR>",
-        "2 tasks changed; 1 was blocked by 3",
-    ),
-    (
-        "x 2026-09-29 A rec:1d\nx 2026-09-29 B\n",
-        "Vj:reopen<CR>",
-        "2 tasks changed; 1 has rec:; its next occurrence stays in the list",
+        "2 tasks changed",
     ),
     (
         "A due:2026-09-30\nB\n",
@@ -636,7 +736,39 @@ const COUNTED: &[Counted] = &[
         "2<C-a>u<C-r>",
         "redid: 1 re-prioritized from (B) to (A); 2 prioritized (D)",
     ),
-    // A task a count passed over is not in the step.
+    // A task a command or a count passed over is not in the step.
+    (
+        "A\nB\n|x 2026-09-01 Z\n",
+        ":do done:1,1<CR>u",
+        "undid: 1 done: A",
+    ),
+    (
+        "A\nB\n|x 2026-09-01 Z\n",
+        ":do done:1,1<CR>u<C-r>",
+        "redid: 1 done: A",
+    ),
+    (
+        "x 2026-09-01 A\nB\n",
+        ":archive 1,2<CR>u",
+        "undid: archived 1 task to done.txt",
+    ),
+    (
+        "x 2026-09-01 A\nB\n",
+        ":archive 1,2<CR>u<C-r>",
+        "redid: archived 1 task to done.txt; hides at the next key or in 2 \
+         seconds",
+    ),
+    (
+        "x 2026-09-01 A\nB\n|x 2026-09-01 Z\n",
+        ":archive 1,3<CR>u",
+        "undid: archived 1 task to done.txt",
+    ),
+    (
+        "A\nA\nB\n",
+        ":deduplicate<CR>u",
+        "undid: removed 1 duplicate task",
+    ),
+    ("A\nB\nC\n", "jVj:up<CR>u", "undid: 2 tasks moved"),
     (
         "A\nx 2026-09-29 B\nC\n",
         "3xu",
@@ -788,6 +920,18 @@ const COUNTED: &[Counted] = &[
         "Vjx",
         "2 tasks changed; 1 has a bad rec: value; no next occurrence",
     ),
+    // an archived task is named by the line it was moved to
+    (
+        "A rec:zz\nB\n|x 2026-09-01 Old\n",
+        ":set auto_archive<CR>x",
+        "1 done: A; archived to done.txt as 3; 3 has a bad rec: value; no next occurrence",
+    ),
+    // the claim note of an archived task too
+    (
+        "A started:2026-09-29T0800Z owner:agent1\nB\n|x 2026-09-01 Old\n",
+        ":set auto_archive<CR>x",
+        "1 done: A; archived to done.txt as 3; 3 was claimed by agent1",
+    ),
     (
         "A id:k\nB\nC dep:k\n",
         "Vjd",
@@ -820,20 +964,26 @@ const COUNTED: &[Counted] = &[
         "ddu/zzz<CR><C-r>",
         "redid: line 1 deleted",
     ),
+    // twins and their dependents come back as they were, done twins too
+    (
+        "T0 id:s\nT1 id:s\nW0 dep:s\nW1 dep:s\n|x 2026-09-01 D0 id:s\nx 2026-09-01 D1 id:s\n",
+        "V3jdu",
+        "undid: 4 tasks changed; id:s is in todo.txt and done.txt; using the todo.txt copy; id:s is on 2 lines of todo.txt; id:s is on 2 lines of done.txt",
+    ),
     (
         "A\nB id:b\n|x 2026-09-01 D id:b\n",
         ":reopen done:1<CR>/zzz<CR>u",
-        "undid: 1 reopened as line 3; hides at the next key or in 2 seconds",
+        "undid: 1 reopened as line 3; id:b is in todo.txt and done.txt; using the todo.txt copy; hides at the next key or in 2 seconds",
     ),
     (
         "A\nB id:b\n|x 2026-09-01 D id:b\n",
         ":reopen done:1<CR>/zzz<CR>u<C-r>",
-        "redid: 1 reopened as 1; hides at the next key or in 2 seconds",
+        "redid: 1 reopened as 1; id:b is on 2 lines of todo.txt; hides at the next key or in 2 seconds",
     ),
     (
         "A\nB id:b\n|x 2026-09-01 D id:b\n",
         ":reopen done:1<CR>/A<CR>u<C-r>",
-        "redid: 2 reopened as 2; hides at the next key or in 2 seconds",
+        "redid: 2 reopened as 2; id:b is on 2 lines of todo.txt; hides at the next key or in 2 seconds",
     ),
     (
         "A\nB id:b\n|x 2026-09-01 D id:b\n",
@@ -848,22 +998,30 @@ const COUNTED: &[Counted] = &[
     (
         "A\nB id:b\n|x 2026-09-01 D id:b\n",
         ":reopen done:1<CR>u",
-        "undid: 3 reopened as 3",
+        "undid: 3 reopened as 3; id:b is in todo.txt and done.txt; using the todo.txt copy",
     ),
     (
         "A\nB id:b\n|x 2026-09-01 D id:b\n",
         ":reopen done:1<CR>u<C-r>",
-        "redid: 3 reopened as 3",
+        "redid: 3 reopened as 3; id:b is on 2 lines of todo.txt",
     ),
     (
         "A\nB id:b\n|x 2026-09-01 D id:b\n",
         ":restore done:1<CR>u",
-        "undid: 3 reopened as 3",
+        "undid: 3 reopened as 3; id:b is in todo.txt and done.txt; using the todo.txt copy",
     ),
     (
         "A\nB id:b\n|x 2026-09-01 D id:b\n",
         ":restore done:1<CR>u<C-r>",
-        "redid: 3 reopened as 3",
+        "redid: 3 reopened as 3; id:b is on 2 lines of todo.txt",
+    ),
+    // The stop of a task says its claim in the place of the note of it.
+    (
+        "A id:a\nB dep:a started:2026-09-29T0800Z owner:agent2\n\
+         C dep:a started:2026-09-29T0800Z owner:agent2\n",
+        "jVjgTowner:agent2<CR>",
+        "2 tasks changed; 2 stopped: waits for 1 (was claimed by agent2); \
+         3 stopped: waits for 1 (was claimed by agent2)",
     ),
 ];
 

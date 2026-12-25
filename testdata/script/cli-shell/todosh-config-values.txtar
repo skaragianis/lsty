@@ -93,7 +93,7 @@ stdout '^1 two'
 ! stdout 'started by'
 exec lsty --human id 1
 stdout ' is id:'
-stdout ' is claimed by rev$'
+! stdout 'claimed'
 exec lsty next
 stdout '^1 two'
 stdout ' resumed: two$'
@@ -123,9 +123,12 @@ stdout '^1 already has due:2026-01-01; the first one counts$'
 ! stdout '^1 a id:k'
 exec lsty next
 stdout '^id:k is on 2 lines of todo.txt$'
+exec lsty --human id 2
+stdout '^2 is now id:[0-9a-z]+ \(was id:k\)$'
+cp crash.txt done.txt
 env LSTY_OWNER=rev
 exec lsty next --start
-stdout '^id:k is on 2 lines of todo.txt$'
+stdout '^id:k is in todo.txt and done.txt; using the todo.txt copy$'
 ! stdout 'started by'
 env LSTY_OWNER=
 # every line that is not the report of a change stays
@@ -146,7 +149,7 @@ exec lsty --human do 2
 exec lsty --human do 2
 stdout '^2 is already done$'
 exec lsty --human wontdo 2
-stdout '^2 is already done; use lsty reopen 2 first$'
+stdout '^2 is already done; use lsty --human reopen 2 first$'
 exec lsty --human stop 3
 stdout '^3 is not underway$'
 exec lsty --human deduplicate

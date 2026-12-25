@@ -34,18 +34,28 @@ fn table(mode: &str, names: &[&str]) -> BTreeMap<String, Vec<String>> {
 
 #[test]
 fn hint_warnings() {
-    let rows: [(Hints, Vec<&str>); 4] = [
-        (
-            table("normal", &["help", "frob"]),
-            vec![r#"hints.normal: unknown action "frob""#],
-        ),
-        (table("frob", &["help"]), vec!["hints.frob: unknown mode"]),
-        (
-            table("a\x1bb", &["help"]),
-            vec!["hints.a\\x1bb: unknown mode"],
-        ),
-        (table("normal", &["help", "quit"]), vec![]),
-    ];
+    let rows: [(Hints, Vec<&str>); 5] =
+        [
+            (
+                table("normal", &["help", "frob"]),
+                vec![r#"hints.normal: unknown action "frob""#],
+            ),
+            (
+                table("frob", &["help", "frob"]),
+                vec!["hints.frob: unknown mode"],
+            ),
+            (
+                table("a\x1bb", &["help"]),
+                vec!["hints.a\\x1bb: unknown mode"],
+            ),
+            (table("normal", &["help", "quit"]), vec![]),
+            (
+                BTreeMap::from(["normal", "visual"].map(|m| {
+                    (m.into(), vec!["more_rows".into(), "help".into()])
+                })),
+                vec!["hints.normal: more_rows is now more_lines"],
+            ),
+        ];
     for (hints, want) in rows {
         let got = warnings(&hints);
         let toml = SetIn::File("config.toml".into());
@@ -62,7 +72,7 @@ fn every_mode_has_default_hints() {
     }
 }
 
-/// The INSERT hint row on a screen `width` wide, with a keys file and
+/// The INSERT hints on a screen `width` wide, with a keys file and
 /// a `[hints]` row for insert mode.
 fn insert_row(keys: &str, hints: &[&str], width: u16) -> String {
     let dir = workdir("A\n");
@@ -225,25 +235,25 @@ fn undo_filter_shows_while_there_is_a_change_to_take_back() {
     }
 }
 
-/// `more_rows` and `fewer_rows` on `+` and `-`, which no default key does.
-const ROWS_BOUND: &str = "[normal]\nmore_rows = [\"+\"]\n\
-    fewer_rows = [\"-\"]\n[visual]\nmore_rows = [\"+\"]\n\
-    fewer_rows = [\"-\"]\n";
+/// `more_lines` and `fewer_lines` on `+` and `-`, which no default key does.
+const ROWS_BOUND: &str = "[normal]\nmore_lines = [\"+\"]\n\
+    fewer_lines = [\"-\"]\n[visual]\nmore_lines = [\"+\"]\n\
+    fewer_lines = [\"-\"]\n";
 
-/// `more_rows` is dim when no task needs a row more, `fewer_rows` when no
+/// `more_lines` is dim when no task needs a row more, `fewer_lines` when no
 /// task takes more than one, in every mode that has them.
 #[test]
 fn the_row_hints_are_dim_at_their_limits() {
     let long = ["w"; 400].join(" ") + "\n";
     let rows = [
-        ("short", "normal", "A\n", "", "+ more rows - fewer rows"),
+        ("short", "normal", "A\n", "", "+ more lines - fewer lines"),
         ("long", "normal", &long, "", ""),
-        ("one row", "normal", &long, "--", "- fewer rows"),
-        ("visual", "visual", &long, "--v", "- fewer rows"),
-        ("detail", "detail", &long, "--<C-w>2", "- fewer rows"),
+        ("one row", "normal", &long, "--", "- fewer lines"),
+        ("visual", "visual", &long, "--v", "- fewer lines"),
+        ("detail", "detail", &long, "--<C-w>2", "- fewer lines"),
     ];
     for (name, mode, todo, typed, want) in rows {
-        let hints = Some((mode, &["more_rows", "fewer_rows"][..]));
+        let hints = Some((mode, &["more_lines", "fewer_lines"][..]));
         let (_dir, model) = hinted((todo, ""), hints, ROWS_BOUND, typed);
         assert_eq!(shown_dim(&model, 200), want, "{name}");
     }

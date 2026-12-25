@@ -110,8 +110,19 @@ fn rebinds(table: &Table<'_>, warnings: &[Warning]) -> Vec<Rebind> {
             warned(warnings, &Warning::new("keys.toml", not_table(mode)));
             continue;
         };
+        // An old name of the mode is no rebind when the table also has the
+        // new name.
+        let shadowed = |k: &Key<'_>| {
+            let name = k.get_ref();
+            let new = Action::renamed(name)
+                .filter(|_| action_in(mode, name).is_some());
+            new.is_some_and(|new| {
+                entries.keys().any(|o| o.get_ref().as_ref() == new)
+            })
+        };
         let mut found: Vec<_> = entries
             .iter()
+            .filter(|(k, _)| !shadowed(k))
             .filter_map(|(k, v)| rebind(mode, k, v, warnings))
             .collect();
         // The map is in the order of the names, the loader in the file's.

@@ -15,6 +15,29 @@ use lsty_core::{
     todotxt::{File, Line},
 };
 
+use crate::history::{StepId, Way};
+
+#[cfg(test)]
+thread_local! {
+    /// How many lines were walked to follow lines from one reading to the
+    /// next, so that a test can hold an undo or a redo to one walk of the
+    /// files however much its step says.
+    pub(crate) static WALKED: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// Counts `lines` walked to follow lines (`WALKED`).
+pub(crate) fn walked(
+    #[cfg_attr(
+        not(test),
+        expect(unused_variables, reason = "counted in tests")
+    )]
+    lines: usize,
+) {
+    #[cfg(test)]
+    WALKED.with(|n| n.set(n.get() + lines));
+}
+
 /// Where a task's line stands in its file.
 pub(crate) fn place_of(task: &Task) -> Place {
     Place {
@@ -43,28 +66,32 @@ pub(crate) struct Moves<'a> {
     /// same task, file by file.
     paired: Option<[Vec<Went>; 2]>,
     pub(crate) old: &'a Snapshot,
+    /// What the write of this session that made the new reading did, and
+    /// which write that was.
+    pub(crate) wrote: Option<(&'a UndoRecord, Stepped)>,
 }
 
 impl<'a> Moves<'a> {
-    /// The moves from `old` to `new`, which a write of `record` made, or
-    /// an outside edit when there is none. `follow` are the lines to track
-    /// exactly (see [`Remap::new`]).
+    /// The moves from `old` to `new`, which the write `wrote` made (its
+    /// record and which step it was), or an outside edit when there is
+    /// none.
     pub(crate) fn new(
         old: &'a Snapshot,
         new: &Snapshot,
-        record: Option<&UndoRecord>,
-        follow: &[Place],
+        wrote: Option<(&'a UndoRecord, Stepped)>,
     ) -> Self {
+        let record = wrote.map(|w| w.0);
         let landing = record.is_none().then(|| Landing::of(old, new));
         let paired = landing.as_ref().map(|landing| {
             [Source::Todo, Source::Done]
                 .map(|source| pair(landing, old, new, source))
         });
         Self {
-            remap: Remap::new(old, new, record, follow),
+            remap: Remap::new(old, new, record),
             landing,
             paired,
             old,
+            wrote,
         }
     }
 
@@ -153,15 +180,6 @@ impl<'a> Moves<'a> {
             .map_or(Went::Unknown, |&went| went)
     }
 
-    /// Whether an outside edit left the task of the line at `at` with other
-    /// text than it had, in the list `new`.
-    pub(crate) fn rewritten(&self, at: Place, new: &Snapshot) -> bool {
-        self.outside()
-            && self
-                .follow(at)
-                .is_some_and(|now| text(self.old, at) != text(new, now))
-    }
-
     /// Whether an outside edit changed the line at `at`.
     pub(crate) fn changed_outside(&self, at: Place) -> bool {
         self.landing
@@ -182,7 +200,7 @@ fn lines_of(snap: &Snapshot) -> impl Iterator<Item = (Source, &[u8])> {
 }
 
 /// The text of the line at `at` in `snap`.
-fn text(snap: &Snapshot, at: Place) -> Option<&[u8]> {
+pub(crate) fn text(snap: &Snapshot, at: Place) -> Option<&[u8]> {
     let lines = &snap.file(at.source).lines;
     lines.get(at.nr.index()).map(Line::raw)
 }
@@ -341,7 +359,7 @@ fn blank(line: &Line) -> bool {
 
 /// The `id:` of the line at 0-based `index` of the `source` file of `snap`.
 fn id_at(snap: &Snapshot, source: Source, index: usize) -> Option<&[u8]> {
-    snap.id_of(snap.at(source, Nr::from_index(index)?)?)
+    snap.id_text(snap.at(source, Nr::from_index(index)?)?)
 }
 
 /// A line a write was about.
@@ -358,8 +376,29 @@ pub(crate) struct Wrote<'a> {
     pub(crate) record: &'a UndoRecord,
     /// The lines the write was about.
     pub(crate) touched: &'a [Touched],
-    /// Whether the write is an undo or a redo.
-    pub(crate) undone: bool,
+    /// Which write it is, and whether it is an undo or a redo.
+    pub(crate) step: Stepped,
+}
+
+/// A write of this session: a new step, or an undo or a redo of one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stepped {
+    New(StepId),
+    Rewound(StepId, Way),
+}
+
+impl Stepped {
+    /// The step it wrote.
+    pub(crate) const fn id(self) -> StepId {
+        match self {
+            Self::New(id) | Self::Rewound(id, _) => id,
+        }
+    }
+
+    /// Whether it is an undo or a redo.
+    pub(crate) const fn rewound(self) -> bool {
+        matches!(self, Self::Rewound(..))
+    }
 }
 
 /// Where the lines of the old reading went in the new one.
@@ -392,26 +431,12 @@ impl FileMap {
         map
     }
 
-    /// The map of a file that `file` wrote: `old` is the reading it
-    /// wrote over, `new` the file now. A line of `follow` whose text is
-    /// repeated is paired by the full diff, the others by the quick one.
-    fn written(
-        old: &File,
-        new: &File,
-        file: &FileRecord,
-        follow: &[Place],
-    ) -> Self {
+    /// The map of a file that `file` wrote, which is the file now. Every
+    /// line the write kept is followed exactly, twinned or not: the quick
+    /// diff pairs the task lines it did not stage.
+    fn written(file: &FileRecord) -> Self {
         let followed = exact(file);
-        let diffed = same(&new.lines, file.post());
-        let mut plain = if diffed
-            && twinned(old, file.source, follow, &followed.recorded)
-        {
-            lineid::remap(file.pre(), file.post())
-        } else if diffed {
-            file.diff_pre_to_post().to_vec()
-        } else {
-            map_file(old, new)
-        };
+        let mut plain = file.diff_pre_to_post();
         let lines = followed.lines.iter().zip(&followed.recorded);
         for (at, (to, recorded)) in plain.iter_mut().zip(lines) {
             if *recorded {
@@ -461,21 +486,25 @@ impl Remap {
     /// the operation of `record`, if there was one. Places follow a
     /// diff, except that a line the operation moved or changed is followed
     /// to where it went, which a diff cannot tell when the line has a twin.
-    /// A line of `follow` that has a twin is paired as the full diff pairs it.
     pub(crate) fn new(
         old: &Snapshot,
         new: &Snapshot,
         record: Option<&UndoRecord>,
-        follow: &[Place],
     ) -> Self {
         Self {
             files: [Source::Todo, Source::Done].map(|source| {
                 let (before, after) = (old.file(source), new.file(source));
+                walked(before.lines.len());
                 match record
                     .and_then(|r| r.files.iter().find(|f| f.source == source))
                 {
                     Some(file) => {
-                        FileMap::written(before, after, file, follow)
+                        debug_assert!(
+                            same(&before.lines, file.pre())
+                                && same(&after.lines, file.post()),
+                            "the record wrote other readings than the ones mapped"
+                        );
+                        FileMap::written(file)
                     }
                     None => FileMap::plain(map_file(before, after)),
                 }
@@ -513,24 +542,6 @@ impl Remap {
             nr: Nr::from_index(index).unwrap_or(nr),
         }
     }
-}
-
-/// Whether a line of `follow` in the `source` file of `old` has a twin.
-/// The lines in `recorded` are followed exactly, so their twins do not count.
-fn twinned(
-    old: &File,
-    source: Source,
-    follow: &[Place],
-    recorded: &[bool],
-) -> bool {
-    let texts: HashSet<&[u8]> = follow
-        .iter()
-        .filter(|p| {
-            p.source == source && recorded.get(p.nr.index()) != Some(&true)
-        })
-        .filter_map(|p| old.lines.get(p.nr.index()).map(Line::raw))
-        .collect();
-    old.lines.iter().filter(|l| texts.contains(l.raw())).count() > texts.len()
 }
 
 /// Files that did not change map every line to itself without a diff.

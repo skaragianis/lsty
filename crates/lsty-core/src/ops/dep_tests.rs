@@ -1,7 +1,9 @@
 use super::{
     Actor, AddParams, ClaimOpts, Env, Outcome, add, append, del, dep, id,
-    parse_refs, prepend, replace, tag,
-    test_util::{Sequence, folder, parts, said},
+    parse_refs, prepend, reopen, replace, tag,
+    test_util::{
+        Counted, Sequence, counted, folder, grows_linearly, parts, said,
+    },
     undep,
 };
 use crate::{
@@ -180,6 +182,10 @@ const X2: Want = twinned(
 const ALSO_ON_1: Want = twinned(
     "id:d is on 2 lines, also on 1",
     "use lsty id done:1 --expect 'D' to give one a new id",
+);
+const TODO_D2: Want = twinned(
+    "id:d is on 2 lines",
+    "use lsty id 1 --expect 'A' to give one a new id",
 );
 const D2: &str = "x 2026-09-28 D id:d\nx 2026-09-28 E id:d\n";
 const SELF_WAIT: Want = cycle("1 → 1 would be a dependency cycle", &[1, 1]);
@@ -584,6 +590,15 @@ const DEP_ROWS: &[Case] = &[
                 Call::Dep("2", "1", None),
                 cycle("2 → 1 → 2 would be a dependency cycle", &[2, 1, 2]),
             ),
+            // An agent reads each task by the id that finds it.
+            as_agent(
+                "agent1",
+                Call::Dep("2", "1", None),
+                cycle(
+                    "id:b → 1 → id:b would be a dependency cycle",
+                    &[2, 1, 2],
+                ),
+            ),
             // a prerequisite it waits for already is no new link
             step(
                 Call::Dep("2", "4,1", None),
@@ -648,7 +663,15 @@ const DEP_ROWS: &[Case] = &[
         name: "dep on a row whose id is on another line",
         todo: "A id:x\nB id:x\nC\n",
         done: None,
-        steps: &[step(Call::Dep("3", "1", None), X2)],
+        steps: &[
+            step(Call::Dep("3", "1", None), X2),
+            // Before a chosen id that differs, after one that is not an id.
+            step(Call::Dep("3", "1", Some("other")), X2),
+            step(
+                Call::Dep("3", "1", Some("Bad!")),
+                refused(Code::InvalidValue),
+            ),
+        ],
     },
     Case {
         name: "a dep names the todo line, never its done copy",
@@ -670,12 +693,37 @@ const DEP_ROWS: &[Case] = &[
         name: "a dep on a done copy counts and names every line of the id",
         todo: "A id:d\nB id:d\nC\n",
         done: Some(D2),
-        steps: &[step(
-            Call::Dep("3", "done:2", None),
-            twinned(
-                "id:d is on 4 lines, also on 1, 2, done:1",
-                "use lsty id done:2 --expect 'E' to give one a new id",
+        steps: &[
+            step(
+                Call::Dep("3", "done:2", None),
+                twinned(
+                    "id:d is on 4 lines, also on 1, 2, done:1",
+                    "use lsty id done:2 --expect 'E' to give one a new id",
+                ),
             ),
+            // A typed dep: names the todo lines only.
+            step(Call::Tag("3", "dep:d"), TODO_D2),
+        ],
+    },
+    Case {
+        name: "a dep names the one todo line over done twins",
+        todo: "A id:d\nC\n",
+        done: Some(D2),
+        steps: &[step(Call::Dep("2", "1", None), ok("A id:d\nC dep:d\n"))],
+    },
+    Case {
+        name: "dep on an id lsty may not write is refused with the renewal",
+        todo: "A id:old/key\nC\n",
+        done: None,
+        steps: &[step(
+            Call::Dep("2", "1", None),
+            Want::Refused(Refused {
+                code: Code::InvalidValue,
+                message: Some("id old/key is not a valid id"),
+                hint: Some("use lsty id 1 --expect 'A' to give it a new id"),
+                path: None,
+                added: None,
+            }),
         )],
     },
     Case {
@@ -978,13 +1026,25 @@ const UNDEP_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "undep",
-        todo: "A id:a\nB dep:a dep:c\n",
+        name: "undep, keeping a tab",
+        todo: "A id:a\nB dep:a dep:c\n(A)\tdep:a W\n",
         done: None,
-        steps: &[step(
-            Call::Undep("2", "1"),
-            said_ok("A id:a\nB dep:c\n", &["2 no longer waits for 1"]),
-        )],
+        steps: &[
+            step(
+                Call::Undep("2", "1"),
+                said_ok(
+                    "A id:a\nB dep:c\n(A)\tdep:a W\n",
+                    &["2 no longer waits for 1"],
+                ),
+            ),
+            step(
+                Call::Undep("3", "1"),
+                said_ok(
+                    "A id:a\nB dep:c\n(A)\tW\n",
+                    &["3 no longer waits for 1"],
+                ),
+            ),
+        ],
     },
     Case {
         name: "undep without an id",
@@ -1067,21 +1127,37 @@ const DEL_ROWS: &[Case] = &[
         steps: &[step(Call::Del("1", PLAIN), ok(""))],
     },
     Case {
-        name: "del cascades, and a retry by id finds nothing",
-        todo: "A id:a\nB dep:a\tb\nC dep:a dep:x\n",
+        name: "del cascades, keeping a tab, and a retry by id finds nothing",
+        todo: "A id:a\nB dep:a\tb\nC dep:a dep:x\n(A)\tdep:a W\n",
         done: None,
         steps: &[
             step(
                 Call::Del("1", PLAIN),
                 Want::Done(Done {
-                    file: "\nB\tb\nC dep:x\n",
-                    msgs: Some(&["1 deleted; unblocked 2, 3"]),
-                    changed: Some(&[2, 3]),
+                    file: "\nB\tb\nC dep:x\n(A)\tW\n",
+                    msgs: Some(&["1 deleted; unblocked 2, 3, 4"]),
+                    changed: Some(&[2, 3, 4]),
                     ..DONE
                 }),
             ),
             step(Call::Del("id:a", PLAIN), refused(Code::NoTask)),
         ],
+    },
+    Case {
+        name: "an agent's del names whom it unblocked by the id that finds them",
+        todo: "A id:a\nB id:b dep:a\nC dep:a\nD id:d dep:a\nE id:d\n",
+        done: None,
+        steps: &[as_agent(
+            "agent1",
+            Call::Del("id:a", PLAIN),
+            said_ok(
+                "\nB id:b\nC\nD id:d\nE id:d\n",
+                &[
+                    "a deleted; unblocked id:b, 3, 4",
+                    "id:d is on 2 lines of todo.txt",
+                ],
+            ),
+        )],
     },
     Case {
         name: "del whose cascade would leave a dependent with no text",
@@ -1181,7 +1257,7 @@ const CLAIM_ROWS: &[Case] = &[
                 "A id:a dep:b\nB id:b\n",
                 &[
                     "a now waits for b",
-                    "a stopped: waits for b (was claimed by agent2)",
+                    "id:a stopped: waits for id:b (was claimed by agent2)",
                 ],
             ),
         )],
@@ -1242,10 +1318,7 @@ const CLAIM_ROWS: &[Case] = &[
                 said_ok(
                     "A id:a\nB more owner:agent2 dep:a \
                      started:2026-09-29T0800Z\n",
-                    &[
-                        "2 B more owner:agent2 dep:a started:2026-09-29T0800Z",
-                        "2 is claimed by agent2",
-                    ],
+                    &["2 B more owner:agent2 dep:a started:2026-09-29T0800Z"],
                 ),
             ),
             // An end starts nothing.
@@ -1258,11 +1331,8 @@ const CLAIM_ROWS: &[Case] = &[
                 said_ok(
                     "A id:a\nB more owner:agent2 dep:a \
                      started:2026-09-29T0800Z ended:2026-09-29T0900Z\n",
-                    &[
-                        "2 B more owner:agent2 dep:a \
-                         started:2026-09-29T0800Z ended:2026-09-29T0900Z",
-                        "2 is claimed by agent2",
-                    ],
+                    &["2 B more owner:agent2 dep:a \
+                         started:2026-09-29T0800Z ended:2026-09-29T0900Z"],
                 ),
             ),
         ],
@@ -1382,7 +1452,7 @@ const CLAIM_ROWS: &[Case] = &[
                 ),
                 said_ok(
                     "A id:a\nB dep:a\nC dep:a\n",
-                    &["3 C dep:a", "3 stopped: waits for 1"],
+                    &["3 C dep:a", "3 stopped: waits for id:a"],
                 ),
             ),
         ],
@@ -1567,7 +1637,7 @@ fn check_read_ids(at: &str, err: &Error, read: &[&str]) {
     for n in msgs.flat_map(names) {
         if let (Source::Todo, Some(Place::Read(nr))) = (n.source, n.place) {
             let had = read_id(read[nr.index()]);
-            let id = n.id.as_ref().map(Id::as_str);
+            let id = n.id.as_ref().map(crate::list::FoundId::as_str);
             assert!(id.is_none() || id == had.as_deref(), "{at} {n:?}");
         }
     }
@@ -1580,10 +1650,10 @@ fn read_id(line: &str) -> Option<String> {
 }
 
 /// The refusal names every task of the path by its line in the list
-/// `read` and in its `path` by the id the line was read with: a refused
-/// write gives no line an id and moves none. The task the write would add
-/// is in neither file: it alone has no line, and is numbered `added`. A
-/// done task is named by its message only.
+/// `read` and in its `path` by the id the line was read with when no other
+/// line read has it: a refused write gives no line an id and moves none.
+/// The task the write would add is in neither file: it alone has no line,
+/// and is numbered `added`. A done task is named by its message only.
 fn check_path_names(
     at: &str,
     err: &Error,
@@ -1602,10 +1672,13 @@ fn check_path_names(
         }
         let Some(Place::Read(nr)) = n.place else {
             assert_eq!(Some(p), added, "{at} {n:?}");
+            assert_eq!(r.id, None, "{at} {r:?}");
             continue;
         };
         assert_eq!(nr.get(), p, "{at} {n:?}");
-        assert_eq!(r.id, read_id(read[nr.index()]), "{at} {r:?}");
+        let id = read_id(read[nr.index()]);
+        let twin = read.iter().filter(|l| read_id(l) == id).count() > 1;
+        assert_eq!(r.id, id.filter(|_| !twin), "{at} {r:?}");
     }
 }
 
@@ -1667,4 +1740,260 @@ fn the_cascade_keeps_line_endings_and_bytes_it_does_not_touch() {
     let got = std::fs::read(&dir.found.todo).expect("read");
     assert_eq!(got, b"\r\nB caf\xe9\r\nC dep:z\xff\r\n");
     assert_eq!(out.messages(), said(&["1 deleted; unblocked 2"]));
+}
+
+/// The rows `n` tasks waiting for `A id:a` are on, from 2.
+fn waiting(n: usize) -> String {
+    let rows: Vec<String> = (2..n + 2).map(|nr| nr.to_string()).collect();
+    rows.join(",")
+}
+
+/// A todo file of `first` and `n` rows, `row` with its count for `#`; a
+/// write over them; and how the last thing it says starts.
+type Sought = (&'static str, &'static str, Over, fn(usize) -> String);
+
+/// A write over `n` rows.
+type Over = fn(&Env<'_>, usize) -> Result<Outcome, Error>;
+
+/// Writes whose every row says a clause that a later step finds again by
+/// its row: a reopen that stops each task waiting for it (`say_stop`), an
+/// append that writes and stops each (`restate` of `stop_blocked`), and new
+/// ids that each `dep:` follows (`restate` of `unlink`).
+const SOUGHT_ROWS: &[Sought] = &[
+    (
+        "x 2026-09-01 A id:a\n",
+        "T# dep:a started:2026-09-29T0800Z owner:agent2",
+        |env, _| reopen(env, &parse_refs("1")?, PLAIN),
+        |n| format!("{} stopped: waits for 1 (was claimed by agent2)", n + 1),
+    ),
+    (
+        "A id:a\n",
+        "T# dep:a started:2026-09-29T0800Z owner:agent2",
+        |env, n| {
+            let tags = ["owner:agent2".to_owned()];
+            super::untag(env, &parse_refs(&waiting(n))?, &tags)
+        },
+        |n| format!("{} stopped: waits for 1 (was claimed by agent2)", n + 1),
+    ),
+    (
+        "A id:old/key\n",
+        "T# dep:old/key",
+        |env, n| id(env, &parse_refs(&format!("1,{}", waiting(n)))?, None),
+        |n| format!("{} is id:", n + 1),
+    ),
+];
+
+/// What the write of `row` over `n` rows indexes or looks at to find a
+/// message again by its row, having checked what it says last.
+fn sought((first, row, write, says): Sought, n: usize) -> Counted {
+    let each = |i: usize| row.replace('#', &i.to_string()) + "\n";
+    let rows: Vec<String> = (0..n).map(each).collect();
+    let dir = folder(format!("{first}{}", rows.concat()), None);
+    let mut out = None;
+    let counts = counted(|| out = Some(write(&dir.env(), n).expect("write")));
+    let out = out.expect("written");
+    let last = out.messages().last().cloned().unwrap_or_default();
+    let last = String::from_utf8_lossy(&last).into_owned();
+    assert!(last.starts_with(&says(n)), "over {n}: {last}");
+    counts
+}
+
+/// A write finds each message it says again by the row of its task, at a
+/// cost that does not grow with the others: four times the rows look at
+/// about four times the messages, not sixteen.
+#[test]
+fn a_message_is_found_again_by_its_row() {
+    for &row in SOUGHT_ROWS {
+        grows_linearly(row.1, |n| sought(row, n));
+    }
+}
+
+/// A write over `n` rows by its name, the lines it looks at for an id per
+/// row, the lines it builds from parts per row, and the parses it keeps per
+/// row for a check that reads them again.
+type Parsed = (&'static str, Over, [usize; 2], usize, usize);
+
+/// The writes a person makes over every row of a list: `do`, `start`,
+/// `rm` and `append`, the lines each looks at for an id per row, on plain
+/// and on claimed rows (the ids of the edited rows are gathered only when a
+/// row has a new id or an origin, so a write that has none does not look
+/// at every row one more time; `id` gathers them once for every row it
+/// gives an id), the lines it builds per row (only the done line is built;
+/// a claim is made on the line as it stands), and the parses it keeps (only
+/// `id`, whose id check reads the row again).
+const PARSED_ROWS: &[Parsed] = &[
+    (
+        "do",
+        |env, n| {
+            let refs = parse_refs(&rows(n))?;
+            super::finish(env, &refs, super::DoOpts::default())
+        },
+        [2, 4],
+        1,
+        0,
+    ),
+    (
+        "start",
+        |env, n| super::start(env, &parse_refs(&rows(n))?, PLAIN),
+        [2, 3],
+        0,
+        0,
+    ),
+    (
+        "rm",
+        |env, n| del(env, &parse_refs(&rows(n))?, PLAIN),
+        [3, 5],
+        0,
+        0,
+    ),
+    (
+        "append",
+        |env, n| append(env, &parse_refs(&rows(n))?, "x"),
+        [3, 3],
+        0,
+        0,
+    ),
+    (
+        "id",
+        |env, n| id(env, &parse_refs(&rows(n))?, None),
+        [7, 7],
+        0,
+        1,
+    ),
+];
+
+/// The refs `1,2,..n`.
+fn rows(n: usize) -> String {
+    let rows: Vec<String> = (1..=n).map(|nr| nr.to_string()).collect();
+    rows.join(",")
+}
+
+/// The work a write does, counted.
+struct Work {
+    /// Staged rows' texts parsed.
+    parses: usize,
+    /// Parses a row kept for the next check that reads it.
+    kept: usize,
+    /// Rows that still held a parse when their file was sealed.
+    held: usize,
+    /// Lines looked at for an id.
+    looked: usize,
+    /// Lines built from parts.
+    built: usize,
+    /// Times the clock's stamp was formatted.
+    formatted: usize,
+    /// Lines cut.
+    cuts: usize,
+    /// Hints built.
+    hinted: usize,
+    /// Targets asked whether they name a done line reopening would empty.
+    asked: usize,
+}
+
+/// The work `write` does over `first` and `n` rows that are `row`.
+fn parsed(first: &str, row: &str, write: Over, n: usize) -> Work {
+    let each = |i: usize| row.replace('#', &i.to_string()) + "\n";
+    let rows = (0..n).map(each).collect::<String>();
+    let dir = folder(format!("{first}{rows}"), None);
+    let env = dir.env();
+    let counters = [
+        &super::staged::PARSED,
+        &super::staged::KEPT,
+        &super::staged::HELD,
+        &crate::list::LOOKED,
+        &crate::todotxt::BUILT,
+        &crate::dates::FORMATTED,
+        &crate::todotxt::CUT,
+        &super::tx::HINTED,
+        &super::tx::EMPTIED_ASKED,
+    ];
+    for counter in counters {
+        counter.set(0);
+    }
+    write(&env, n).expect("write");
+    let [
+        parses,
+        kept,
+        held,
+        looked,
+        built,
+        formatted,
+        cuts,
+        hinted,
+        asked,
+    ] = counters.map(std::thread::LocalKey::get);
+    Work {
+        parses,
+        kept,
+        held,
+        looked,
+        built,
+        formatted,
+        cuts,
+        hinted,
+        asked,
+    }
+}
+
+/// A write parses the text of a staged row once, whatever checks read it:
+/// at most a parse per row, at each size, kept in the row only for a
+/// check that reads it again (only `id`'s) and never past the checks; and
+/// gathers no ids it
+/// has no use for. It builds a task's new line from its parts at most
+/// once, formats the time once, builds no hint for a refusal it does not
+/// make, and asks no line of the todo file whether reopening would empty
+/// it.
+#[test]
+fn a_staged_row_is_parsed_once_per_write() {
+    let kinds = ["T#", "T# started:2026-09-29T0800Z owner:agent2"];
+    for (kind, row) in kinds.into_iter().enumerate() {
+        for &(name, write, looked, built, kept) in PARSED_ROWS {
+            for n in [25, 100] {
+                let at = format!("{name} over {n} {row:?}");
+                let work = parsed("", row, write, n);
+                assert!(work.parses <= n, "{at}: {} parses", work.parses);
+                let most = looked[kind] * n;
+                assert!(work.looked <= most, "{at}: {} looked", work.looked);
+                let most = built * n;
+                assert!(work.built <= most, "{at}: {} built", work.built);
+                assert!(work.formatted <= 1, "{at}: {}", work.formatted);
+                let most = kept * n;
+                assert!(work.kept <= most, "{at}: {} kept", work.kept);
+                let none = (work.held, work.hinted, work.asked);
+                assert_eq!(none, (0, 0, 0), "{at}");
+            }
+        }
+    }
+    a_cascade_reads_and_cuts_each_dependent_once();
+}
+
+/// Removing a task its n dependents wait for, or blocking n claimed
+/// tasks, reads each once, keeps no parse, cuts each line once, written
+/// or not, and builds a line from parts only for a line it dates (and
+/// the target's own). So does a reopen of texts that start like a mark.
+fn a_cascade_reads_and_cuts_each_dependent_once() {
+    let gone: Over = |env, _| del(env, &parse_refs("1")?, PLAIN);
+    let back: Over = |env, _| reopen(env, &parse_refs("1")?, PLAIN);
+    let all: Over = |env, n| reopen(env, &parse_refs(&rows(n))?, PLAIN);
+    let (open, done) = ("A id:k3\n", "x 2026-09-28 A id:k3\n");
+    let claimed = "dep:k3 T# started:2026-09-29T0800Z owner:agent2";
+    let cascades = [
+        (open, gone, "dep:k3 T#", 0),
+        (open, gone, "x 2026-09-28 dep:k3 2026-01-01 T#", 1),
+        (open, gone, "x dep:k3 T#", 0),
+        (open, gone, "x dep:k3 2026-01-01 T#", 0),
+        (done, back, claimed, 0),
+        ("", all, "x 2026-09-28 x T# wontdo:true", 2),
+    ];
+    for (first, write, row, built) in cascades {
+        for n in [25, 100] {
+            let work = parsed(first, row, write, n);
+            let at = format!("over {n} {row:?}");
+            assert!(work.parses <= n + 1, "{at}: {} parses", work.parses);
+            assert!(work.cuts <= n, "{at}: {} cuts", work.cuts);
+            let most = built * n + 1;
+            assert!(work.built <= most, "{at}: {} built", work.built);
+            assert_eq!((work.kept, work.held), (0, 0), "{at}");
+        }
+    }
 }

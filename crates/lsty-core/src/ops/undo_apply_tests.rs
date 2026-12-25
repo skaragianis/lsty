@@ -1,14 +1,14 @@
-use std::fs;
+use std::{collections::HashMap, fs};
 
 use super::{
     AddParams, Change, ChangeKind, ClaimOpts, DoOpts, Env, FileRecord,
     Outcome, PriPair, Target, UndoRecord, add, archive, del, dep, down,
-    finish, parse_refs, pri, redo, restore,
+    finish, parse_refs, pri, redo, reopen, replace, restore,
     test_util::{Dir, Order, folder, lines, shared},
     undep, undo, up,
 };
 use crate::{
-    errs::{Code, Nr, Result, Source},
+    errs::{Code, Error, Lsty, Nr, Result, Source, Way},
     todotxt::Priority,
 };
 
@@ -58,7 +58,7 @@ const ARCHIVE_CASES: &[Case] = &[
     },
 ];
 
-fn outside(dir: &Dir, todo: &str, done: &str) {
+pub(super) fn outside(dir: &Dir, todo: &str, done: &str) {
     if !todo.is_empty() {
         fs::write(&dir.found.todo, todo).expect("write todo");
     }
@@ -148,8 +148,7 @@ fn an_undo_takes_a_wont_do_back() {
 /// loops says each, in any order of the lines.
 #[test]
 fn a_redo_does_the_action_again() {
-    type Write = fn(&Env<'_>) -> Outcome;
-    type Row = (&'static str, Write, &'static str, &'static [&'static str]);
+    type Row = (&'static str, Run, &'static str, &'static [&'static str]);
     let two = |env: &Env<'_>| {
         undep(env, &target("1,3"), &target("2,4")).expect("undep")
     };
@@ -227,15 +226,563 @@ fn a_redo_says_so_when_it_is_refused() {
     assert_eq!(err.message(), "can't redo: the list changed — look again");
 }
 
+/// A move over the copy an interrupted move left, with the same bytes or
+/// others, or a restore or reopen that keeps the todo copy: the todo and
+/// done files before it, the step, and the file of the copy.
+type OverCopy = (&'static str, &'static str, Run, Source);
+
+/// A step on the list.
+type Run = fn(&Env<'_>) -> Outcome;
+
+/// The undo of a step over a copy, and the redo after it, run only while
+/// the copy stands as the step left it, whatever bytes it wrote there:
+/// refused, nothing written, once another writer blanked it. A dry run of
+/// the move records nothing.
+#[test]
+fn a_line_written_over_must_stand() {
+    let same = "x 2026-09-29 B id:b\n";
+    let finished: Run =
+        |e| finish(e, &target("1"), DoOpts::default()).expect("do");
+    let rows: [OverCopy; 6] = [
+        ("B id:b\n", same, finished, Source::Done),
+        // the copy's row is a row of the todo file too, left alone
+        (
+            "B id:b\nA id:a\n",
+            "x 2026-09-01 Z id:z\nx 2026-09-29 B id:b\n",
+            finished,
+            Source::Done,
+        ),
+        ("B id:b\n", "x 2026-09-01 B id:b\n", finished, Source::Done),
+        (same, same, |e| archive(e).expect("archive"), Source::Done),
+        // the todo copy kept, the done line blanked
+        (
+            "B id:b\n",
+            same,
+            |e| {
+                let at = target("done:1");
+                restore(e, &at, ClaimOpts::default()).expect("restore")
+            },
+            Source::Todo,
+        ),
+        (
+            "B id:b\n",
+            same,
+            |e| {
+                let at = target("done:1");
+                reopen(e, &at, ClaimOpts::default()).expect("reopen")
+            },
+            Source::Todo,
+        ),
+    ];
+    for row in rows {
+        for (way, blanked) in [Way::Undo, Way::Redo]
+            .into_iter()
+            .flat_map(|way| [(way, false), (way, true)])
+        {
+            undone_over_copy(row, way, blanked);
+        }
+    }
+    each_copy_must_stand();
+}
+
+/// Copies met in another order than the file's are each written over, and
+/// done.txt, both written and written over, is recorded once; the step
+/// stands only while each copy does, the first met and the last.
+fn each_copy_must_stand() {
+    let [c, b] = ["x 2026-09-29 C id:c", "x 2026-09-29 B id:b"];
+    let done = &format!("{c}\n{b}\n");
+    let steps: [(&str, Run); 2] = [
+        ("B id:b\nC id:c\nD id:d\n", |e| {
+            finish(e, &target("1,2,3"), DoOpts::default()).expect("do")
+        }),
+        (&format!("{b}\n{c}\n"), |e| archive(e).expect("archive")),
+    ];
+    for (todo, step) in steps {
+        for (way, copy) in [Way::Undo, Way::Redo]
+            .into_iter()
+            .flat_map(|way| [(way, b), (way, c)])
+        {
+            let blank = |d: &Dir| outside(d, "", &d.done().replace(copy, ""));
+            let rec = must_stand([todo, done], step, way, Some(blank));
+            let changes = rec.files.iter().flat_map(|f| &f.changes);
+            let over = changes.filter(|c| c.over).count();
+            assert_eq!((rec.files.len(), over), (2, 2), "{todo:?}: {rec:?}");
+        }
+    }
+}
+
+/// Takes the step of `row` as [`must_stand`] does, blanking the copy's
+/// file when `blanked`.
+fn undone_over_copy(
+    (todo, done, step, copy): OverCopy,
+    way: Way,
+    blanked: bool,
+) {
+    let blank = |dir: &Dir| {
+        let [now, later] = copy.pick(["\n", ""], ["", "\n"]);
+        outside(dir, now, later);
+    };
+    let rec = must_stand([todo, done], step, way, blanked.then_some(blank));
+    // both files are in the record, which holds no other lines
+    let changes = rec.files.iter().map(|f| f.changes.len()).sum::<usize>();
+    let alone = rec.files.iter().all(|f| f.elsewhere.is_empty());
+    let case = format!("{todo:?} {done:?} {way:?} {blanked}");
+    assert_eq!((rec.files.len(), changes, alone), (2, 2, true), "{case}");
+}
+
+/// Takes `step` on the files `todo` and `done`, which a dry run of it
+/// leaves unrecorded, and gives its record back; undoes it, or undoes and
+/// redoes it. When `blank` is given, it is another writer's edit made just
+/// before the last of those, which is refused, nothing written.
+fn must_stand(
+    [todo, done]: [&str; 2],
+    step: Run,
+    way: Way,
+    blank: Option<impl Fn(&Dir)>,
+) -> UndoRecord {
+    let case = format!("{todo:?} {done:?} {way:?}");
+    let mut dir = folder(todo, Some(done));
+    dir.config.auto_archive = true;
+    let dry = Env {
+        dry: true,
+        ..dir.env()
+    };
+    assert!(step(&dry).take_undo().is_none(), "{case}: dry");
+    let rec = step(&dir.env()).take_undo().expect("record");
+    let stepped = (dir.todo(), dir.done());
+    let back;
+    let last = match way {
+        Way::Undo => &rec,
+        Way::Redo => {
+            let mut undone = undo(&dir.env(), &rec).expect(&case);
+            back = undone.take_undo().expect("record");
+            &back
+        }
+    };
+    let blanked = blank.is_some();
+    if let Some(blank) = blank {
+        blank(&dir);
+    }
+    let files = (dir.todo(), dir.done());
+    let case = format!("{case} from {files:?}");
+    let (ran, word) = match way {
+        Way::Undo => (undo(&dir.env(), last), "undo"),
+        Way::Redo => (redo(&dir.env(), last), "redo"),
+    };
+    let want = match (blanked, way) {
+        (true, _) => files,
+        (false, Way::Undo) => (todo.to_owned(), done.to_owned()),
+        (false, Way::Redo) => stepped,
+    };
+    let refused = format!("can't {word}: the list changed — look again");
+    let said = ran.as_ref().err().map(Error::message);
+    assert_eq!(said, blanked.then_some(refused.as_str()), "{case}");
+    assert_eq!((dir.todo(), dir.done()), want, "{case}");
+    rec
+}
+
+type Step = fn(&Env<'_>, &[Target], ClaimOpts) -> Result<Outcome>;
+
+/// A step on a todo file beside [`DONE_BD`], the line it takes, what
+/// another writer leaves in each file, and the hint of the undo's refusal
+/// (`""` when it has none).
+type Outside = (
+    Step,
+    &'static str,
+    &'static str,
+    [&'static str; 2],
+    Option<&'static str>,
+);
+
+const DONE_BD: &str = "x 2026-09-01 B id:b\nx 2026-09-01 D id:x\n";
+
+fn outside_writes() -> [Outside; 12] {
+    let ab = "A id:a dep:b\nB id:b\n";
+    let twins =
+        "x 2026-09-01 B id:b\nx 2026-09-01 D id:x\nx 2026-09-01 E id:x\n";
+    let kept = "x 2026-09-01 B id:b\nx 2026-09-01 D more id:x\n";
+    let done_k =
+        "x 2026-09-01 B id:b\nx 2026-09-01 D id:x\nx 2026-09-01 X id:k\n";
+    let id_c: Step = |e, t, o| replace(e, t, "C id:c", o);
+    let more: Step = |e, t, o| replace(e, t, "A more id:a", o);
+    [
+        (del, ab, "1", ["\nB id:b dep:a\n", ""], None),
+        (
+            del,
+            ab,
+            "1",
+            ["\nB id:b\nX id:a\n", ""],
+            Some("a is now on 3"),
+        ),
+        (restore, "B id:b\n", "done:1", ["B id:b\n", ""], None),
+        // the todo copy the step kept, changed
+        (restore, "B id:b\n", "done:1", ["N id:b\n", ""], Some("")),
+        // a link to D put back beside D, or beside a twin of it: a link
+        // never refuses
+        (del, "A dep:x\n", "1", ["", kept], None),
+        (del, "A dep:x\n", "1", ["", twins], None),
+        // a delete of a twin, and an edit of another line
+        (
+            del,
+            "A id:k\nB id:k\nC\n",
+            "1",
+            ["\nB id:k\nC +t\n", ""],
+            None,
+        ),
+        // a delete of two ids by turns, one of them on a done line too
+        (
+            del,
+            "A id:k\nB id:b\nC id:k\nD\n",
+            "1,2,3",
+            ["\n\n\nD +t\n", ""],
+            None,
+        ),
+        // the id put on a done line, which a link then finds
+        (
+            del,
+            "A id:k\nB\n",
+            "1",
+            ["\nB dep:k\n", done_k],
+            Some("k is now on done:3"),
+        ),
+        // C's link put back, whatever holds the id now
+        (id_c, "C dep:c\n", "1", ["C id:c\n", ""], None),
+        (id_c, "C dep:c\n", "1", ["C id:c\nB id:c\n", ""], None),
+        // an id the line kept, which another writer twinned
+        (more, "A id:a\n", "1", ["A more id:a\nX id:a\n", ""], None),
+    ]
+}
+
+/// What another writer leaves in done.txt beside [`DONE_BD`]: D copied,
+/// and D's id put on B.
+const DONE_COPY: &str =
+    "x 2026-09-01 B id:b\nx 2026-09-01 D id:x\nx 2026-09-01 D id:x\n";
+const DONE_BB: &str = "x 2026-09-01 B id:b\nx 2026-09-01 D id:b\n";
+
+/// As [`outside_writes`], for a redo: the step is undone, another writer
+/// writes, and the undo is redone.
+fn outside_redos() -> [Outside; 5] {
+    let dep_q: Step = |e, t, o| replace(e, t, "C dep:q", o);
+    let dep_bx: Step = |e, t, o| replace(e, t, "C dep:b dep:x", o);
+    let kept = "x 2026-09-01 B id:b\nx 2026-09-01 D more id:x\n";
+    [
+        (dep_bx, "C\n", "1", ["C\n", kept], None),
+        (dep_bx, "C\n", "1", ["C\n", DONE_COPY], None),
+        (dep_bx, "C\n", "1", ["C\n", DONE_BB], None),
+        (dep_q, "C\nB id:q\n", "1", ["C\nB id:q +t\n", ""], None),
+        // b on B alone before the step, which the redo puts in todo.txt
+        // beside the X another writer gave it
+        (
+            restore,
+            "C\n",
+            "done:1",
+            ["X id:b\nC\n", ""],
+            Some("b is now on 1, done:1"),
+        ),
+    ]
+}
+
+/// An undo puts back what was there, but never makes shared a line's own
+/// id that was on at most one line before the step, another writer having
+/// put it on a line since: it is refused, nothing written, the hint naming
+/// the lines that hold the id now. A link it puts back, an id shared
+/// before the step, an edit of a line that keeps its id, or of another
+/// line, is not that.
 #[test]
 fn an_undo_does_not_run_the_rules() {
-    let dir = folder("A id:a dep:b\nB id:b\n", None);
-    let mut done =
-        del(&dir.env(), &target("1"), ClaimOpts::default()).expect("del");
+    for row in outside_writes() {
+        refused_after(row, Way::Undo);
+    }
+    for row in outside_redos() {
+        refused_after(row, Way::Redo);
+    }
+}
+
+/// Takes the step of `row`, and undoes it first for a redo; lets the other
+/// writer write, then undoes or redoes it, and checks the refusal.
+fn refused_after((step, todo, at, [now, later], hint): Outside, way: Way) {
+    let dir = folder(todo, Some(DONE_BD));
+    let opts = ClaimOpts::default();
+    let mut done = step(&dir.env(), &target(at), opts).expect("step");
+    let mut rec = done.take_undo().expect("record");
+    if way == Way::Redo {
+        let mut undone = undo(&dir.env(), &rec).expect("undo");
+        rec = undone.take_undo().expect("record");
+    }
+    outside(&dir, now, later);
+    let files = (dir.todo(), dir.done());
+    let (err, word) = match way {
+        Way::Undo => (undo_it(&dir.env(), &rec).err(), "undo"),
+        Way::Redo => (redo(&dir.env(), &rec).err(), "redo"),
+    };
+    let said = err.as_ref().map(|e| (e.message(), e.hint(&Lsty::CLI)));
+    let refused = format!("can't {word}: the list changed — look again");
+    let want = hint.map(|h| {
+        let hint = (!h.is_empty()).then(|| format!("id:{h}"));
+        (refused.as_str(), hint)
+    });
+    assert_eq!(said, want, "{todo} {now} {later}");
+    if hint.is_some() {
+        assert_eq!((dir.todo(), dir.done()), files, "{todo} {now}");
+    }
+}
+
+/// The lists the steps are taken on, each in both files: `q` on one todo
+/// line, on one done line, and on a todo line and a done line, beside a
+/// plain line, a task waiting for `q` and a line of another id.
+const HELD: [[&str; 2]; 3] = [
+    ["A\nB id:q\nC dep:q\n", "x 2026-09-01 D id:x\n"],
+    ["A\nC dep:q\n", "x 2026-09-01 Q id:q\nx 2026-09-01 D id:x\n"],
+    [
+        "A\nB id:q\nC dep:q\n",
+        "x 2026-09-01 Q id:q\nx 2026-09-01 D id:x\n",
+    ],
+];
+
+/// Each step: a list of [`HELD`], and the line it deletes: the holder, a
+/// waiting task, one of two twins, in todo.txt and in done.txt. A done.txt
+/// line cannot be deleted: its step restores it to todo.txt, so its undo
+/// puts it back in done.txt and its redo in todo.txt.
+const STEPS: [(usize, Step, &str); 6] = [
+    (0, del, "2"),
+    (1, restore, "done:1"),
+    (0, del, "3"),
+    (1, del, "2"),
+    (2, del, "2"),
+    (2, restore, "done:1"),
+];
+
+/// The writes another writer makes on line `at` of file `f`.
+const WRITES: [Write; 12] = [
+    ("reword", |l, f, at| l[f][at].push_str(" more")),
+    ("start", |l, f, at| {
+        l[f][at].push_str(" started:2026-09-29T0800Z owner:bob");
+    }),
+    ("done", |l, f, at| {
+        if !l[f][at].starts_with("x ") {
+            l[f][at].insert_str(0, "x 2026-09-29 ");
+        }
+    }),
+    ("to other file", |l, f, at| {
+        let line = l[f].remove(at);
+        l[1 - f].push(line);
+    }),
+    ("move", |l, f, at| {
+        let line = l[f].remove(at);
+        let to = if at == l[f].len() { 0 } else { l[f].len() };
+        l[f].insert(to, line);
+    }),
+    ("delete", |l, f, at| drop(l[f].remove(at))),
+    ("id off", |l, f, at| l[f][at] = with_id(&l[f][at], None)),
+    ("swap", |l, f, at| {
+        let next = (at + 1) % l[f].len();
+        let (a, b) = (id_word(&l[f][at]), id_word(&l[f][next]));
+        let (a, b) = (a.map(String::from), b.map(String::from));
+        l[f][at] = with_id(&l[f][at], b.as_deref());
+        l[f][next] = with_id(&l[f][next], a.as_deref());
+    }),
+    ("give", |l, f, at| l[f][at] = with_id(&l[f][at], Some("q"))),
+    ("add", |l, f, at| l[f].insert(at, "N id:q".into())),
+    ("copy", |l, f, at| {
+        let line = l[f][at].clone();
+        l[f].insert(at, line);
+    }),
+    ("replace", |l, f, at| {
+        l[f][at] = with_id("R", id_word(&l[f][at]));
+    }),
+];
+
+/// The own id of `line`: its first `id:` word.
+fn id_word(line: &str) -> Option<&str> {
+    line.split(' ').find_map(|w| w.strip_prefix("id:"))
+}
+
+/// `line` with `id` in place of its `id:` words, or none.
+fn with_id(line: &str, id: Option<&str>) -> String {
+    let words = line.split(' ').filter(|w| !w.starts_with("id:"));
+    let tag = id.map(|id| format!("id:{id}"));
+    let words: Vec<&str> = words.chain(tag.as_deref()).collect();
+    words.join(" ")
+}
+
+/// A write of [`WRITES`] on the lines of both files.
+type Write = (&'static str, fn(&mut Lines, usize, usize));
+
+/// The text of both files.
+type Files = [String; 2];
+
+/// The lines of both files.
+type Lines = [Vec<String>; 2];
+
+/// No write, and each of [`WRITES`] on each line of `files`, named.
+fn written(files: &Files) -> Vec<(String, Files)> {
+    let split = |text: &String| text.lines().map(String::from).collect();
+    let text =
+        |lines: &Vec<String>| lines.iter().map(|l| l.clone() + "\n").collect();
+    let lines: Lines = [split(&files[0]), split(&files[1])];
+    let mut out = vec![("nothing".to_owned(), files.clone())];
+    for (name, write) in WRITES {
+        for f in 0..2 {
+            for at in
+                (0..lines[f].len()).filter(|&at| !lines[f][at].is_empty())
+            {
+                let mut new = lines.clone();
+                write(&mut new, f, at);
+                let files = [text(&new[0]), text(&new[1])];
+                out.push((format!("{name} {f}:{at}"), files));
+            }
+        }
+    }
+    out
+}
+
+/// After any write of another writer, an undo or redo of a step never
+/// leaves shared an id it put back as a line's own id that was on at most
+/// one line before the step; it refuses for an id only when running would
+/// have, and when it runs it says each id several lines carry that a line
+/// it put back holds, never one it only waits on.
+#[test]
+fn an_undo_never_makes_an_id_shared() {
+    let mut seen = HashMap::new();
+    for (list, step, at) in STEPS {
+        let (dir, ways) = stepped(HELD[list], step, at);
+        let runs = ways.iter().flat_map(|(way, rec, lists)| {
+            let writes = written(&lists[1]).into_iter();
+            writes.map(move |write| (*way, rec, lists, write))
+        });
+        for (way, rec, [then, from], (name, files)) in runs {
+            fs::write(&dir.found.todo, &files[0]).expect("write todo");
+            fs::write(&dir.found.done, &files[1]).expect("write done");
+            let ran = match way {
+                Way::Undo => undo(&dir.env(), rec),
+                Way::Redo => redo(&dir.env(), rec),
+            };
+            let case = format!("{way:?} {list} {at}, {name}");
+            let after = [dir.todo(), dir.done()];
+            let lists = [then, from, &files, &after];
+            let ran = never_made_shared(&ran, lists, &case);
+            seen.insert(case, ran);
+        }
+    }
+    // Whether each ran: an id given to another line, for a link and for a
+    // holder; a third twin; a holder reworded or replaced; a redo.
+    let members = [
+        ("Undo 0 3, give 0:0", true),
+        ("Undo 0 2, give 0:0", false),
+        ("Undo 1 done:1, add 0:0", false),
+        ("Undo 1 2, add 0:0", true),
+        ("Undo 2 2, add 0:0", true),
+        ("Undo 2 done:1, copy 0:0", true),
+        ("Undo 2 2, replace 1:0", true),
+        ("Undo 0 2, reword 0:0", true),
+        ("Redo 1 done:1, give 0:0", false),
+    ];
+    for (case, ran) in members {
+        assert_eq!(seen.get(case), Some(&ran), "{case}");
+    }
+}
+
+/// An undo or redo and what it reverts: the list before, and the list it
+/// reverts.
+type Revert = (Way, UndoRecord, [Files; 2]);
+
+/// `held` after `step` on the line `at`, and its undo and redo. The files
+/// are left as the undo left them.
+fn stepped(held: [&str; 2], step: Step, at: &str) -> (Dir, [Revert; 2]) {
+    let dir = folder(held[0], Some(held[1]));
+    let then = [dir.todo(), dir.done()];
+    let opts = ClaimOpts::default();
+    let mut done = step(&dir.env(), &target(at), opts).expect("step");
     let rec = done.take_undo().expect("record");
-    outside(&dir, "\nB id:b dep:a\n", "");
-    undo_it(&dir.env(), &rec).expect("the undo restores the line");
-    assert_eq!(dir.todo(), "A id:a dep:b\nB id:b dep:a\n");
+    let left = [dir.todo(), dir.done()];
+    let mut undone = undo(&dir.env(), &rec).expect("undo");
+    let back_rec = undone.take_undo().expect("record");
+    let unleft = [dir.todo(), dir.done()];
+    let ways = [
+        (Way::Undo, rec, [then, left.clone()]),
+        (Way::Redo, back_rec, [left, unleft]),
+    ];
+    (dir, ways)
+}
+
+/// How many lines of `lines` hold `id` as their own.
+fn holding<'a>(lines: impl IntoIterator<Item = &'a str>, id: &str) -> usize {
+    lines.into_iter().filter(|l| id_word(l) == Some(id)).count()
+}
+
+/// The lines of both files of `a` that are not in `b`, each taken once.
+fn minus<'a>(a: &'a Files, b: &Files) -> Vec<&'a str> {
+    let mut left: Vec<&str> = b.iter().flat_map(|f| f.lines()).collect();
+    let lines = a.iter().flat_map(|f| f.lines()).filter(|l| !l.is_empty());
+    lines
+        .filter(|l| {
+            let at = left.iter().position(|n| n == l);
+            at.map(|at| left.remove(at)).is_none()
+        })
+        .collect()
+}
+
+/// Checks an undo or redo that ran as `ran` over another writer's write.
+/// `lists` are the list before the step it reverts, the list the step
+/// left, the list the writer left and the list after. Gives whether it
+/// ran.
+fn never_made_shared(
+    ran: &Result<Outcome>,
+    lists: [&Files; 4],
+    case: &str,
+) -> bool {
+    let [then, _, files, after] = lists;
+    let held =
+        |files: &Files, id| holding(files.iter().flat_map(|f| f.lines()), id);
+    let ran = match ran {
+        Ok(out) => out,
+        Err(e) => {
+            let would = would_share(e, lists);
+            assert!(would.is_none_or(|_| after == files), "{case} wrote");
+            assert!(would.unwrap_or(true), "{case} refused: {files:?}");
+            return false;
+        }
+    };
+    let said: Vec<String> = ran
+        .messages()
+        .iter()
+        .map(|m| String::from_utf8_lossy(m).into())
+        .collect();
+    let back = minus(after, files);
+    let owned: Vec<&str> = back.iter().filter_map(|l| id_word(l)).collect();
+    for line in back {
+        let own = id_word(line);
+        let made =
+            own.is_some_and(|id| held(then, id) <= 1 && held(after, id) >= 2);
+        assert!(!made, "{case} ran: {after:?}");
+        // the notice is of an id a line put back holds, as for an edit:
+        // never of one it only waits on
+        let deps = line.split(' ').filter_map(|w| w.strip_prefix("dep:"));
+        for id in own.into_iter().chain(deps) {
+            let notice = format!("id:{id} is ");
+            let told = said.iter().any(|m| m.starts_with(&notice));
+            let shared = held(after, id) >= 2 && owned.contains(&id);
+            assert_eq!(told, shared, "{case} said {said:?}: {after:?}");
+        }
+    }
+    true
+}
+
+/// For a refusal `e` with a hint, whether running would have made shared
+/// the id it names, as [`never_made_shared`] reads `lists`.
+fn would_share(e: &Error, lists: [&Files; 4]) -> Option<bool> {
+    let [then, from, files, _] = lists;
+    let held =
+        |files: &Files, id| holding(files.iter().flat_map(|f| f.lines()), id);
+    let hint = e.hint(&Lsty::CLI)?;
+    let id = hint.strip_prefix("id:").and_then(|h| h.split(' ').next());
+    let id = id.expect("an id named");
+    // what running would have left: the writer's list, with the lines the
+    // step took put back and those it added taken
+    let (back, added) = (minus(then, from), minus(from, then));
+    let now = held(files, id);
+    let would = now + holding(back, id) - holding(added, id).min(now);
+    Some(held(then, id) <= 1 && would >= 2)
 }
 
 /// Lines of a list in which every third task is done, and some are
@@ -427,9 +974,17 @@ fn a_duplicate_of_the_old_last_line_appended_later_keeps_its_newline() {
 fn a_redo_after_such_an_undo_archives_again() {
     let (dir, back) = undone("A\nx 2026-09-01 D1\n", "x 2026-08-01 Old", "");
     assert_eq!(dir.done(), "x 2026-08-01 Old");
-    redo(&dir.env(), &back).expect("redo");
-    assert_eq!(dir.done(), "x 2026-08-01 Old\nx 2026-09-01 D1\n");
+    outside(&dir, "", "x 2026-08-01 Old\nx 2026-09-02 Twin\n");
+    let mut again = redo(&dir.env(), &back).expect("redo");
+    assert_eq!(
+        dir.done(),
+        "x 2026-08-01 Old\nx 2026-09-01 D1\nx 2026-09-02 Twin\n"
+    );
     assert_eq!(dir.todo(), "A\n");
+    // the file is as the redo left it: the undo leaves no blank line
+    let rec = again.take_undo().expect("record");
+    undo_it(&dir.env(), &rec).expect("undo");
+    assert_eq!(dir.done(), "x 2026-08-01 Old\nx 2026-09-02 Twin\n");
 }
 
 #[test]
@@ -462,6 +1017,7 @@ fn a_moved_block_leaves_the_unstaged_lines_paired() {
         nr_before: Nr::new(before),
         nr_after: Nr::new(after),
         own: true,
+        over: false,
     };
     let rec = FileRecord::new(
         Source::Todo,
@@ -477,6 +1033,12 @@ fn a_moved_block_leaves_the_unstaged_lines_paired() {
 /// The own changes of a record as `source kind text`, then the number
 /// of changes that are not.
 fn owned(rec: &UndoRecord) -> (Vec<String>, usize) {
+    for f in &rec.files {
+        let read: Vec<Nr> =
+            f.changes.iter().filter_map(|c| c.nr_before).collect();
+        let ends = read.iter().min().zip(read.iter().max());
+        assert_eq!(f.read_range(), ends.map(|(&a, &b)| (a, b)), "{f:?}");
+    }
     let all = rec.files.iter().flat_map(|f| {
         f.changes.iter().map(move |c| {
             let text = if c.after.is_empty() {

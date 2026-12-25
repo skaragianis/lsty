@@ -6,7 +6,7 @@ use std::{borrow::Cow, ops::Range};
 use lsty_core::{
     case::lower,
     dates::Clock,
-    errs::{self, Clause, Code, Count, Msg, Notice, Source, Tasks},
+    errs::{self, Clause, Code, Count, Lsty, Msg, Notice, Source, Tasks},
     keys::Action,
     list::{Task, TaskId},
     ops::{self, Env, Outcome, Target},
@@ -410,7 +410,7 @@ impl Model {
             return false;
         }
         let wrote = result.as_ref().is_ok_and(|(o, _)| !o.no_op());
-        if self.settle(result).is_some() && !wrote {
+        if self.settle(result, false).is_some() && !wrote {
             self.message.tone = messages::Tone::Alert;
         }
         wrote
@@ -523,7 +523,7 @@ impl Model {
             .iter()
             .filter_map(|c| match &c.put {
                 Put::Text(text) => Some(text.clone()),
-                Put::NeedsId(_) => None,
+                Put::NeedsId(_) | Put::Dep(_) => None,
             })
             .collect();
         let cands = self.labelled(texts);
@@ -572,7 +572,7 @@ impl Model {
                     debug_assert!(false, "a query hint names a task");
                     name.cli()
                 },
-                ":",
+                &Lsty::TUI,
                 false,
             );
             let message = errs::lossy(&words);

@@ -357,8 +357,6 @@ pub enum Refusal {
     NewLinePriority(Priority),
     EmptyTask,
     NothingToPaste,
-    /// The action.
-    DoneUnlocked(String),
     OutsideYears,
 }
 
@@ -420,8 +418,8 @@ pub enum Invalid {
     UnknownSetting(String),
     /// An option only the home config sets.
     HomeOnly,
-    /// The old name of `list_rows`.
-    Wrap,
+    /// The old name of an option or action, and its new name.
+    Renamed(String, &'static str),
     Utf8Byte(u8),
     /// The number as written, and whether it is a float.
     NumberRange(String, bool),

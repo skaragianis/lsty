@@ -19,7 +19,7 @@ B id:b
 C id:c dep:b
 -- a-frame --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
-│  1   B                                                                                         b │
+│  1 ⧗ B dep:a                                                                                   b │
 │  2 ⧗ A dep:c                                                                                   a │
 │  1 ⧗ C dep:b                                                                                   c │
 │                                                                                                  │
@@ -27,9 +27,9 @@ C id:c dep:b
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  moved 1 task; 1: dep:a would close a cycle; not restored  n new        2|3  9.9.9
+ N  sort(manual)  moved 1 task; relinked 1; 1 → 2 → 3 → 1 is now a dependency cycle      2|3  9.9.9
 -- a-file --
 
-B id:b
+B id:b dep:a
 A id:a dep:c
 C id:c dep:b

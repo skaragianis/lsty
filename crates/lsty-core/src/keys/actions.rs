@@ -198,7 +198,7 @@ macro_rules! actions {
                 }
             }
 
-            /// The short label of the hint row.
+            /// The short label of the hint.
             pub const fn hint(self) -> &'static str {
                 match self {
                     $(Self::$variant => $hint,)*
@@ -397,17 +397,17 @@ actions! {
     ToggleDetail => (
         "toggle_detail", View, "Move the detail panel: right, below, off", "detail", Other
     );
-    MoreRows => (
-        "more_rows", View, "Let a task take one more row in the list",
-        "more rows", Other
+    MoreLines => (
+        "more_lines", View, "Let a task take one more row in the list",
+        "more lines", Other
     );
-    FewerRows => (
-        "fewer_rows", View, "Let a task take one row fewer in the list",
-        "fewer rows", Other
+    FewerLines => (
+        "fewer_lines", View, "Let a task take one row fewer in the list",
+        "fewer lines", Other
     );
-    DefaultRows => (
-        "default_rows", View, "Let a task take the rows config.toml sets",
-        "default rows", Other
+    DefaultLines => (
+        "default_lines", View, "Let a task take the rows config.toml sets",
+        "default lines", Other
     );
     EnterVisual => ("enter_visual", View, "Select tasks", "select", Other);
     ExitVisual => ("exit_visual", View, "Leave the selection", "exit", Other);
@@ -558,15 +558,24 @@ actions! {
     Unfold => ("unfold", Navigation, "Expand the tree node", "unfold", Other);
 }
 
+/// Each action that has a new name, by its old name.
+const OLD_NAMES: &[(&str, &str)] = &[
+    ("cycle_state", "toggle_start"),
+    ("more_rows", "more_lines"),
+    ("fewer_rows", "fewer_lines"),
+    ("default_rows", "default_lines"),
+];
+
 impl Action {
-    /// The action called `name` in `keys.toml`, where `cycle_state` still
-    /// means `toggle_start`.
+    /// What the action `old` is called now, when it was renamed.
+    pub fn renamed(old: &str) -> Option<&'static str> {
+        let found = OLD_NAMES.iter().find(|(name, _)| *name == old);
+        found.map(|&(_, new)| new)
+    }
+
+    /// The action called `name` in `keys.toml`; an old name counts.
     pub fn from_name(name: &str) -> Option<Self> {
-        let name = if name == "cycle_state" {
-            "toggle_start"
-        } else {
-            name
-        };
+        let name = Self::renamed(name).unwrap_or(name);
         Self::ALL.iter().copied().find(|a| a.name() == name)
     }
 }

@@ -1,9 +1,8 @@
 use super::{
     Kind,
     Kind::{Context, Project, Tag, Word},
-    Line,
+    Line, Nr, raw_id,
 };
-use crate::errs::Nr;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Fields {
@@ -504,6 +503,8 @@ fn blank_lines_of_a_file_share_one_allocation() {
 /// the others.
 fn quoting(raw: impl AsRef<[u8]>) -> String {
     let line = Line::parse(raw.as_ref());
+    // the own id read alone is the line's
+    assert_eq!(raw_id(&line.shared()), line.tags().id, "{:?}", line.raw());
     let words: Vec<String> = line
         .tokens()
         .map(|t| {
@@ -537,6 +538,9 @@ fn backticks_quote_words() {
         ("head untouched", "(A) 2026-01-01 `+x` +y", "w* p"),
         ("done head", "x `a` +y", "w* p"),
         ("span ends line", "a `b", "w w"),
+        ("quoted id", "`a id:a` id:b id:c", "w* w* t t"),
+        ("id in the head", "x 2026-01-01 id:z `id:y`", "t w*"),
+        ("id of no value", "id: k:v", "w t"),
     ];
     for (name, raw, want) in rows {
         assert_eq!(quoting(raw), want, "{name}");

@@ -198,7 +198,7 @@ const ROWS: &[Row] = &[
     Row {
         case: "a panel key that starts a normal one hides it",
         mode: Mode::Detail,
-        file: "[detail]\ncycle_state = [\"d\"]",
+        file: "[detail]\ntoggle_start = [\"d\"]",
         keys: &["d"],
         want: &[matched(Action::ToggleStart, 0)],
     },
@@ -424,7 +424,7 @@ const ROWS: &[Row] = &[
         mode: Mode::Normal,
         file: "",
         keys: &["0"],
-        want: &[matched(Action::DefaultRows, 0)],
+        want: &[matched(Action::DefaultLines, 0)],
     },
 ];
 

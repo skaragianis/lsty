@@ -246,6 +246,18 @@ const ERRORS: &[ErrRow] = &[
         "use lsty reopen 1 first",
         Some("done"),
     ),
+    // a done task that reopening would empty goes by deleting it
+    (
+        "done task of a priority only",
+        "x 2026-09-28 pri:A\n",
+        None,
+        (Source::Todo, 1),
+        Some(Priority::A),
+        Code::WrongState,
+        "1 is done",
+        "use lsty del 1",
+        Some("done"),
+    ),
     (
         "done file",
         "Buy\n",

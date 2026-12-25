@@ -13,16 +13,16 @@ use super::{
     newline::refuse_break,
     refs::Target,
     result::Outcome,
-    rules::without_claim,
     run::{Rules, run_with},
     staged::Path,
+    stamps::word_read,
     tx::{Tx, gone, wrong_state},
 };
 use crate::{
     dates::{self, Date},
     errs::{Error, Fixed, Name, Of, Piece, Result, Words, lossy},
-    list::{Snapshot, Task, TaskId},
-    todotxt::{Kind, Line, Rec, TokenView, is_gap},
+    list::TaskId,
+    todotxt::{Holds, Kind, Line, Rec, TokenView, is_gap},
 };
 
 /// The warning that goes with a text the rules let through, of its task.
@@ -34,9 +34,10 @@ pub(super) type Warning = Option<Of>;
 /// # Errors
 ///
 /// `expect_mismatch` for a line that is not the one aimed at,
-/// `invalid_value` for a line break, `wrong_state` for an empty task and a
-/// text that changes a stamp, and what the rules refuse: a second `id:`, a
-/// taken id, a typed `started:` on a blocked task and a claim of another.
+/// `invalid_value` for a line break, `wrong_state` for a line holding less
+/// than the task's, or nothing, and a text that changes a stamp, and what the
+/// rules refuse: a second `id:`, a taken id, a typed `started:` on a blocked
+/// task and a claim of another.
 pub fn edit_typed(
     env: &Env<'_>,
     target: &Target,
@@ -67,28 +68,38 @@ fn stage_typed(
     let task = tx.task(id).ok_or_else(gone)?;
     let old = tx.snapshot().line(task).clone();
     let name = tx.name(id);
-    if !Line::parse(draft).has_text() {
-        return Err(empty_task(tx.snapshot(), task));
+    let parsed = Line::parse(draft);
+    if parsed.holds() == Holds::Nothing {
+        return Err(no_text(tx, id, &parsed));
     }
     let typed = trim_end(draft);
     let (text, warning) = soft_tags(typed, &old, env.clock.today());
-    let new = without_claim(env, &old, &Line::parse(&text));
-    if !new.has_text() {
-        return Err(empty_task(tx.snapshot(), task));
+    let new = tx.without_claim(env, id, Line::parse(text))?;
+    if new.holds() < old.holds() {
+        return Err(no_text(tx, id, &new));
     }
     if new.raw() == old.raw() {
         tx.say(name.of(Of::Fixed(Fixed::Unchanged)));
         return Ok(());
     }
-    tx.set(id, new.raw(), Path::Typed);
+    tx.set_line(id, new.clone(), Path::Typed);
     tx.say(name.clone().of(Of::Line(new.raw().to_vec())));
     tx.say_not_valid(&name, warning);
     tx.say_repeats(&name, &old, &new);
     Ok(())
 }
 
-fn empty_task(snap: &Snapshot, task: &Task) -> Error {
-    wrong_state(snap, task, task.state(), Fixed::EmptyTask.into(), Words::Dd)
+/// The refusal of a text with less than the task held: the stamp word its
+/// own word became, else an empty task.
+fn no_text(tx: &Tx, id: TaskId, cur: &Line) -> Error {
+    let (Some(task), Some(old)) = (tx.task(id), tx.line(id)) else {
+        return gone();
+    };
+    if word_read(old, cur) {
+        return tx.stamp_word_refusal(id);
+    }
+    let said = Fixed::EmptyTask.into();
+    wrong_state(tx.snapshot(), task, task.state(), said, Words::Dd)
 }
 
 /// `text` without the spaces and tabs at its end.

@@ -18,9 +18,7 @@ use crate::{
         Of, Piece, Ref, Refusal, Result, Token, Words, lossy,
     },
     list::{Snapshot, Task, TaskId},
-    todotxt::{
-        ByKey, Kind, Line, Rec, TokenView, anchored, is_single_valued, trim,
-    },
+    todotxt::{ByKey, Kind, Line, Rec, TokenView, is_single_valued, trim},
 };
 
 /// The keys `tag` sets in place.
@@ -37,6 +35,11 @@ pub(super) fn edit_text(
     Ok(lossy(&text))
 }
 
+/// The refusal of `action` without text.
+pub(super) fn needs_text(action: &str) -> Error {
+    Error::new(Code::Usage, Refusal::NeedsText(action.into()))
+}
+
 /// [`edit_text`] for bytes, which keeps bytes that are not UTF-8.
 pub(super) fn edit_line(
     raw: &[u8],
@@ -45,8 +48,7 @@ pub(super) fn edit_line(
 ) -> Result<Vec<u8>> {
     let text = trim(raw);
     if text.is_empty() {
-        let failed = Refusal::NeedsText(action.into());
-        return Err(Error::new(Code::Usage, failed));
+        return Err(needs_text(action));
     }
     super::newline::refuse_break(text, Piece::Task, None)?;
     resolve_line(text, today)
@@ -61,8 +63,8 @@ pub(super) fn resolve_line(text: &[u8], today: Date) -> Result<Vec<u8>> {
 }
 
 /// `body` with the first `due:` and the first `t:` written as ISO dates.
-pub(super) fn expand_first(body: &str, today: Date) -> Result<Vec<u8>> {
-    expand(body.as_bytes(), today, false)
+pub(super) fn expand_first(body: &[u8], today: Date) -> Result<Vec<u8>> {
+    expand(body, today, false)
 }
 
 fn expand(body: &[u8], today: Date, all: bool) -> Result<Vec<u8>> {
@@ -232,32 +234,43 @@ impl Tx {
         &mut self,
         env: &Env<'_>,
         id: TaskId,
-        edited: &Line,
+        edited: Line,
     ) -> Result<Line> {
         self.set_edited_on(env, id, edited, Path::Text)
     }
 
-    /// [`Tx::set_edited`] on the given path. When the owner it drops gives
-    /// the text a date in front, the stamps are checked here, on the text
-    /// as edited, and the dates of the row are then not.
+    /// [`Tx::set_edited`] on the given path.
     pub(super) fn set_edited_on(
         &mut self,
         env: &Env<'_>,
         id: TaskId,
-        edited: &Line,
+        edited: Line,
         path: Path,
     ) -> Result<Line> {
         let old = self.line_of(id)?;
-        let new = without_claim(env, old, edited);
-        let path = if new.created() == edited.created() {
-            path
-        } else {
-            self.stamp_error((id, &env.actor), edited, path)?;
-            path.min(Path::Typed)
-        };
+        let new = self.without_claim(env, id, edited)?;
         check_typed_ids(&env.actor, old, &new)?;
-        self.set(id, new.raw(), path);
-        Ok(new)
+        let staged = new.clone();
+        self.set_line(id, new, path);
+        Ok(staged)
+    }
+
+    /// `edited` without its owners when a human ends the work task `id`
+    /// held; a text that then starts like a stamp is refused.
+    pub(super) fn without_claim(
+        &self,
+        env: &Env<'_>,
+        id: TaskId,
+        edited: Line,
+    ) -> Result<Line> {
+        let ended =
+            self.line_of(id)?.tags().underway && !edited.tags().underway;
+        if !ended || !env.actor.is_human() {
+            return Ok(edited);
+        }
+        let (cut, _) =
+            self.remove_where(id, &edited, |t| t.is_tag(b"owner"))?;
+        Ok(cut)
     }
 
     /// Checks the claim tokens of every edited line against the actor's
@@ -322,15 +335,17 @@ impl Tx {
         let Some((id, task)) = blocked else {
             return Ok(());
         };
-        let read = |b: &Task| self.name_read(&after, b);
-        let said = blocked_said(&after, task, self.name(id), &|b| read(b).0);
+        let human = env.actor.is_human();
+        let name = |b: &Task| self.name_read(&after, b, human).0;
+        let said = blocked_said(&after, task, self.name(id), &name);
         // Nothing on a cycle can be finished first.
         let hint: Msg = if task.cycle() {
             Words::Unstarted.into()
         } else {
             Hint::Blocked(None).into()
         };
-        let err = blocked_error(&after, task, said, &|b| read(b).1);
+        let err =
+            blocked_error(&after, task, said, &|b| self.ref_read(&after, b));
         Err(err.with_hint(hint))
     }
 }
@@ -340,16 +355,4 @@ impl Tx {
 /// `started:` or an owner it did not hold.
 fn starts(task: &Task, old: &Line, cur: &Line, new: bool) -> bool {
     cur.tags().underway && (!old.tags().underway || (task.blocked() && new))
-}
-
-/// `edited` without its owners when a human ends the work `old` held; a
-/// text that then starts like a stamp gets today's creation date in front.
-pub(super) fn without_claim(env: &Env<'_>, old: &Line, edited: &Line) -> Line {
-    let ended = old.tags().underway && !edited.tags().underway;
-    if !ended || !env.actor.is_human() {
-        return edited.clone();
-    }
-    anchored(&edited.parts(), env.clock.today_stamp(), |l| {
-        l.cut(|t| t.is_tag(b"owner"))
-    })
 }

@@ -13,6 +13,7 @@ mod cycle;
 mod ids;
 mod load;
 mod names;
+mod rank;
 mod snapshot;
 mod sort;
 
@@ -20,11 +21,16 @@ pub use counts::Count;
 #[cfg(test)]
 pub(crate) use cycle::{ENTERED, REACHED};
 pub(crate) use cycle::{Links, Loops, Walk};
-pub(crate) use ids::{ambiguous, expect_arg, no_task, twin_error};
+#[cfg(test)]
+pub(crate) use ids::LOOKED;
+pub(crate) use ids::{
+    ambiguous, expect_arg, finds_among, no_task, twin_error, twin_of,
+};
 pub use load::load;
 pub use snapshot::{Claim, Params, Snapshot, State, Task, TaskId};
+pub(crate) use sort::Order;
 
-pub use crate::sortfield::SortField;
+pub use crate::{errs::FoundId, sortfield::SortField};
 
 #[cfg(test)]
 mod build_tests;

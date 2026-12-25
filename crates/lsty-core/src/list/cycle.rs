@@ -8,26 +8,23 @@ use std::{
 
 use super::snapshot::{Snapshot, Task, TaskId};
 
-/// Which links of a task a walk follows: `Task::waits` or `Task::blockers`.
-pub(crate) type Links = fn(&Task) -> &[TaskId];
+/// Which links of a task a walk follows: `Snapshot::waits` or
+/// `Snapshot::blockers`.
+pub(crate) type Links = for<'a> fn(&'a Snapshot, &Task) -> &'a [TaskId];
 
-/// Whether each task is part of a cycle: a path of one or more blocker
-/// edges leads from it back to itself. Linear in tasks and edges.
-pub(super) fn members(tasks: &[Task]) -> Vec<bool> {
-    let mut search = Tarjan::new(tasks, Task::blockers);
+/// The places of the tasks that are part of a cycle: a path of one or more
+/// blocker edges leads from each back to itself. Linear in tasks and edges.
+pub(super) fn members(snap: &Snapshot) -> Vec<usize> {
+    let mut search = Tarjan::new(snap, Snapshot::blockers);
     search.cyclic = Some(Vec::new());
     // A task without blockers is a component of its own and on no cycle:
-    // it needs no walk of its own, and one that reaches it finishes it.
-    for (root, task) in tasks.iter().enumerate() {
-        if !task.blockers().is_empty() {
+    // it needs no search of its own, and one that reaches it finishes it.
+    for (root, task) in snap.tasks.iter().enumerate() {
+        if task.links.blockers > 0 {
             search.search(root);
         }
     }
-    let mut out = vec![false; tasks.len()];
-    for m in search.cyclic.into_iter().flatten() {
-        out.get_mut(m).into_iter().for_each(|c| *c = true);
-    }
-    out
+    search.cyclic.unwrap_or_default()
 }
 
 /// Where a task is in a search, as its number and its low-link. Number
@@ -46,9 +43,9 @@ const DONE: u32 = u32::MAX / 2;
 /// Tarjan's search of the strongly connected components along `links`,
 /// from the tasks asked for: each component it pops is complete, with
 /// every task its roots reach. Generic over its links, so that `members`
-/// calls `Task::blockers` directly for every task of the list.
+/// calls `Snapshot::blockers` directly for every task of the list.
 struct Tarjan<'a, L> {
-    tasks: &'a [Task],
+    snap: &'a Snapshot,
     links: L,
     nodes: Vec<Node>,
     stack: Vec<usize>,
@@ -59,12 +56,12 @@ struct Tarjan<'a, L> {
     cyclic: Option<Vec<usize>>,
 }
 
-impl<'a, L: Fn(&'a Task) -> &'a [TaskId]> Tarjan<'a, L> {
-    fn new(tasks: &'a [Task], links: L) -> Self {
+impl<'a, L: Fn(&'a Snapshot, &'a Task) -> &'a [TaskId]> Tarjan<'a, L> {
+    fn new(snap: &'a Snapshot, links: L) -> Self {
         Tarjan {
-            tasks,
+            snap,
             links,
-            nodes: vec![[UNSEEN; 2]; tasks.len()],
+            nodes: vec![[UNSEEN; 2]; snap.tasks.len()],
             stack: Vec::new(),
             work: Vec::new(),
             next: 1,
@@ -113,8 +110,8 @@ impl<'a, L: Fn(&'a Task) -> &'a [TaskId]> Tarjan<'a, L> {
     }
 
     fn link(&self, node: usize, pos: usize) -> Option<usize> {
-        let task = self.tasks.get(node)?;
-        (self.links)(task).get(pos).map(|b| b.index())
+        let task = self.snap.tasks.get(node)?;
+        (self.links)(self.snap, task).get(pos).map(|b| b.index())
     }
 
     fn enter(&mut self, node: usize) {
@@ -151,7 +148,7 @@ impl<'a, L: Fn(&'a Task) -> &'a [TaskId]> Tarjan<'a, L> {
         let start = start.unwrap_or(self.stack.len());
         let members = &self.stack[start..];
         if let Some(cyclic) = &mut self.cyclic
-            && a_cycle(self.tasks, members)
+            && a_cycle(self.snap, members)
         {
             cyclic.extend_from_slice(members);
         }
@@ -166,11 +163,11 @@ impl<'a, L: Fn(&'a Task) -> &'a [TaskId]> Tarjan<'a, L> {
 
 /// Whether the members of a component are a cycle along blockers: several,
 /// or one that is its own blocker.
-fn a_cycle(tasks: &[Task], members: &[usize]) -> bool {
+fn a_cycle(snap: &Snapshot, members: &[usize]) -> bool {
     let &[one] = members else {
         return true;
     };
-    let blockers = tasks.get(one).map_or(&[][..], Task::blockers);
+    let blockers = snap.tasks.get(one).map_or(&[][..], |t| snap.blockers(t));
     blockers.iter().any(|b| b.index() == one)
 }
 
@@ -179,8 +176,8 @@ impl Snapshot {
     /// starting with `task`, or `None` when it is not part of one.
     pub fn cycle_path(&self, task: TaskId) -> Option<Vec<TaskId>> {
         let on_cycle = self.task(task).filter(|t| t.cycle())?;
-        let blockers = on_cycle.blockers().iter().copied();
-        let mut walk = Walk::new(blockers, Task::blockers);
+        let blockers = self.blockers(on_cycle).iter().copied();
+        let mut walk = Walk::new(blockers, Self::blockers);
         let mut path = walk.loop_to(self, task, |_| true)?;
         path.pop();
         Some(path)
@@ -193,8 +190,8 @@ impl Snapshot {
         task: TaskId,
     ) -> impl Iterator<Item = TaskId> + '_ {
         let on_cycle = self.task(task).filter(|t| t.cycle());
-        let blockers = on_cycle.map_or(&[][..], Task::blockers);
-        let back = move |&b: &TaskId| self.path_to(b, task, Task::blockers);
+        let blockers = on_cycle.map_or(&[][..], |t| self.blockers(t));
+        let back = move |&b: &TaskId| self.path_to(b, task, Self::blockers);
         blockers.iter().copied().filter(move |b| back(b).is_some())
     }
 
@@ -203,7 +200,9 @@ impl Snapshot {
     pub fn waiting_on(&self, to: TaskId) -> Vec<bool> {
         let mut waiters = vec![Vec::new(); self.tasks.len()];
         let edges = self.tasks.iter().flat_map(|i| {
-            i.blockers().iter().map(move |b| (b.index(), i.task_id()))
+            self.blockers(i)
+                .iter()
+                .map(move |b| (b.index(), i.task_id()))
         });
         for (b, waiter) in edges {
             waiters.get_mut(b).into_iter().for_each(|w| w.push(waiter));
@@ -354,7 +353,10 @@ impl Walk {
             let Some(at) = self.queue.pop_front() else {
                 return false;
             };
-            let next = snap.tasks.get(at as usize).map_or(&[][..], self.links);
+            let next = snap
+                .tasks
+                .get(at as usize)
+                .map_or(&[][..], |t| (self.links)(snap, t));
             // one growth for a task with many links, not one per doubling
             self.queue.reserve(next.len());
             let from = if self.rooted { self.root(at) } else { at };
@@ -437,9 +439,9 @@ impl Loops<'_> {
             let mut walk = Walk::new(pres, self.links);
             return walk.loop_to(self.snap, task, |_| true);
         }
-        let search = self.search.get_or_init(|| {
-            RefCell::new(Tarjan::new(&self.snap.tasks, self.links))
-        });
+        let search = self
+            .search
+            .get_or_init(|| RefCell::new(Tarjan::new(self.snap, self.links)));
         // A `pre` of another class, or one that does not reach `task`,
         // closes none; the rest is walked within the class of `task`.
         let pres = pres.filter(|&p| {

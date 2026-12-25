@@ -48,8 +48,11 @@ use crate::{
     signals::Stop,
 };
 
-/// Alternate screen, bracketed paste, focus reports, hidden cursor.
-pub(crate) const ENTER: &[u8] = b"\x1b[?1049h\x1b[?2004h\x1b[?1004h\x1b[?25l";
+/// Alternate screen, cleared to the default background (some terminals
+/// show what it held, and the first frame never writes a blank cell),
+/// bracketed paste, focus reports, hidden cursor.
+pub(crate) const ENTER: &[u8] =
+    b"\x1b[?1049h\x1b[0m\x1b[2J\x1b[?2004h\x1b[?1004h\x1b[?25l";
 /// Cell-motion mouse reporting with SGR coordinates.
 pub(crate) const MOUSE_ON: &[u8] = b"\x1b[?1002h\x1b[?1006h";
 pub(crate) const MOUSE_OFF: &[u8] = b"\x1b[?1006l\x1b[?1002l";
@@ -357,8 +360,10 @@ impl Screen for CrosstermScreen {
             signal_hook::low_level::unregister(id);
         }
         enter(self.terminal.backend_mut())?;
-        // `Terminal::clear` asks the terminal where the cursor is, and
-        // nothing reads the answer yet; resizing redraws everything too.
+        // The screen is clear, but ratatui still holds the last frame and
+        // would write only what changed. `Terminal::clear` asks the
+        // terminal where the cursor is, and nothing reads the answer yet;
+        // resizing forgets the frame too.
         let size = self.terminal.size()?;
         self.terminal
             .resize(Rect::new(0, 0, size.width, size.height))?;

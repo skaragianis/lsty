@@ -6,7 +6,10 @@ use jiff::{SignedDuration, Timestamp};
 
 use super::{
     cycle, ids,
-    snapshot::{Claim, Params, Snapshot, State, Task, TaskId, next_serial},
+    snapshot::{
+        Claim, Linked, Params, Snapshot, State, Task, TaskId, Twins,
+        next_serial,
+    },
 };
 use crate::{
     dates::Date,
@@ -117,6 +120,8 @@ struct Place {
 /// What [`derive()`] finds out about the lines.
 struct Derived {
     tasks: Vec<Task>,
+    links: Vec<TaskId>,
+    dangling: Vec<Range<usize>>,
     todo_tasks: usize,
     by_id: Vec<usize>,
     extra_ids: Vec<Vec<u8>>,
@@ -133,28 +138,30 @@ impl Snapshot {
         params: &Params,
     ) -> Self {
         let serial = next_serial();
-        let derived = derive(&found, &todo, &done, params, serial);
-        Self {
+        let derived = derive(&todo, &done, params, serial);
+        let mut snap = Self {
             serial,
             found,
             todo,
             done,
             tasks: derived.tasks,
+            links: derived.links,
+            dangling: derived.dangling,
             todo_tasks: derived.todo_tasks,
             by_id: derived.by_id,
             extra_ids: derived.extra_ids,
             warned: derived.warned,
+        };
+        for at in cycle::members(&snap) {
+            if let Some(task) = snap.tasks.get_mut(at) {
+                task.cycle = true;
+            }
         }
+        snap
     }
 }
 
-fn derive(
-    found: &Found,
-    todo: &File,
-    done: &File,
-    params: &Params,
-    serial: u32,
-) -> Derived {
+fn derive(todo: &File, done: &File, params: &Params, serial: u32) -> Derived {
     let when = When::of(params);
     let mut lines = Lines::with_capacity(todo.lines.len() + done.lines.len());
     lines.add_file(todo, Source::Todo, &when, serial);
@@ -162,18 +169,15 @@ fn derive(
     lines.add_file(done, Source::Done, &when, serial);
     let by_id = ids::sorted(&lines.ids);
     let key = |i: usize| lines.ids.get(i).copied().unwrap_or_default();
-    let warned =
-        ids::warnings(&by_id, todo_tasks, [&found.todo, &found.done], key);
-    link(&mut lines, &by_id, serial);
-    let cyclic = cycle::members(&lines.tasks);
-    for (task, in_cycle) in lines.tasks.iter_mut().zip(cyclic) {
-        task.cycle = in_cycle;
-    }
+    let warned = ids::groups(&by_id, todo_tasks, key, &mut lines.tasks);
+    let (store, dangling) = link(&mut lines, &by_id, serial);
     lines.extra_ids.sort_unstable();
     // Blank lines reserved room that the snapshot would keep.
     lines.tasks.shrink_to_fit();
     Derived {
         tasks: lines.tasks,
+        links: store,
+        dangling,
         todo_tasks,
         by_id,
         extra_ids: lines.extra_ids,
@@ -198,13 +202,13 @@ fn task(line: &Line, tags: &Tags<'_>, at: &Place, when: &When) -> Task {
         source: at.source,
         state,
         claim,
-        links: Box::default(),
-        blockers: 0,
-        dangling: Vec::new(),
+        links: Linked::default(),
+        dangling: 0..0,
         cycle: false,
         later: date(tags.threshold).is_some_and(|d| d > when.today),
         overdue: open && date(tags.due).is_some_and(|d| d < when.today),
         stale: open && is_stale(claim, tags.started, when),
+        twins: Twins::None,
         key: at.key,
         id: tags.id.and_then(|id| tag_value(line, b"id", id)),
         started: tags.started,
@@ -231,30 +235,47 @@ fn tag_value(line: &Line, key: &[u8], value: &[u8]) -> Option<Range<usize>> {
 
 /// Resolves every `dep:`: the task waits for its prerequisite, which
 /// blocks it when both are open, and an id that is nowhere is dangling.
-fn link(lines: &mut Lines<'_>, by_id: &[usize], serial: u32) {
+/// Gives the store of every task's links and that of the places of the
+/// dangling ids, each one allocation.
+fn link(
+    lines: &mut Lines<'_>,
+    by_id: &[usize],
+    serial: u32,
+) -> (Vec<TaskId>, Vec<Range<usize>>) {
     let key = |i: usize| lines.ids.get(i).copied().unwrap_or_default();
     let open = |r: &Row<'_>| r.open;
-    let mut rest = Vec::new();
-    let mut blockers = Vec::new();
+    // A task's prerequisites, one per `dep:`, its blockers first.
+    let mut store = Vec::with_capacity(lines.deps.len());
+    let (mut rest, mut dangling) = (Vec::new(), Vec::new());
     let tasks = lines.tasks.iter_mut().zip(&lines.rows);
     for (task, row) in tasks.filter(|(_, row)| !row.deps.is_empty()) {
+        let (start, gone) = (at(&store), at(&dangling));
         for &dep in lines.deps.get(row.deps.clone()).unwrap_or_default() {
-            let Some(&pre) = ids::run(by_id, dep, key).first() else {
-                task.dangling.extend(tag_value(row.line, b"dep", dep));
+            let Some(pre) = ids::first(by_id, dep, key) else {
+                dangling.extend(tag_value(row.line, b"dep", dep));
                 continue;
             };
             if open(row) && lines.rows.get(pre).is_some_and(open) {
-                blockers.push(TaskId::new(pre, serial));
+                store.push(TaskId::new(pre, serial));
             } else {
                 rest.push(TaskId::new(pre, serial));
             }
         }
-        task.blockers = u32::try_from(blockers.len()).unwrap_or(u32::MAX);
-        let mut waits = Vec::with_capacity(blockers.len() + rest.len());
-        waits.append(&mut blockers);
-        waits.append(&mut rest);
-        task.links = waits.into_boxed_slice();
+        let blockers = at(&store) - start;
+        store.append(&mut rest);
+        task.links = Linked {
+            start,
+            waits: at(&store) - start,
+            blockers,
+        };
+        task.dangling = gone..at(&dangling);
     }
+    (store, dangling)
+}
+
+/// The length of `v`, as a task keeps a position in a store.
+fn at<T>(v: &[T]) -> u32 {
+    u32::try_from(v.len()).unwrap_or(u32::MAX)
 }
 
 fn date(text: Option<&str>) -> Option<Date> {

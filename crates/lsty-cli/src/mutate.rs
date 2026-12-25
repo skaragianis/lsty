@@ -1,7 +1,9 @@
 //! What a write command hands to the operations and prints after them.
 
+use std::cell::LazyCell;
+
 use lsty_core::{
-    errs::Result,
+    errs::{Msg, Name, Result},
     list::{Snapshot, Task, TaskId},
     ops::{self, Outcome},
     visible::visible_bytes,
@@ -27,9 +29,19 @@ impl Call<'_> {
         let output = Output::either(
             self.json(),
             || self.mutation_fields(&outcome, &[], &[]),
-            || self.said(outcome.messages(), outcome.reports()),
+            || self.said(self.spoken(outcome.said()), outcome.reports()),
         );
         Ok(Written { output, outcome })
+    }
+
+    /// What `said` tells the caller, as the command line prints it: each
+    /// command it gives starts as the call's did. Most say none, so the
+    /// start is spelled for the first that does.
+    pub(crate) fn spoken(&self, said: &[Msg]) -> Vec<Vec<u8>> {
+        let lsty = LazyCell::new(|| self.parsed.lsty());
+        said.iter()
+            .map(|m| m.render(Name::cli, LazyCell::new(|| &*lsty), false))
+            .collect()
     }
 
     /// The lines of `messages`. With `TODOTXT_VERBOSE` not above 0 those
@@ -75,14 +87,15 @@ impl Call<'_> {
         fields.extend_from_slice(before_messages);
         fields.push(Field::array(
             "messages",
-            outcome.messages().iter().map(|m| Json::bytes(m)),
+            self.spoken(outcome.said()).iter().map(|m| Json::bytes(m)),
         ));
         fields
     }
 
     /// With `--print-id`, the output is the ids of `tasks`, one per line,
     /// and what it said goes to standard error. Every task passed has an
-    /// id (the callers make sure), so one id comes out per task.
+    /// id (the callers make sure); one that does not find its task (an id
+    /// lsty may not write) is left out.
     pub(crate) fn print_ids<'a>(
         &self,
         mut output: Output,
@@ -92,8 +105,8 @@ impl Call<'_> {
         if self.has(Opt::PrintId) {
             output.notes = std::mem::take(&mut output.lines);
             output.lines = tasks
-                .filter_map(|i| snap.id_of(i))
-                .map(|id| visible_bytes(id).into_owned())
+                .filter_map(|i| snap.found_id(i))
+                .map(|id| visible_bytes(id.bytes()).into_owned())
                 .collect();
         }
         output

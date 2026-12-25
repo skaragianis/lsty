@@ -3,7 +3,7 @@
 use super::{
     claim::Guard,
     env::Env,
-    id::{NewId, check_chosen, chosen_or_drawn, keep_chosen, put_id},
+    id::{NewId, check_chosen, chosen_or_drawn, keep_id, put_id},
     ids::Taken,
     refs::{Target, no_task},
     result::Outcome,
@@ -13,8 +13,8 @@ use super::{
 };
 use crate::{
     errs::{Of, Result, Source, Waits},
-    list::{Snapshot, Task, TaskId, Walk},
-    todotxt::{Id, Line, anchored},
+    list::{FoundId, Snapshot, Task, TaskId, Walk},
+    todotxt::{Id, Line, anchored_line},
 };
 
 /// Makes each waiting task wait for each prerequisite. A prerequisite
@@ -36,8 +36,8 @@ pub fn dep(
     let chosen = check_chosen(chosen, prereqs.len())?;
     run(env, "dep", false, |tx| {
         let pres = prerequisites(tx, prereqs)?;
-        no_loop(tx, waiting, &pres)?;
-        let mut ids: Option<Vec<Vec<u8>>> = None;
+        no_loop(tx, waiting, &pres, env.actor.is_human())?;
+        let mut ids = None;
         tx.each_edit(waiting, &env.actor, |tx, task| {
             if ids.is_none() {
                 ids = Some(prerequisite_ids(tx, env, &pres, chosen.as_ref())?);
@@ -50,8 +50,14 @@ pub fn dep(
 
 /// Refuses to make a waiting task wait for a prerequisite that is it or
 /// waits for it, before any link reads an id: no new id lifts it. A
-/// prerequisite it waits for already is no new link.
-fn no_loop(tx: &mut Tx, waiting: &[Target], pres: &[TaskId]) -> Result<()> {
+/// prerequisite it waits for already is no new link. Its tasks are named
+/// for the `human` or the agent who acts.
+fn no_loop(
+    tx: &mut Tx,
+    waiting: &[Target],
+    pres: &[TaskId],
+    human: bool,
+) -> Result<()> {
     // The links are not in the list yet: a loop closes through a task only
     // when a prerequisite it does not hold is it or leads to it. The first
     // task is walked to from those alone. Then one walk from them all, in
@@ -60,7 +66,7 @@ fn no_loop(tx: &mut Tx, waiting: &[Target], pres: &[TaskId]) -> Result<()> {
     // task first reached from one it holds is walked to again from those
     // it lacks.
     let mut held = Held::new(&tx.snap, pres);
-    let mut all = Walk::new(std::iter::empty(), Task::waits);
+    let mut all = Walk::new(std::iter::empty(), Snapshot::waits);
     let mut read = false;
     let mut first = None;
     for (at, target) in waiting.iter().enumerate() {
@@ -68,7 +74,7 @@ fn no_loop(tx: &mut Tx, waiting: &[Target], pres: &[TaskId]) -> Result<()> {
             continue;
         };
         let snap = &tx.snap;
-        let waits = snap.task(task).map_or(&[][..], Task::waits);
+        let waits = snap.task(task).map_or(&[][..], |t| snap.waits(t));
         if read {
             if !all.reaches(snap, task, |_| true) {
                 continue;
@@ -87,7 +93,7 @@ fn no_loop(tx: &mut Tx, waiting: &[Target], pres: &[TaskId]) -> Result<()> {
         all.restart_rooted(held.pres.iter().copied());
     }
     let path = held.first_loop(&mut all, &tx.snap).or(first);
-    path.map_or(Ok(()), |path| Err(tx.cycle_error(&tx.snap, &path)))
+    path.map_or(Ok(()), |path| Err(tx.cycle_error(&tx.snap, &path, human)))
 }
 
 /// The waiting tasks the prerequisites `pres` reach that already hold
@@ -268,8 +274,8 @@ fn prerequisite_ids(
     env: &Env<'_>,
     pres: &[TaskId],
     chosen: Option<&Id>,
-) -> Result<Vec<Vec<u8>>> {
-    let mut taken = Taken::new(tx.edited_ids());
+) -> Result<Vec<FoundId>> {
+    let mut taken = Taken::new([]);
     pres.iter()
         .map(|&pre| prerequisite_id(tx, env, pre, chosen, &mut taken))
         .collect()
@@ -282,18 +288,20 @@ fn prerequisite_id(
     pre: TaskId,
     chosen: Option<&Id>,
     taken: &mut Taken,
-) -> Result<Vec<u8>> {
+) -> Result<FoundId> {
     let task = tx.task(pre).ok_or_else(gone)?;
-    if let Some(have) = tx.link_id(pre)? {
-        keep_chosen(tx, pre, &have, chosen)?;
-        return Ok(have);
+    if let Some(have) = tx.id_text(pre) {
+        keep_id(tx, pre, &have, chosen)?;
+    }
+    if let Some(found) = tx.link_id(pre)? {
+        return Ok(found);
     }
     if task.source() == Source::Done {
         return Err(tx.closed(task));
     }
     let id = chosen_or_drawn(tx, env, chosen, taken)?;
     give_id(tx, env, pre, &id)?;
-    Ok(id.id().as_str().as_bytes().to_vec())
+    Ok(id.found())
 }
 
 /// Appends `id:` to a prerequisite, as a metadata edit on it.
@@ -316,7 +324,7 @@ fn add_deps(
     tx: &mut Tx,
     task: TaskId,
     pres: &[TaskId],
-    ids: &[Vec<u8>],
+    ids: &[FoundId],
 ) -> Result<()> {
     let mut line = tx.current(task).ok_or_else(gone)?;
     for (&pre, id) in pres.iter().zip(ids) {
@@ -328,7 +336,7 @@ fn add_deps(
             tx.say(name.of(Of::Waits(Waits::Already, vec![prereq])));
         }
     }
-    tx.set(task, line.raw(), Path::Action);
+    tx.set_line(task, line, Path::Action);
     Ok(())
 }
 
@@ -338,18 +346,17 @@ pub(super) fn wait_for(
     tx: &mut Tx,
     env: &Env<'_>,
     task: TaskId,
-    id: &[u8],
+    id: &FoundId,
 ) -> Result<()> {
     tx.guarded(Guard::edit(&env.actor), task, |tx| {
         let line = tx.current(task).ok_or_else(gone)?;
-        if !line.tags().deps.contains(&id) {
-            // The person named no word of it: a text that then starts like
-            // a stamp gets today's creation date in front.
-            let dep = [b"dep:", id].concat();
-            let line = anchored(&line.parts(), env.clock.today_stamp(), |l| {
+        if !line.tags().deps.contains(&id.bytes()) {
+            // The person named no word of it: see `anchored_line`.
+            let dep = id.dep_word().into_bytes();
+            let line = anchored_line(&line, env.clock.today_stamp(), |l| {
                 l.with_token(&dep)
             });
-            tx.set(task, line.raw(), Path::Action);
+            tx.set_line(task, line, Path::Action);
             let line_ref = tx.line_ref(task)?;
             tx.side.push(line_ref);
         }
@@ -363,12 +370,13 @@ fn with_dep(
     tx: &mut Tx,
     task: TaskId,
     line: &Line,
-    id: &[u8],
+    id: &FoundId,
 ) -> Result<Option<Line>> {
-    if line.tags().deps.contains(&id) {
+    if line.tags().deps.contains(&id.bytes()) {
         return Ok(None);
     }
-    tx.append_tok(task, line, &[b"dep:", id].concat()).map(Some)
+    tx.append_tok(task, line, id.dep_word().as_bytes())
+        .map(Some)
 }
 
 /// Stops each waiting task waiting for each prerequisite.
@@ -394,7 +402,7 @@ fn drop_deps(tx: &mut Tx, task: TaskId, pres: &[TaskId]) -> Result<()> {
     let mut line = tx.current(task).ok_or_else(gone)?;
     for &pre in pres {
         let (name, prereq) = (tx.name(task), tx.name(pre));
-        let id = tx.link_id(pre)?.unwrap_or_default();
+        let id = tx.named_id(pre)?.unwrap_or_default().to_vec();
         let (next, removed) = tx.remove_where(task, &line, |t| {
             t.is_tag(b"dep") && t.value == id
         })?;
@@ -405,7 +413,7 @@ fn drop_deps(tx: &mut Tx, task: TaskId, pres: &[TaskId]) -> Result<()> {
             tx.did(name.of(Of::Waits(Waits::NoLonger, vec![prereq])));
         }
     }
-    tx.set(task, line.raw(), Path::Action);
+    tx.set_line_filed(task, line, Path::Action);
     Ok(())
 }
 

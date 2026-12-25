@@ -11,7 +11,9 @@ use super::{
 };
 use crate::{
     dates::Date,
-    errs::{Code, Error, Field, Fixed, Msg, Of, Refusal, Result, Source},
+    errs::{
+        Code, Error, Field, Fixed, Msg, Of, Refusal, Result, Source, TaskWords,
+    },
     list::TaskId,
     todotxt::{Line, Parts, Rec, RecUnit, anchored, is_wontdo},
 };
@@ -57,26 +59,26 @@ pub(super) struct Pending {
 /// Makes the next occurrence of the task `id`, which `do` is completing,
 /// and stages it: directly below the task, or at the end of the todo file
 /// for a task of the done file. A task without a valid `rec:` says why
-/// it makes none, and so does one that `done` shows finished as won't do,
+/// it makes none, and so does one finished as won't do (`wontdo`),
 /// which ends the series. The spawn it makes is returned, to be said once
 /// its line number is final.
 pub(super) fn spawn_next(
     tx: &mut Tx,
     env: &Env<'_>,
     id: TaskId,
-    done: &Line,
+    wontdo: bool,
     taken: &mut Taken,
 ) -> Result<Option<Pending>> {
     let task = tx.task(id).ok_or_else(gone)?;
     let line = tx.snapshot().line(task);
     let Some(rec) = line.tags().rec else {
         if first_of_key(line, b"rec").is_some() {
-            tx.note(tx.name(id).of(Of::Fixed(Fixed::BadRec)));
+            tx.note(tx.name_sent(id).of(Of::Fixed(Fixed::BadRec)));
         }
         return Ok(None);
     };
-    if done.has_wontdo() {
-        tx.note(tx.name(id).of(Of::Fixed(Fixed::SeriesEnded)));
+    if wontdo {
+        tx.note(tx.name_sent(id).of(Of::Fixed(Fixed::SeriesEnded)));
         return Ok(None);
     }
     let (source, after) = (task.source(), task.nr().index() + 1);
@@ -84,7 +86,7 @@ pub(super) fn spawn_next(
     let copy = spawn(env, line);
     let next = advanced(&copy, rec, env.clock.today())
         .map_err(|e| e.with_task(origin))?;
-    let raw = drawn_id(tx, env, taken, &next)?;
+    let (raw, _) = drawn_id(tx, env, taken, &next)?;
     let next = Line::parse_shared(&raw);
     let at = match source {
         Source::Done => tx.append(Source::Todo, raw, Path::Action),
@@ -113,7 +115,7 @@ pub(super) fn say_nexts(tx: &mut Tx, pending: Vec<Pending>) -> Result<()> {
             }
         };
         if let Some(slot) = tx.messages.get_mut(at) {
-            *slot = name.of(Of::NextAdded(next.text(), note));
+            *slot = name.of(Of::NextAdded(TaskWords::of(&next), note));
         }
     }
     Ok(())

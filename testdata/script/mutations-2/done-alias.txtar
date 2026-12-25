@@ -2,6 +2,8 @@ env TODO_FILE=$WORK/todo.txt
 exec lsty done 3 --human --json --no-config
 stdout '"action":"do"'
 stdout '"messages":\["3 done: Three"\]'
+exec lsty do 4 --human --no-config
+cmp stdout tags
 exec lsty archive --human --no-config
 exec lsty done done:1 --human --no-config
 cmp stdout out
@@ -10,5 +12,8 @@ cmp stdout out
 One
 Two
 Three
++proj id:k
+-- tags --
+4 done: +proj id:k
 -- out --
 done:1 is already done

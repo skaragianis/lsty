@@ -2,13 +2,14 @@
 //! each number.
 
 use lsty_core::{
-    errs::{At, Error, Result, Source, Usage, Words},
-    ops::{Target, id_hint, parse_some},
+    errs::{After, At, Code, Error, Result, Source, Usage, Verb, Words},
+    list::Task,
+    ops::{Target, id_hint, parse_some, passing},
 };
 
 use crate::{
     commands::Call,
-    parse::{Opt, needs, usage},
+    parse::{Opt, Scope, needs, usage},
 };
 
 /// The commands an agent may give a number to, when each number has an
@@ -32,7 +33,8 @@ impl Call<'_> {
     /// # Errors
     ///
     /// A usage error for an empty guard text, a count of guards that is
-    /// not zero or one per number, or an agent's number.
+    /// not zero or one per number, or an agent's number; `expect_mismatch`
+    /// for the first of an agent's numbers whose guard does not hold.
     pub(crate) fn bind<'t>(
         &self,
         refs: impl IntoIterator<Item = &'t mut Target>,
@@ -45,11 +47,10 @@ impl Call<'_> {
         }
         let exact = !self.ops.actor.is_human();
         check_expects(expects, nrs.len(), exact)?;
-        self.check_by_id(&nrs, expects.len())?;
         for (target, text) in nrs.iter_mut().zip(expects) {
             target.set_expect(text.as_str(), exact);
         }
-        Ok(())
+        self.check_by_id(&nrs, expects.len())
     }
 
     /// The tasks of a command: the ones a caller selected, else the typed
@@ -125,24 +126,55 @@ impl Call<'_> {
 
     fn check_by_id(&self, nrs: &[&mut Target], expects: usize) -> Result<()> {
         let name = self.command.name;
-        let guarded = expects == nrs.len();
         if self.ops.actor.is_human() || !self.command.writes {
             return Ok(());
         }
-        if guarded && by_number(name, nrs) {
+        if nrs.is_empty() {
             return Ok(());
         }
-        let Some(first) = nrs.first() else {
+        if expects == nrs.len() && by_number(name, nrs) {
             return Ok(());
-        };
-        let listed = BY_NR_WITH_EXPECT.contains(&name);
-        let verb = match (on_done(first), listed) {
-            (false, _) => "id",
-            (true, true) => name,
-            (true, false) => "reopen",
-        };
-        let hint = self.ops.load().ok().and_then(|s| id_hint(&s, first, verb));
-        Err(usage(Usage::AgentsById).with_hint(hint.unwrap_or_default()))
+        }
+        let targets: Vec<&Target> = nrs.iter().map(|t| &**t).collect();
+        let hint = self.ops.load().and_then(|snap| {
+            // A line of the todo file takes an id; one of the done file the
+            // call that passes for the command, which is the reopening's
+            // but for a restore and an id.
+            let verb = |t: &Target, task: &Task| {
+                let want = match (on_done(t), name) {
+                    (false, _) | (true, "id") => Verb::Id,
+                    (true, "restore") => Verb::Restore,
+                    (true, _) => Verb::Reopen,
+                };
+                let actor = &self.ops.actor;
+                passing(&snap, task, (want, After::None), actor)
+                    .unwrap_or(want)
+            };
+            let call = (name, self.plain_call(&targets));
+            id_hint(&snap, &targets, call, verb)
+        });
+        match hint {
+            Err(e) if e.code() == Code::ExpectMismatch => Err(e),
+            hint => {
+                Err(usage(Usage::AgentsById)
+                    .with_hint(hint.unwrap_or_default()))
+            }
+        }
+    }
+
+    /// The arguments after its number, when the call names one task by a
+    /// plain line number as its first argument and gives the command no
+    /// option but `--expect`: the call a hint can give again with an id in
+    /// the number's place.
+    fn plain_call(&self, targets: &[&Target]) -> Option<&[String]> {
+        let [target] = targets else { return None };
+        let (first, rest) = self.parsed.args.split_first()?;
+        let own = |o: Opt| matches!(o.scope(), Scope::Own) && o != Opt::Expect;
+        let plain = *first == target.handle()
+            && self.tasks.is_none()
+            && !self.parsed.opts.given().any(own)
+            && !rest.iter().any(|w| w.starts_with('-'));
+        plain.then_some(rest)
     }
 }
 

@@ -134,13 +134,36 @@ fn a_types_at_the_end_of_the_text_and_keep_adding_leaves_the_task_alone() {
     }
 }
 
+// The cursor goes to the new task wherever the order puts its row: next to
+// the task it was on, above or below it in a sorted list, or, pasted, under
+// a task just archived that still shows.
 #[test]
-fn a_new_task_ends_insert_mode_unless_keep_adding_is_on() {
-    let dir = workdir(LIST);
-    let mut model = model_of(dir.path());
-    keys(&mut model, "oOne<CR>");
-    assert_eq!(todo_of(dir.path()), "Buy\n2026-09-29 One id:t001\nCall\n");
-    assert!(model.cursor_at().is_none());
+fn a_new_task_takes_the_cursor_and_ends_insert_mode() {
+    for (seq, want, cursor) in [
+        ("oOne<CR>", "Buy\n2026-09-29 One id:t001\nCall\nPay\n", 1),
+        (
+            ":sort alpha<CR>GoAsk<CR>",
+            "Buy\nCall\nPay\n2026-09-29 Ask id:t001\n",
+            0,
+        ),
+        (
+            ":sort alpha<CR>OZip<CR>",
+            "2026-09-29 Zip id:t001\nBuy\nCall\nPay\n",
+            3,
+        ),
+        ("yyGxp", "Buy\nCall\n\n2026-09-29 Buy id:t001\n", 3),
+    ] {
+        let config = Config {
+            auto_archive: true,
+            ..alone()
+        };
+        let list = format!("{LIST}Pay\n");
+        let (dir, mut model) = workdir_model(&list, config);
+        keys(&mut model, seq);
+        assert_eq!(todo_of(dir.path()), want, "{seq}");
+        assert!(model.cursor_at().is_none(), "{seq}");
+        assert_eq!(model.cursor, cursor, "{seq}");
+    }
 }
 
 // Nothing typed, nothing created.
@@ -279,11 +302,11 @@ fn a_busy_lock_keeps_the_draft() {
 fn a_failed_write_of_a_new_task_does_not_chain() {
     let (dir, mut model) = workdir_model(LIST, keeping());
     model.deps.config.lock_timeout = Duration::from_millis(50);
-    keys(&mut model, "ox");
+    keys(&mut model, "oz");
     let mut held = held_lock(dir.path());
     keys(&mut model, "<CR>");
     let text = model.edit.as_ref().map(|d| d.field.text().to_owned());
-    assert_eq!(text.as_deref(), Some("x"), "the draft was not kept");
+    assert_eq!(text.as_deref(), Some("z"), "the draft was not kept");
     assert!(model.message.text().unwrap_or("").contains("is busy"));
     held.release().unwrap();
     assert_eq!(todo_of(dir.path()), LIST);
@@ -465,6 +488,7 @@ fn a_dependent_task_starts_with_the_dep_after_the_prefill() {
     for (case, todo, keys_, want) in [
         ("id and project", todo, "go", " +x dep:k3f9"),
         ("nothing to depend on", "", "go", ""),
+        ("not an id", "C id:old/key\n", "go", " dep:t001"),
     ] {
         assert_eq!(opened(alone(), todo, keys_), want, "{case}");
     }
@@ -589,19 +613,19 @@ fn the_status_line_names_the_start_of_the_text_in_24_cells() {
 }
 
 #[test]
-fn an_archived_task_of_only_labels_is_named_by_its_line() {
+fn an_archived_task_of_only_labels_is_named_by_its_tags() {
     let (_dir, mut model) =
         with_archive("Open\n", "x 2026-09-01 +p id:o1d2\n", "j");
     keys(&mut model, "gO");
     assert_eq!(
         model.message.text(),
-        Some("x 2026-09-01 +p id:o1d2 is archived — x reopens it")
+        Some("+p id:o1d2 is archived — x reopens it")
     );
     let (_dir, mut model) = with_archive("Open\n", "x 2026-09-01 +p\n", "j");
     keys(&mut model, "go");
     assert_eq!(
         model.message.text(),
-        Some("x 2026-09-01 +p is archived and has no id — x reopens it first")
+        Some("+p is archived and has no id — x reopens it first")
     );
 }
 

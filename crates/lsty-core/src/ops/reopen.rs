@@ -15,7 +15,7 @@ use super::{
 use crate::{
     errs::{Back, Fixed, Of, Result, Source},
     list::{State, TaskId},
-    todotxt::{Line, Parts, TokenView, anchored, is_wontdo},
+    todotxt::{Holds, Line, Parts, TokenView, anchored, is_wontdo},
 };
 
 /// Un-completes each done target; an archived one moves back to the todo
@@ -49,10 +49,10 @@ fn reopen_task(
     // A reopen that stopped half way left a copy in each file: the todo
     // copy is the task, and the done-file one goes.
     let copy = tx.copy_in(source.pick(Source::Done, Source::Todo), id);
-    let id = match (source, copy) {
-        (_, Some(copy)) => {
-            let (todo, done) = source.pick((id, copy), (copy, id));
-            finish_restore(tx, done, todo)?;
+    let id = match (source, &copy) {
+        (_, Some((copy, key))) => {
+            let (todo, done) = source.pick((id, *copy), (*copy, id));
+            finish_restore(tx, done, todo, key)?;
             todo
         }
         (Source::Done, None) => {
@@ -62,10 +62,6 @@ fn reopen_task(
     };
     let name = tx.name(id);
     let task = tx.task(id).ok_or_else(gone)?;
-    let rec = {
-        let line = tx.snapshot().line(task);
-        line.tags().rec.is_some() && !line.has_wontdo()
-    };
     if task.state() != State::Done {
         if copy.is_none() {
             tx.say(name.of(Of::Fixed(Fixed::AlreadyOpen)));
@@ -73,11 +69,8 @@ fn reopen_task(
         return Ok(());
     }
     let (open, back) = unfinished(tx, env, id, opts)?;
-    tx.set(id, open.raw(), Path::Action);
-    tx.did(name.clone().of(Of::Reopened(None, back)));
-    if rec {
-        tx.note(name.of(Of::Fixed(Fixed::RecStays)));
-    }
+    tx.set_line(id, open, Path::Action);
+    tx.did(name.of(Of::Reopened(None, back)));
     Ok(())
 }
 
@@ -109,7 +102,7 @@ pub(super) fn unfinished(
 /// can only delete.
 pub fn reopens_empty(line: &Line) -> bool {
     let leaves = leaves(line);
-    line.has_text() && line.tokens().all(|t| leaves(&t))
+    line.holds() > Holds::Nothing && line.tokens().all(|t| leaves(&t))
 }
 
 /// Whether reopening takes the token `t` of `line` off: `wontdo:true`, the

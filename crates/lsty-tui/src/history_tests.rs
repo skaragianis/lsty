@@ -281,16 +281,20 @@ const OUTSIDE_EDITS: &[OutsideEdit] = &[
     ("put back changed", "tt", "A +t\nB\nC\n", "t", None),
 ];
 
-/// A list after the keys `first`, its file then edited to `edit` outside
-/// and, for `read`, read again. In the `gap` the file is put
-/// back as the keys left it, not read.
+/// A list of the todo file `start` (with the done file after a `|`) after
+/// the keys `first`, its todo file then edited to `edit` outside and, for
+/// `read`, read again. In the `gap` the file is put back as the keys left
+/// it, not read.
 fn edited_after(
-    first: &str,
+    (start, first): (&str, &str),
     edit: &str,
     read: bool,
     gap: bool,
 ) -> (TempDir, Model) {
-    let dir = workdir("A\nB\nC\n");
+    let (todo, done) = start.split_once('|').unwrap_or((start, ""));
+    let dir = workdir(todo);
+    fs::write(dir.path().join("done.txt"), done)
+        .unwrap_or_else(|e| panic!("{e}"));
     let mut model = model_of(dir.path());
     keys(&mut model, first);
     let stood = todo_of(dir.path());
@@ -304,6 +308,235 @@ fn edited_after(
             .unwrap_or_else(|e| panic!("{e}"));
     }
     (dir, model)
+}
+
+const ABC: &str = "A\nB\nC\n";
+const TWINS: &str = "A id:b\nB id:b started:2026-09-29T0700Z\nC\n";
+const TWINS_STARTED: &str =
+    "A started:2026-09-29T0900Z id:b\nB id:b started:2026-09-29T0700Z\nC\n";
+const LINK: &str = "ccA id:b<Esc>:dep 3 on 1<CR>";
+const AGAIN: &str = "ccA id:b<Esc>:dep 3 on 1<CR>u";
+const UNLINK: &str = "ccA id:b<Esc>:dep 3 on 1<CR>:undep 3 on 1<CR>";
+const AGAIN_UNLINK: &str = "ccA id:b<Esc>:dep 3 on 1<CR>:undep 3 on 1<CR>u";
+
+/// The list, the keys, the file another writer leaves, the key, and what it
+/// says.
+type Retold = [&'static str; 5];
+
+/// What an undo or a redo says again after another writer changed the file
+/// (`a_retold_step_says_what_the_files_hold_now`): a `dep:` it gives back or
+/// takes, whose id another writer moved since; the notice of an id several
+/// lines share; a claim; a finished move, by its id.
+const RETOLD: &[Retold] = &[
+    [
+        ABC,
+        AGAIN,
+        "A\nB id:b\nC\n",
+        "<C-r>",
+        "redid: 3 now waits for 2",
+    ],
+    [
+        ABC,
+        AGAIN,
+        "A id:b\nB id:b\nC\n",
+        "<C-r>",
+        "redid: id:b is on 2 lines of todo.txt",
+    ],
+    [ABC, AGAIN, "A\nB\nC\n", "<C-r>", "redid: no task id:b"],
+    [
+        ABC,
+        LINK,
+        "A\nB id:b\nC dep:b\n",
+        "u",
+        "undid: 3 now waits for 2",
+    ],
+    [ABC, LINK, "A id:b\nB id:b\nC dep:b\n", "u", "undid: 3 C"],
+    [ABC, LINK, "A\nB\nC dep:b\n", "u", "undid: 3 C"],
+    [
+        ABC,
+        UNLINK,
+        "A\nB id:b\nC\n",
+        "u",
+        "undid: 3 no longer waits for 2",
+    ],
+    [
+        ABC,
+        AGAIN_UNLINK,
+        "A\nB id:b\nC dep:b\n",
+        "<C-r>",
+        "redid: 3 no longer waits for 2",
+    ],
+    [
+        ABC,
+        AGAIN_UNLINK,
+        "A id:b\nB id:b\nC dep:b\n",
+        "<C-r>",
+        "redid: 3 C",
+    ],
+    [ABC, AGAIN_UNLINK, "A\nB\nC dep:b\n", "<C-r>", "redid: 3 C"],
+    // by an id lsty reads but may not write, by its row as it is now
+    [
+        "A id:b!\nB dep:b!\n",
+        ":undep 2 on 1<CR>",
+        "A id:b!\nB\n",
+        "u",
+        "undid: 2 no longer waits for 1",
+    ],
+    [
+        "A id:b!\nB dep:b!\n",
+        ":undep 2 on 1<CR>",
+        "Y\nA id:b!\nB\n",
+        "u",
+        "undid: 3 no longer waits for 2",
+    ],
+    // shared when read, the id is on 2 alone once the undo takes it off 1
+    [
+        ABC,
+        ":dep 3 on 1<CR>",
+        "A id:t001\nB id:t001\nC dep:t001\n",
+        "u",
+        "undid: 1 is id:t001; 3 C",
+    ],
+    // the notice an id several lines share is said once, as read after
+    [
+        TWINS,
+        "2t",
+        TWINS_STARTED,
+        "u",
+        "undid: 1 started; id:b is on 2 lines of todo.txt",
+    ],
+    [
+        TWINS,
+        "2tu",
+        "A id:b\nB id:b started:2026-09-29T0700Z\nC id:b\n",
+        "<C-r>",
+        "redid: 1 started; id:b is on 3 lines of todo.txt",
+    ],
+    // a claim the redo left as it was goes unsaid
+    [
+        ABC,
+        "ccG started:2026-09-29T0700Z owner:agent2<Esc>gt k:v<CR>u",
+        "G started:2026-09-29T0700Z owner:agent2\nB\nC\n",
+        "<C-r>",
+        "redid: 1 tagged k:v",
+    ],
+    // what a task waits for again, by the id the redo gave its blocker
+    [
+        ABC,
+        ":dep 3 on 1<CR>u",
+        ABC,
+        "<C-r>",
+        "redid: 1 is id:t001; 3 now waits for 1",
+    ],
+    // a task a finished move names is named where it is now, in a file
+    // the undo left as it was
+    [
+        "B id:b\nA\n|x 2026-09-29 B id:b\n",
+        ":reopen id:b<CR>",
+        "Z\nB id:b\nA\n",
+        "u",
+        "undid: finished an interrupted move of 2; id:b is in todo.txt and \
+         done.txt; using the todo.txt copy; hides at the next key or in 2 \
+         seconds",
+    ],
+    // the copy the step kept is its line: gone, the undo is refused
+    [
+        "Z\nB id:b\nA\n|x 2026-09-29 B id:b\n",
+        ":reopen id:b<CR>",
+        "Z\nA\n",
+        "u",
+        "can't undo: the list changed — look again",
+    ],
+    // a copy the step wrote over with its own bytes stays out of view
+    [
+        "B id:b\n|x 2026-09-29 B id:b\n",
+        ":set auto_archive<CR>x",
+        "\n",
+        "u",
+        "undid: 2 done: B; id:b is in todo.txt and done.txt; using the \
+         todo.txt copy",
+    ],
+    // found by its id after on the line the undo put back
+    [
+        "Z\nB id:b\nA\n|x 2026-09-29 B id:b\n",
+        ":reopen id:b<CR>",
+        "Z\nB id:b\nA id:b\n",
+        "u",
+        "undid: id:b is in todo.txt and done.txt; using the todo.txt copy; \
+         id:b is on 2 lines of todo.txt; hides at the next key or in 2 \
+         seconds",
+    ],
+    // found as well by an id lsty reads but may not write, where another
+    // writer moved its line or not, and both ways; not when two lines
+    // share it
+    [
+        "Z\nB id:b!\nA\n|x 2026-09-29 B id:b!\n",
+        ":reopen 2<CR>",
+        "Y\nZ\nB id:b!\nA\n",
+        "u",
+        "undid: finished an interrupted move of 3; id:b! is in todo.txt and \
+         done.txt; using the todo.txt copy; hides at the next key or in 2 \
+         seconds",
+    ],
+    [
+        "Z\nB id:b!\nA\n|x 2026-09-29 B id:b!\n",
+        ":reopen 2<CR>",
+        "Z\nB id:b!\nA\n",
+        "u",
+        "undid: finished an interrupted move of 2; id:b! is in todo.txt and \
+         done.txt; using the todo.txt copy; hides at the next key or in 2 \
+         seconds",
+    ],
+    [
+        "Z\nB id:b!\nA\n|x 2026-09-29 B id:b!\n",
+        ":reopen 2<CR>u",
+        "Z\nB id:b!\nA\n",
+        "<C-r>",
+        "redid: finished an interrupted move of 2",
+    ],
+    [
+        "Z\nB id:b!\nA\n|x 2026-09-29 B id:b!\n",
+        ":reopen 2<CR>",
+        "Z\nB id:b!\nA id:b!\n",
+        "u",
+        "undid: id:b! is in todo.txt and done.txt; using the todo.txt copy; \
+         id:b! is on 2 lines of todo.txt; hides at the next key or in 2 \
+         seconds",
+    ],
+    // a stop names the blocker where its id finds it now
+    [
+        "B id:b\nG started:2026-09-29T0700Z\n",
+        "jccG dep:b<CR>u",
+        "Z\nB id:b +p\nG started:2026-09-29T0700Z\n",
+        "<C-r>",
+        "redid: 3 G dep:b; 3 stopped: waits for 2",
+    ],
+    // not when its id finds two tasks
+    [
+        "x 2026-09-28 A id:a\nB dep:a started:2026-09-29T0800Z\n",
+        "xu",
+        "x 2026-09-28 A id:a\nB dep:a started:2026-09-29T0800Z\nA2 id:a\n",
+        "<C-r>",
+        "redid: 1 reopened; id:a is on 2 lines of todo.txt",
+    ],
+];
+
+/// An undo or a redo says nothing of its step that is no longer true. A
+/// `dep:` it gives back or takes names the task the id finds now in the
+/// list that holds the `dep:`, and none it finds no single task for: one
+/// it gives back says what an edit says of that id instead, one it takes
+/// off the waiting line, as an undo of an edit. A shared id's notice is
+/// said as the files hold it after, once; a claim only when the write
+/// changed it; a task each clause names, by its place now; a finished move
+/// only while its id finds one task.
+#[test]
+fn a_retold_step_says_what_the_files_hold_now() {
+    for &[start, first, edit, key, said] in RETOLD {
+        let (_dir, mut model) =
+            edited_after((start, first), edit, false, false);
+        keys(&mut model, key);
+        assert_eq!(model.message.text(), Some(said), "{first} {edit:?}");
+    }
 }
 
 /// A dim put-back in the gap kept its `steps` and its window: once its
@@ -354,7 +587,7 @@ fn an_outside_edit_under_an_undo_or_redo() {
             let name = format!("{name}, read {read}");
             // Dim, `t` writes nothing though its lines stand again on disk.
             let gap = read && want.is_none() && *key == "t";
-            let (dir, mut model) = edited_after(first, edit, read, gap);
+            let (dir, mut model) = edited_after((ABC, first), edit, read, gap);
             let hint = model.answers()(action);
             assert_eq!(dim(hint), gap, "{name}: {hint:?}");
             let on_disk = todo_of(dir.path());
@@ -376,6 +609,35 @@ fn an_outside_edit_under_an_undo_or_redo() {
                 assert_eq!(shown, todo_of(dir.path()).as_bytes(), "{name}");
             }
             lights_when_read(&mut model, dir.path(), steps, &name);
+        }
+    }
+}
+
+// An undo or redo that would put back an id now on another line says so at
+// each press and keeps its step: once the id is free, it lands.
+#[test]
+fn a_step_whose_id_is_on_another_line_lands_once_it_is_free() {
+    for (first, edit, key, way) in [
+        ("ccA id:a<Esc>dd", "\nB\nC id:a\n", "u", "undo"),
+        ("ccA id:a<Esc>u", "A\nB id:a\nC\n", "<C-r>", "redo"),
+    ] {
+        let said = format!("can't {way}: {LIST_CHANGED} — id:a is now on 2");
+        for read in [false, true] {
+            let (dir, mut model) =
+                edited_after((ABC, first), edit, read, false);
+            let steps = kept(&model);
+            for _ in 0..2 {
+                keys(&mut model, key);
+                assert_eq!(model.message.text(), Some(&*said));
+                assert_eq!(kept(&model), steps, "{way}: step kept");
+                assert_eq!(todo_of(dir.path()), edit, "{way}");
+                assert_eq!(model.snap.todo().to_bytes(), edit.as_bytes());
+            }
+            let free = edit.replace(" id:a", "");
+            fs::write(dir.path().join("todo.txt"), free)
+                .unwrap_or_else(|e| panic!("{e}"));
+            keys(&mut model, key);
+            assert_eq!(todo_of(dir.path()), "A id:a\nB\nC\n", "{way}");
         }
     }
 }
@@ -697,4 +959,64 @@ fn the_id_of_a_twin_is_changed_in_the_field_and_undone() {
     assert_eq!(todo_of(dir.path()), list);
     keys(&mut model, "<C-r>");
     assert_eq!(todo_of(dir.path()), "Buy id:km\nCall id:k\n");
+}
+
+/// What follows `T` and the number of each of `n` rows, the keys pressed
+/// over them, then the undo or redo key, and how what it says ends.
+type Walk = (
+    &'static str,
+    fn(usize) -> String,
+    &'static str,
+    fn(usize) -> String,
+);
+
+/// Steps that say one clause per row, each told again: a claim of each row
+/// a redo takes, from rows it takes out or keeps (`claim_now`), and what
+/// each row now waits for an undo gives back (`relinked`).
+const WALKS: &[Walk] = &[
+    (
+        " started:2026-12-01T1000Z owner:agent2",
+        |_| "VGdu".to_owned(),
+        "<C-r>",
+        |n| format!("; {n} was claimed by agent2"),
+    ),
+    (
+        "",
+        |n| {
+            let rows: Vec<String> = (2..=n).map(|i| i.to_string()).collect();
+            format!(":dep {} on 1<CR>", rows.join(","))
+        },
+        "u",
+        |n| format!("; {n} now waits for 1"),
+    ),
+    (
+        " started:2026-12-01T1000Z owner:agent2",
+        |_| "VGtu".to_owned(),
+        "<C-r>",
+        |n| format!("; {n} was claimed by agent2"),
+    ),
+];
+
+/// How many lines the undo or redo of `walk` walks over `n` rows, having
+/// checked what it says.
+fn walked_by((row, first, key, ends): Walk, n: usize) -> usize {
+    let rows: Vec<String> = (1..=n).map(|i| format!("T{i}{row}\n")).collect();
+    let (_dir, mut model) = workdir_model(&rows.concat(), alone());
+    keys(&mut model, &first(n));
+    crate::track::WALKED.set(0);
+    keys(&mut model, key);
+    let said = model.message.text().unwrap_or_default();
+    assert!(said.ends_with(&ends(n)), "{key} over {n}: {said}");
+    crate::track::WALKED.get()
+}
+
+/// An undo or a redo follows the lines of the files once, however many
+/// clauses of its step it tells again: four times the rows walk about four
+/// times the lines, not sixteen.
+#[test]
+fn a_retold_step_walks_the_files_once() {
+    for &walk in WALKS {
+        let (small, large) = (walked_by(walk, 25), walked_by(walk, 100));
+        assert!(large < 5 * small, "{}: {small} lines, then {large}", walk.2);
+    }
 }

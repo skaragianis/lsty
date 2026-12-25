@@ -9,8 +9,11 @@ pub use fail::{
 };
 use jiff::civil::Date;
 
-use super::{Msg, Name, Nr, Source};
-use crate::priority::Priority;
+use super::{Msg, Name, Nr, Source, lossy};
+use crate::{
+    priority::Priority,
+    todotxt::{Kind, Line, is_claim_key},
+};
 
 /// Why an operation left a task as it was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -48,8 +51,9 @@ pub enum Clause {
     /// stands there, none when it is shown on the row it had.
     Archived(File, Option<Name>),
     /// A retry finished the interrupted move of the task, named by the
-    /// reference its target used.
-    FinishedMove(Name),
+    /// reference its target used, and the `id:` its line has as read,
+    /// one lsty may not write too.
+    FinishedMove(Name, Vec<u8>),
     /// The dependents of moved lines were linked again.
     Relinked(Vec<Name>),
     /// The dependents a removal unblocked.
@@ -112,9 +116,221 @@ pub enum Clause {
     Command(String),
 }
 
-/// A task that blocks another: its name and its text.
+/// What an undo or a redo does with a message of the step it takes, by the
+/// first clause of the message ([`Msg::role`]). The first message of each
+/// task the write ran on is that task's line, which both say again when it
+/// says a change ([`Role::Line`], [`Role::Redone`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// A change to a task: both say it again, as a line, or as a note on
+    /// the line before.
+    Line,
+    /// A note a step does not keep: neither says it again.
+    Note,
+    /// A note on the line before: a redo says it again, an undo does not.
+    Redone,
+    /// A note of what the files hold: each says it only as its own write
+    /// finds it, never again from the step.
+    Renewed,
+}
+
+impl Msg {
+    /// What an undo or a redo does with the message, by its first clause:
+    /// the rest tell more of it. A message with none is a line.
+    #[must_use]
+    pub fn role(&self) -> Role {
+        self.clauses().first().map_or(Role::Line, Clause::role)
+    }
+}
+
+impl Clause {
+    /// What an undo or a redo does with the clause of a step.
+    #[must_use]
+    pub const fn role(&self) -> Role {
+        match self {
+            Self::Of(_, of) => of.role(),
+            Self::Archived(..)
+            | Self::FinishedMove(..)
+            | Self::Relinked(_) => Role::Redone,
+            Self::Looped(_) | Self::IdInBoth(..) | Self::IdOnLinesOf(..) => {
+                Role::Renewed
+            }
+            // a count of the tasks a step passed over
+            Self::Count(Count::Tasks(
+                _,
+                Tasks::Passed(_) | Tasks::NotDone | Tasks::AlreadyArchived,
+            ))
+            | Self::Cycle(_)
+            | Self::Blocked(..)
+            | Self::Mismatch(..)
+            | Self::Twins(..)
+            | Self::IdTaken(..)
+            | Self::IdLeftIn(..)
+            // Only ever after the clause that says why, whose role is the
+            // message's: a seed holds that one.
+            | Self::Unrestored(_)
+            | Self::DependentChanged(_)
+            | Self::DependentGone(_)
+            | Self::NothingReady(_)
+            | Self::Said(_)
+            | Self::Hint(_)
+            | Self::Tail(_)
+            | Self::Way(..)
+            | Self::Screen(_)
+            | Self::TakesNoTasks(_)
+            | Self::NoTask(_)
+            | Self::Fail(_)
+            | Self::Logged(_)
+            | Self::Command(_) => Role::Note,
+            // Only `did` says a move: a report, which a step says again as a
+            // line, so no undo or redo holds a move as a note.
+            Self::Moved { .. }
+            | Self::Unblocked(_)
+            | Self::Followed(..)
+            | Self::Count(_) => Role::Line,
+        }
+    }
+}
+
+impl Of {
+    /// What an undo or a redo does with a clause of the task it starts
+    /// with ([`Clause::role`]).
+    const fn role(&self) -> Role {
+        match self {
+            Self::Fixed(fixed) => fixed.role(),
+            Self::Started(_)
+            | Self::StartedBy(..)
+            | Self::Resumed(_)
+            | Self::Done(..)
+            | Self::Due(_)
+            | Self::Waits(Waits::Now | Waits::NoLonger, _)
+            | Self::Line(_)
+            | Self::Untagged(_)
+            | Self::Tagged(_)
+            | Self::Reset(..)
+            | Self::IsId(_, false)
+            | Self::IsNowId(..)
+            | Self::Reopened(..)
+            | Self::Prioritized(_)
+            | Self::Reprioritized(..)
+            | Self::Added(Added::Added | Added::Named, ..) => Role::Line,
+            Self::Stopped(..) | Self::Claim(..) => Role::Redone,
+            Self::StartsOn(_)
+            | Self::Waits(Waits::Already | Waits::DoesNot, _)
+            | Self::BlockedBy(..)
+            | Self::HasNo(_)
+            | Self::HasNoTerm(_)
+            | Self::AlreadyHas(_)
+            | Self::NotDates(_)
+            | Self::NotValid(_)
+            | Self::FirstCounts(_)
+            | Self::IsId(_, true)
+            | Self::AlreadyHasId(_)
+            | Self::AlreadyIn(_)
+            | Self::Pass(..)
+            | Self::HasPriority(_)
+            | Self::Added(Added::Found, ..)
+            | Self::NextAdded(..) => Role::Note,
+        }
+    }
+}
+
+impl Fixed {
+    /// What an undo or a redo does with these words of a task
+    /// ([`Clause::role`]).
+    const fn role(self) -> Role {
+        match self {
+            Self::Deleted
+            | Self::Stopped
+            | Self::DueCleared
+            | Self::Deprioritized => Role::Line,
+            Self::Unchanged
+            | Self::AlreadyOpen
+            | Self::NoDueDate
+            | Self::NotArchived
+            | Self::WouldBeEmpty
+            | Self::NotStarted
+            | Self::TargetAndAnchor
+            | Self::TwoPriorities
+            | Self::EditedMeanwhile
+            | Self::ClaimByText
+            | Self::StampByText
+            | Self::IdNeverChanged
+            | Self::PriorityByTag
+            | Self::AlreadyGone
+            | Self::IsDone
+            | Self::IsArchived
+            | Self::NoLongerMatches
+            | Self::BadRec
+            | Self::SeriesEnded
+            | Self::AlreadyThere
+            | Self::AlreadyAtTop
+            | Self::AlreadyAtEnd
+            | Self::NoPriority
+            | Self::ChangedSince
+            | Self::NothingChanged
+            | Self::NothingToArchive
+            | Self::NoDuplicates
+            | Self::NewTaskWaits
+            | Self::ListChanged
+            | Self::EmptyTask
+            | Self::NoSuchTask => Role::Note,
+        }
+    }
+}
+
+/// The words a message names a task by. Built from a line only, so no
+/// message names a task by nothing.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Blocker(pub Name, pub Vec<u8>);
+pub struct TaskWords(Vec<u8>);
+
+impl TaskWords {
+    /// The words that name `line`: its plain words, else its description
+    /// with the tags it has (the claim tags and the stamps set aside, so
+    /// the name holds through a key), else the line as written. Never
+    /// empty for a line with a byte.
+    pub fn of(line: &Line) -> Self {
+        let mut words = line.text();
+        if words.is_empty() {
+            words = Self::of_tags(line);
+        }
+        Self(words)
+    }
+
+    /// The words of a line that has no plain ones.
+    #[cold]
+    fn of_tags(line: &Line) -> Vec<u8> {
+        let kept = line
+            .tokens()
+            .filter(|t| {
+                !(t.kind == Kind::Tag
+                    && (is_claim_key(t.key) || t.key == b"wontdo"))
+            })
+            .map(|t| t.text)
+            .collect::<Vec<_>>()
+            .join(&b' ');
+        if kept.is_empty() {
+            line.raw().trim_ascii().to_vec()
+        } else {
+            kept
+        }
+    }
+
+    /// The words as text.
+    pub fn lossy(&self) -> String {
+        lossy(&self.0)
+    }
+}
+
+impl AsRef<[u8]> for TaskWords {
+    fn as_ref(&self) -> &[u8] {
+        &self.0
+    }
+}
+
+/// A task that blocks another: its name and its words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Blocker(pub Name, pub TaskWords);
 
 /// Undo or redo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -144,13 +360,13 @@ pub enum Of {
     /// It was started, by the agent named.
     Started(Option<String>),
     /// `next` started it for the actor named; its text.
-    StartedBy(String, Vec<u8>),
+    StartedBy(String, TaskWords),
     /// `next` resumed it; its text.
-    Resumed(Vec<u8>),
+    Resumed(TaskWords),
     /// It starts on this date.
     StartsOn(String),
     /// It was completed, as won't do when `true`; its text.
-    Done(bool, Vec<u8>),
+    Done(bool, TaskWords),
     /// It is due on this date.
     Due(Date),
     /// How it waits for the tasks named.
@@ -158,8 +374,6 @@ pub enum Of {
     /// It lost its claim for waiting on the tasks named; whose the claim
     /// was, when not the actor's.
     Stopped(Vec<Name>, Option<Vec<u8>>),
-    /// It was blocked by the tasks named.
-    WasBlockedBy(Vec<Name>),
     /// It is the actor's own and blocked by these blockers; `true` on a
     /// cycle.
     BlockedBy(Vec<Blocker>, bool),
@@ -205,11 +419,9 @@ pub enum Of {
     /// It has this priority already.
     HasPriority(Priority),
     /// It was added, or found: how, its id, its text.
-    Added(Added, Option<String>, Vec<u8>),
-    /// A `dep:` on this id would close a cycle, so it was not restored.
-    WouldCloseCycle(String),
+    Added(Added, Option<String>, TaskWords),
     /// The next occurrence of it was added: its text, why it is due.
-    NextAdded(Vec<u8>, String),
+    NextAdded(TaskWords, String),
     /// Its claim: how it was touched, who has it, whether it is the
     /// human's now, since when it is held.
     Claim(Phrase, Vec<u8>, bool, Option<String>),
@@ -242,7 +454,6 @@ pub enum Fixed {
     NoLongerMatches,
     BadRec,
     SeriesEnded,
-    RecStays,
     AlreadyThere,
     AlreadyAtTop,
     AlreadyAtEnd,
@@ -355,6 +566,17 @@ pub enum Shown {
     Typed(String),
 }
 
+impl Shown {
+    /// The line `nr` of `source`, which no row shows.
+    #[must_use]
+    pub const fn unrowed(source: Source, nr: Nr) -> Self {
+        match source {
+            Source::Todo => Self::Line(nr),
+            Source::Done => Self::Done(nr),
+        }
+    }
+}
+
 /// What a key did to tasks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[expect(missing_docs, reason = "the words say each")]
@@ -369,8 +591,8 @@ pub enum Did {
 /// What to do about what a message says.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Hint {
-    /// Run the command on the tasks named, then the words after.
-    Run(Verb, Vec<Name>, After),
+    /// Run the call.
+    Run(Call),
     /// Take the `dep:` of the first task off each of the others.
     Undep(Name, Vec<Name>),
     /// Finish what the task waits for first, or the hint after.
@@ -378,15 +600,15 @@ pub enum Hint {
     /// The actor's own task is blocked: the hint on a cycle, or work on the
     /// blocker; or stop the claim.
     OwnBlocked(Option<Box<Self>>),
-    /// Start the task first.
-    StartFirst(Name),
+    /// Start the task first: the call that starts it.
+    StartFirst(Call),
     /// Give the task, by its text, a new id: one of the lines it shares
     /// its id with.
     NewId(Name, String),
     /// Give the task, by its text, a new id: its own does not find it.
     RenewId(Name, String),
-    /// Run the command by id, on the handle, with the text.
-    UseId(String, String, String),
+    /// Name the tasks by id.
+    ById(ById),
     /// Give the priority first.
     PriorityFirst(Priority),
     /// The command's synopsis.
@@ -395,6 +617,91 @@ pub enum Hint {
     Words(Words),
     /// The person's text was kept in the file at this path.
     KeptIn(String),
+    /// An undo or redo would put back the id, which another writer gave
+    /// these lines.
+    NowOn(String, Vec<Name>),
+}
+
+/// A command a hint gives: its verb, the tasks it names, an agent's guard
+/// of each number, and the words after. Only `ops::step::step_of` builds
+/// one, after asking `passing` (`tests/layering.rs` `KEPT`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Call {
+    verb: Verb,
+    names: Vec<Name>,
+    guards: Vec<String>,
+    after: After,
+}
+
+impl Call {
+    /// The call `step_of` chose.
+    pub(crate) const fn chosen(
+        verb: Verb,
+        names: Vec<Name>,
+        guards: Vec<String>,
+        after: After,
+    ) -> Self {
+        Self {
+            verb,
+            names,
+            guards,
+            after,
+        }
+    }
+
+    /// The command.
+    pub const fn verb(&self) -> Verb {
+        self.verb
+    }
+
+    /// The tasks it names.
+    pub fn names(&self) -> &[Name] {
+        &self.names
+    }
+
+    /// The tasks it names, for the report to place.
+    pub(crate) fn names_mut(&mut self) -> &mut [Name] {
+        &mut self.names
+    }
+
+    /// The `--expect` of each number it names, after the names.
+    pub fn guards(&self) -> &[String] {
+        &self.guards
+    }
+
+    /// The words after the names and guards.
+    pub const fn after(&self) -> After {
+        self.after
+    }
+
+    /// A call with no guards, for the tests.
+    #[cfg(any(test, feature = "fuzzing"))]
+    pub fn test(verb: Verb, names: Vec<Name>, after: After) -> Self {
+        Self {
+            verb,
+            names,
+            guards: Vec::new(),
+            after,
+        }
+    }
+
+    /// The parts a lie changes.
+    #[cfg(feature = "fuzzing")]
+    pub fn parts_mut(&mut self) -> (&mut Verb, &mut Vec<Name>, &mut After) {
+        (&mut self.verb, &mut self.names, &mut self.after)
+    }
+}
+
+/// How a hint names tasks by id in place of their numbers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ById {
+    /// Run the command by id, on the handle, with the text.
+    Use(Verb, String, String),
+    /// Run the call again with the id in place of its number: the id, the
+    /// command and the words after the number.
+    Call(String, String, Vec<String>),
+    /// The id to use for each handle: the id, then the handle.
+    Each(Vec<(String, String)>),
 }
 
 /// What words follow the tasks of a command a hint names.
@@ -415,6 +722,24 @@ pub enum Verb {
     Reopen,
     Del,
     Pri,
+    Id,
+    Restore,
+    Start,
+}
+
+impl Verb {
+    /// The command's name.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Do => "do",
+            Self::Reopen => "reopen",
+            Self::Del => "del",
+            Self::Pri => "pri",
+            Self::Id => "id",
+            Self::Restore => "restore",
+            Self::Start => "start",
+        }
+    }
 }
 
 /// A tag a message names: its key, empty for a project or a context, and
@@ -510,6 +835,9 @@ pub enum Screen {
     Closed(Shown),
     /// The archived task has no id for a `dep:`.
     NoId(Shown),
+    /// The archived task's id, not one lsty may write, finds no task for
+    /// a `dep:`.
+    IdFindsNone(Shown),
     /// Reopening would leave the tasks named empty; `true` when the press
     /// covers no other task.
     Emptied(Vec<Shown>, bool),
@@ -519,11 +847,15 @@ pub enum Screen {
     Opened(String),
     /// A setting was set, and saved to the path when it was.
     Set(String, Option<String>),
-    /// The twins of the task are not shown; the switch that shows them,
-    /// or none for `gc`.
-    Hidden(Option<Hidden>),
+    /// The twins of the task are not shown, or, when `true`, only another
+    /// twin is: the line acted on is not; the switch that shows it, or none
+    /// for `gc`.
+    Hidden(Option<Hidden>, bool),
     /// The key that gives the twin, so named, a new id.
     NewId(Shown),
+    /// The key that gives the task, so named, a new id: its own finds
+    /// none.
+    RenewId(Shown),
     /// A theme was chosen, and saved to the path when it was.
     Theme(String, Option<String>),
     /// The task stopped matching the view: it hides soon.

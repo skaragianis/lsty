@@ -1,7 +1,7 @@
 //! The message in the status line: what it says, its tone, and the count
 //! that lets a timer clear only the message it was set for.
 
-use lsty_core::errs::{Msg, Name, render_all};
+use lsty_core::errs::{Lsty, Msg, Name, render_all};
 
 use crate::messages::Tone;
 
@@ -59,7 +59,7 @@ impl Said {
     /// Puts up `said`, aimed at the tasks `selected`; none when it says
     /// nothing.
     pub(crate) fn put(&mut self, said: Vec<Msg>, selected: bool) {
-        let text = render_all(&said, shown, ":", selected);
+        let text = render_all(&said, shown, &Lsty::TUI, selected);
         let text = Some(String::from_utf8_lossy(&text).into_owned())
             .filter(|t| !t.is_empty());
         if text.is_some() && text != self.text {
@@ -83,6 +83,14 @@ impl Said {
         self.looks = true;
     }
 
+    /// Puts `said` in the place of the message it names anew, which still
+    /// asks to look again when it did.
+    pub(crate) fn rename(&mut self, said: Vec<Msg>, selected: bool) {
+        let looks = self.looks;
+        self.put(said, selected);
+        self.looks = looks;
+    }
+
     /// Puts `new` in the place of the first `n` messages.
     pub(crate) fn reword(&mut self, n: usize, mut new: Vec<Msg>) {
         new.extend(self.msgs.drain(n.min(self.msgs.len())..));
@@ -91,7 +99,7 @@ impl Said {
 
     /// Adds `note` to the message, or shows it alone.
     pub(crate) fn add(&mut self, note: impl Into<Msg>) {
-        let mut said = self.msgs.clone();
+        let mut said = std::mem::take(&mut self.msgs);
         said.push(note.into());
         self.put(said, self.selected);
     }

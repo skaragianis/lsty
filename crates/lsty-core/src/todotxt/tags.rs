@@ -307,6 +307,12 @@ impl Line {
         tags
     }
 
+    /// The values of the line's `dep:` tags in order, repeats included,
+    /// read without a copy.
+    pub fn deps(&self) -> impl Iterator<Item = &[u8]> {
+        self.tokens().filter(|t| t.is_tag(b"dep")).map(|t| t.value)
+    }
+
     /// The tags that do not count: every tag of a key of which only the
     /// first counts, after the first.
     pub fn repeats(&self) -> Vec<TokenView<'_>> {

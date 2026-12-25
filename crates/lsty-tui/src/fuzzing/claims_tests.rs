@@ -10,29 +10,41 @@ use lsty_core::{
     dates::Date,
     errs::{
         Back as Whose, Blocker, Clause as C, Count, Did, Fixed, Hint, Of as O,
-        Pass, Phrase, Screen, Shown, Source, Tasks, Token, Waits, Way,
+        Pass, Phrase, Screen, Shown, Source, Tasks, Token, Waits, Way, Words,
     },
 };
 
-use super::*;
+use super::{super::archived::claimed_by, *};
 use crate::{
     fuzzing::{
-        At, Link, Said, Same, Side, Tagged, line_named, named_places,
+        At, Link, Said, Same, Side, Tagged, archived_as, asked,
+        clip::{self, Clip, clip_after, unrelinked, unrestored},
+        finished::{finished, name_finished},
+        follows, line_named, named_places,
         said::{
             Blocked, Count as Counted, Then, tag,
             typed::{
                 archived_to, claim, done, file, first, fixed, id, line, of,
-                pri, read, row, tasks, token,
+                pri, read, row, task_words, tasks, token,
             },
         },
+        same::claim_cut,
         shown,
-        waits::{blocked_at, closes, loops_said},
+        waits::{blocked_at, loops_said},
     },
-    history::Again,
+    history::{Again, Pair},
     msg::Cmd,
     test_util::{Board, keys},
 };
 
+#[path = "archived_tests.rs"]
+mod archived;
+#[path = "counts_tests.rs"]
+mod counts;
+#[path = "gone_tests.rs"]
+mod gone;
+#[path = "refused_tests.rs"]
+mod refused;
 #[path = "retold_tests.rs"]
 mod retold;
 
@@ -50,22 +62,23 @@ fn press<'a>(rows: &'a Rows, seen: &'a [(usize, usize)]) -> Press<'a> {
         was: rows,
         listed: &NONE,
         closed: None,
+        over: &[],
         rows: seen,
         seen,
         aim: None,
         runs: None,
         colon: false,
-        ranged: false,
-        selected: false,
+        ranged: None,
         today: Date::parse("2026-09-30").unwrap(),
         name: "",
         files: [&NONE; 2],
-        moved: &[],
+        moved: [&[]; 2],
+        pairs: &[],
     }
 }
 
 /// The lines a key acted on, and whether it was an undo or a redo.
-type Acted<'a> = (&'a [(usize, usize)], Option<Action>);
+type Acted<'a> = (&'a [(usize, usize)], Option<Action>, &'a [Pair]);
 
 /// The note of a claim on line 0, as the check reads it against the files
 /// before and after the write: true of the lines it names, and of a task
@@ -74,11 +87,11 @@ fn says(
     side: &Side,
     (note, yours): (C, bool),
     files: (&Files, &Files),
-    (seen, way): Acted<'_>,
+    (seen, way, pairs): Acted<'_>,
 ) -> bool {
     let rows = HashMap::from([(1, (0, 0))]);
     let mut press = press(&rows, seen);
-    (press.listed, press.aim) = (files.0, way);
+    (press.listed, press.aim, press.pairs) = (files.0, way, pairs);
     let body = read([note]);
     let (Some(name), Kind::Claim { how, holder }) =
         (&body.clauses[0].name, &body.clauses[0].kind)
@@ -100,17 +113,25 @@ const WAS: Phrase = Phrase::Was;
 /// them.
 type Row = (Phrase, bool, &'static str, &'static str, bool);
 
-/// A note of a claim is true of the lines the write left: kept only
-/// when `started:` and the first `owner:` are, ended only when the line
-/// before held the claim and the line after does not.
-const ROWS: [Row; 20] = [
-    // is: still the claim
+/// A note of a claim is true of the lines the write left: given back only
+/// when the line before did not hold the claim and `started:` and the first
+/// `owner:` after do, ended only when the line before held the claim and the
+/// line after does not; a claim the write left is not said.
+const ROWS: [Row; 21] = [
+    // is: given back
+    (
+        IS,
+        false,
+        "H",
+        "H started:2026-09-29T0700Z owner:agent2",
+        true,
+    ),
     (
         IS,
         false,
         CLAIM,
         "H started:2026-09-29T0700Z owner:agent2",
-        true,
+        false,
     ),
     (IS, false, CLAIM, "H owner:agent2", false),
     (
@@ -194,7 +215,7 @@ fn a_note_of_a_claim_is_true_of_the_lines_it_names() {
     for (note, yours, before, after, want) in ROWS {
         let files = (&files(before), &files(after));
         let said = claim(row(1), note, false);
-        let got = says(&side, (said, yours), files, (&[(0, 0)], None));
+        let got = says(&side, (said, yours), files, (&[(0, 0)], None, &[]));
         assert_eq!(got, want, "{note:?} {yours}: {before} -> {after}");
     }
     // A note that names its task by its `id:` is read where each set of files
@@ -204,18 +225,23 @@ fn a_note_of_a_claim_is_true_of_the_lines_it_names() {
     let after = [b"B".to_vec(), done.as_bytes().to_vec()];
     let at = |seen| {
         let note = claim(id("g"), WAS, false);
-        says(&side, (note, false), (&before, &after), (seen, None))
+        says(&side, (note, false), (&before, &after), (seen, None, &[]))
     };
     assert!(at(&[(0, 0)]) && !at(&[(0, 1)]) && !at(&[]));
-    // An undo or a redo acted on a task whose line it wrote; a move, on
-    // none whose claim it names.
-    let redo = |after: &str, key| {
-        let files = (&files(CLAIM), &files(after));
+    archived::sent_notes(&side);
+    archived::archived_by_id();
+    // An undo or a redo acted on a task whose line it wrote, and says a
+    // claim only when it changed it; a move, on none whose claim it names.
+    let redo = |[before, after]: [&str; 2], key| {
+        let files = (&files(before), &files(after));
         let note = claim(row(1), IS, false);
-        says(&side, (note, false), files, (&[(0, 0)], Some(key)))
+        says(&side, (note, false), files, (&[(0, 0)], Some(key), &[]))
     };
-    assert!(redo(&format!("{CLAIM} +p"), Action::Redo));
-    assert!(!redo(CLAIM, Action::Redo) && !redo(CLAIM, Action::MoveTaskUp));
+    let tagged = format!("{CLAIM} +p");
+    assert!(redo(["G", &tagged], Action::Redo));
+    assert!(!redo([CLAIM, &tagged], Action::Redo));
+    assert!(!redo([CLAIM; 2], Action::Redo));
+    assert!(!redo([CLAIM; 2], Action::MoveTaskUp));
     // a reopened task says whose claim it is back to, by the line after
     let open = "H started:2026-09-29T0700Z";
     let yours = Some(Back::YoursAgain);
@@ -229,25 +255,31 @@ fn a_note_of_a_claim_is_true_of_the_lines_it_names() {
         ("", None),
         ("H started:2026-09-29T0700Z owner:a:b", yours),
     ];
-    for (line, want) in backs {
-        let held = Held::of(line.as_bytes());
-        assert_eq!(back_to(&held), want, "{line}");
+    // a line of done.txt is done, `x` or not
+    let done = [(1, "H started:2026-09-29T0700Z", None)];
+    let backs = backs.map(|(line, want)| (0, line, want));
+    for (file, line, want) in backs.into_iter().chain(done) {
+        let mut files = Files::default();
+        files[file] = line.into();
+        assert_eq!(back_to(&Held::at(&files, (file, 0))), want, "{line}");
     }
 }
 
-/// A task said reopened is the same one, open; an undo puts it back done.
+/// A task said reopened is the same one, open in todo.txt; an undo puts it
+/// back done.
 #[test]
 fn a_task_back_from_the_done_file_is_open() {
     let (done, twice) = ("x 2026-09-01 H", "x 2026-09-01 x H");
     let went = [
-        (false, done, "H", true),
-        (false, twice, "2026-09-01 x H", true),
-        (false, twice, "2026-09-01 x J", false),
-        (false, twice, twice, false),
-        (false, "H", "H", false),
-        (true, "H", done, true),
-        (true, twice, twice, false),
-        (true, "H", "H", false),
+        (false, (1, done), (0, "H"), true),
+        (false, (1, "H"), (0, "H"), true),
+        (false, (1, twice), (0, "2026-09-01 x H"), true),
+        (false, (1, twice), (0, "2026-09-01 x J"), false),
+        (false, (1, twice), (0, twice), false),
+        (false, (0, "H"), (0, "H"), false),
+        (true, (0, "H"), (1, done), true),
+        (true, (0, twice), (1, twice), false),
+        (true, (0, "H"), (0, "H"), false),
     ];
     for (undo, was, now, want) in went {
         let note = of(3, O::Reopened(Some(row(1)), None));
@@ -260,9 +292,14 @@ fn a_task_back_from_the_done_file_is_open() {
         let (from, to) = (Name::Row(3), Name::Row(1));
         assert_eq!((&m.from, &m.to), (&from, &to));
         assert!(!m.shifts(&from));
-        let (was, now) = (Some(was.as_bytes()), Some(now.as_bytes()));
-        let held =
-            crate::fuzzing::held_as(m.via == Via::Reopened, undo, was, now);
+        let [then, left] = [was, now].map(|(file, line): (usize, &str)| {
+            let mut files = NONE.clone();
+            files[file] = line.into();
+            files
+        });
+        let ends = [(&then, (was.0, 0)), (&left, (now.0, 0))];
+        let reopened = m.via == Via::Reopened;
+        let held = crate::fuzzing::held_as(reopened, undo, ends);
         assert_eq!(held, want, "{undo}: {was:?} -> {now:?}");
     }
 }
@@ -288,10 +325,11 @@ fn pastes_are_read() {
 
 /// A task given an id (`1 is id:b`) has its first `id:` replaced by it,
 /// or it appended; a line with no creation date may gain its done date,
-/// or else today's, in front. Nothing else of the line changes.
+/// or else today's, in front. Nothing else of the line changes. A
+/// dependent that followed it has the new id once.
 fn ids_are_given_as_put_id_gives_them() {
     let kind = |said| read([of(1, said)]).clauses.swap_remove(0).kind;
-    let (id, day) = (Tagged::Id("b".into()), "2026-10-01".to_owned());
+    let (id, day) = (Tagged::Id("b".into(), None), "2026-10-01".to_owned());
     assert_eq!(kind(O::IsId("b".into(), false)), tag(id, true, false));
     assert_eq!(
         kind(O::Due(day.parse().unwrap())),
@@ -314,8 +352,31 @@ fn ids_are_given_as_put_id_gives_them() {
         ("(B) A id:b", "(A) A", false),
     ];
     for (now, was, want) in given {
-        let same = Same::Id("b".into(), today);
+        let same = Same::Id("b".into(), None, today);
         assert_eq!(same.holds(now.as_bytes(), was.as_bytes()), want, "{now}");
+    }
+    // `1 is now id:b (was id:a)`: the id it replaced is `a`
+    for (was, want) in [("A id:a", true), ("A id:z", false), ("A", false)] {
+        let same = Same::Id("b".into(), Some("a".into()), today);
+        assert_eq!(same.holds(b"A id:b", was.as_bytes()), want, "{was}");
+    }
+    // `3 now waits for id:t001`: only its `dep:` tags differ, the new id
+    // once; a repeat the person typed stays. Unblocked, it lost some and
+    // gained none; relinked, it has more.
+    let once = ["F dep:x dep:x dep:t001", "F dep:t001 dep:t001", "F dep:x"];
+    let once = once.map(|now| follows(now.as_bytes(), "t001"));
+    assert_eq!(once, [true, false, false]);
+    for (same, now, want) in [
+        (&Same::Followed, "F dep:x dep:x dep:t001", true),
+        (&Same::Followed, "F dep:t001 +r", false),
+        (&Same::Unblocked, "F dep:u", true),
+        (&Same::Unblocked, "F dep:u dep:t", false),
+        (&Same::Unblocked, "F dep:v", false),
+        (&Same::Relinked, "F dep:t dep:u dep:t", true),
+        (&Same::Relinked, "F dep:u dep:t", false),
+    ] {
+        let was = b"F dep:t dep:u";
+        assert_eq!(same.holds(now.as_bytes(), was), want, "{now}");
     }
 }
 
@@ -324,26 +385,31 @@ fn ids_are_given_as_put_id_gives_them() {
 #[test]
 fn a_stopped_clause_names_the_claim_the_line_held() {
     for (was, holder, want) in CUTS {
-        let cut = claim_cut(holder, b"G", was.as_bytes());
+        let line = was.as_bytes();
+        let cut = claim_cut(b"G", line) && claimed_by(holder, line);
         assert_eq!(cut, want, "{holder:?}: {was}");
     }
     waits_name_their_tasks();
     // A stopped task named by its `id:` is the line that holds it, the todo
-    // file's first; an id two lines of a file hold names no task.
+    // file's first, whatever twins the done file has; an id two lines of
+    // the first file that holds it share names no task.
     let files = [
         b"A id:a\nB dep:a\nC id:c\nF id:f".to_vec(),
-        b"x D id:a\nx E id:e\nx F id:f\nx G id:f\nH\nI wontdo:true".to_vec(),
+        b"x D id:a\nx E id:e\nx F id:f\nx G id:f\nH\nI wontdo:true\n\
+          x J id:h\nx K id:h"
+            .to_vec(),
     ];
     let rows = HashMap::from([(1, (0, 0))]);
     let lines = [
         Name::Id("a".into()),
         Name::Id("c".into()),
         Name::Id("e".into()),
+        Name::Id("f".into()),
         Name::Row(1),
     ]
     .map(|n| line_named(&n, &rows, &files, ""));
-    assert_eq!(lines, [(0, 0), (0, 2), (1, 1), (0, 0)]);
-    let id = Name::Id("f".into());
+    assert_eq!(lines, [(0, 0), (0, 2), (1, 1), (0, 3), (0, 0)]);
+    let id = Name::Id("h".into());
     let twins = catch_unwind(|| line_named(&id, &rows, &files, ""));
     assert!(twins.is_err());
     pastes_are_read();
@@ -372,7 +438,7 @@ fn a_stopped_clause_names_the_claim_the_line_held() {
 fn a_refusal_names_a_done_task_the_list_showed() {
     let rows = HashMap::new();
     let mut side = Side::new(b"x D\nx E", 0);
-    let shown = closed(&side.model, None);
+    let shown = over(&side.model, None).0;
     assert_eq!(shown, Some(Shown::Row(1)));
     // `.` of a move repeats over one row, whatever count is typed.
     let again = Again::Task {
@@ -386,28 +452,60 @@ fn a_refusal_names_a_done_task_the_list_showed() {
         count(&side.model, Some(Action::Repeat)),
     );
     assert_eq!((typed, repeat), (2, 1));
-    assert!(closed(&side.model, None).is_none());
+    assert!(over(&side.model, None).0.is_none());
     // A move acts on the cursor task alone, whatever count is typed.
-    assert_eq!(closed(&side.model, Some(Action::MoveTaskUp)), shown);
-    assert_eq!(closed(&side.model, Some(Action::Repeat)), shown);
-    let closed = |name: Option<Shown>| {
-        let mut press = press(&rows, &[]);
-        press.closed = name;
-        press.said = read([C::Screen(Screen::Closed(Shown::Row(1)))]);
-        let held = || echoes_held(&press, &rows);
-        catch_unwind(AssertUnwindSafe(held)).is_ok()
-    };
-    assert!(closed(shown) && !closed(Some(Shown::Row(2))) && !closed(None));
-    // The refusal is of the range the `:` line ran with, a recalled one
-    // with no selection on too.
-    let refused = |ranged, selected| {
-        let mut press = press(&rows, &[]);
-        press.said = read([C::TakesNoTasks("sort".into())]);
-        (press.ranged, press.selected) = (ranged, selected);
-        let held = || echoes_held(&press, &rows);
-        catch_unwind(AssertUnwindSafe(held)).is_ok()
-    };
-    assert!(refused(true, false) && !refused(false, true));
+    assert_eq!(over(&side.model, Some(Action::MoveTaskUp)).0, shown);
+    assert_eq!(over(&side.model, Some(Action::Repeat)).0, shown);
+    refused::closed_lines(shown);
+    refused::unselectable(&rows);
+    refused::writes_nothing();
+    refused::starts_refused();
+    // Its `<CR>` counts by `do` when the command it types runs `do`.
+    for (typed, want) in [("do", true), ("Do", true), ("del ", false)] {
+        let mut side = Side::new(b"A\nB", 0);
+        keys(&mut side.model, &format!("V:{typed}"));
+        let runs = side.runs(asked(&side.model, "<CR>"));
+        assert_eq!(runs == Some(Command::Do), want, "{typed}");
+    }
+    done_is_read_off_the_file();
+}
+
+/// Each state a refusal says is read off the line and its file: a line of
+/// done.txt is a done task, `x` or not.
+fn done_is_read_off_the_file() {
+    let mut side = Side::new(b"D", 2);
+    std::fs::write(side.dir.path().join("done.txt"), " id:o").unwrap();
+    drop(crate::test_util::reload(&mut side.model));
+    keys(&mut side.model, "G");
+    assert!(over(&side.model, None).0.is_some());
+    // The rows of the lines that hold each state, of `x D`,
+    // `D started:…` and `D`, in todo.txt then done.txt.
+    let lines = ["x D", "D started:2026-09-29T0900Z", "D"];
+    for (is, holds) in [
+        (Is::Done, [true, false, false, false, false, false]),
+        (Is::Archived, [false, false, false, true, true, true]),
+    ] {
+        let read =
+            (0..6).map(|i| is_held(is, &Line::parse(lines[i % 3]), i > 2));
+        assert_eq!(read.collect::<Vec<_>>(), holds, "{is:?}");
+    }
+    // A value a note says was not kept is a tag of the line that lsty does
+    // not read: no date, or (not valid) no recurrence, one at least.
+    let line =
+        Line::parse(b"a due:soon due:2026-01-02 t:2026-01-01 rec:1w rec:x");
+    for (bad, why, holds) in [
+        (&["due:soon"][..], Unkept::Dates, true),
+        (&["due:soon"], Unkept::Valid, false),
+        (&["rec:x", "due:soon"], Unkept::Valid, true),
+        (&["rec:x", "due:soon"], Unkept::Dates, false),
+        (&["rec:1w"], Unkept::Valid, false),
+        (&["due:2026-01-02"], Unkept::Dates, false),
+        (&["t:2026-01-01"], Unkept::Dates, false),
+        (&["due:zzz"], Unkept::Dates, false),
+    ] {
+        let bad: Vec<_> = bad.iter().map(|b| b.as_bytes().to_vec()).collect();
+        assert_eq!(unkept_held(&line, &bad, why), holds, "{bad:?} {why:?}");
+    }
 }
 
 /// A press says only what it did: of the rows it names, of the copies of a
@@ -419,6 +517,29 @@ fn a_press_says_only_what_it_did() {
     lost_rows_are_read_against_the_list();
     finished_moves_leave_one_copy_of_each_id();
     a_prompt_a_move_and_a_yank_count_what_they_did();
+    counts::a_paste_counts_the_lines_it_moved();
+    counts::moved_tasks_count_by_their_text();
+}
+
+/// Another program rewrites a selected task and puts it back, with a line
+/// above it, before the list reads either: the list saw no task change, so
+/// the lit `gv` that selects them is true.
+#[test]
+fn a_task_put_back_before_the_list_reads_is_still_selected() {
+    let mut side = Side::new(b"A\nB\nC", 0);
+    let write = |side: &Side, todo: &str| {
+        std::fs::write(side.dir.path().join("todo.txt"), todo).unwrap();
+    };
+    for key in ["v", "j", "<Esc>"] {
+        side.checked(key, &[]);
+    }
+    write(&side, "A\nB r\nC\n");
+    side.checked("j", &[]);
+    assert!(!side.read());
+    write(&side, "Z\nA\nB\nC\n");
+    drop(crate::test_util::reload(&mut side.model));
+    side.checked("gv", &[]);
+    assert_eq!(side.model.selected_rows(), Some((1, 2)));
 }
 
 /// An undo (`Way::Undo`) or a redo saying `clauses`.
@@ -439,8 +560,16 @@ fn deleted(n: usize) -> C {
 type Seen = (Vec<C>, &'static [u8], &'static [(usize, usize)], bool);
 
 /// The todo file before a finish, the copies the done file held before and
-/// holds after, the lines acted on, and whether the finish holds.
-type Finish = (&'static [u8], usize, &'static [(usize, usize)], usize, bool);
+/// holds after, the lines acted on, the undo or redo it is, and whether the
+/// finish holds.
+type Finish = (
+    &'static [u8],
+    usize,
+    &'static [(usize, usize)],
+    usize,
+    Option<Action>,
+    bool,
+);
 
 /// A clause names its own row, and says whether it changed it, found it
 /// already so, or left it (`changed since`), besides the rows it moves to.
@@ -493,15 +622,19 @@ fn places_say_what_their_clause_does() {
 /// Each clause says what it does to the check of a press on the lines `seen`
 /// of a file that is `A\nB` now and was `before`: a row the key did not act
 /// on is refused when its clause says the key left the task as it was, and a
-/// row it changed is a line that changed; a key that wrote nothing changed or
-/// left none.
+/// row it changed is a line that changed, one it deleted a line gone; a key
+/// that wrote nothing changed or left none. A line is followed over the key
+/// by the press's map, never by its twins.
 fn places_hold_of_their_rows() {
     let (first, second, same) = (b"X\nB", b"A\nX", b"A\nB");
+    let gone = b"X\nA\nB";
     let already = || vec![of(1, O::Pass(Pass::AlreadyDone, None))];
     let edit = || vec![of(1, O::Line(b"zz".to_vec()))];
+    let by_line =
+        || vec![C::Of(line(1, false), O::Pass(Pass::AlreadyDone, None))];
     let deleted = || vec![fixed(1, Fixed::Deleted)];
     let since = fixed(1, Fixed::ChangedSince);
-    let rows: [Seen; 11] = [
+    let rows: [Seen; 14] = [
         (already(), second, &[(0, 1)], false),
         (already(), second, &[(0, 0)], true),
         (edit(), second, &[], false),
@@ -514,10 +647,16 @@ fn places_hold_of_their_rows() {
             &[(0, 1)],
             true,
         ),
-        (deleted(), first, &[(0, 1)], false),
-        (deleted(), first, &[(0, 0)], true),
-        (deleted(), first, &[], false),
+        (deleted(), gone, &[(0, 1)], false),
+        (deleted(), gone, &[(0, 0)], true),
+        (deleted(), first, &[(0, 0)], false),
+        (deleted(), gone, &[], false),
         (already(), same, &[], false),
+        // a twin of the line the key took out elsewhere left it as it was
+        (already(), b"A\nA\nB", &[(0, 0)], true),
+        // a clause naming a line by its number is read on the line before the
+        // key that is that line now: `A`, which a key on `X` left as it was
+        (by_line(), gone, &[(0, 0)], true),
     ];
     let mut side = Side::new(b"A\nB", 9);
     // A cut unlinked `Z` from `b`, and a write behind the list made it
@@ -526,7 +665,7 @@ fn places_hold_of_their_rows() {
         [b"B id:b\nZ dep:b\nX".to_vec(), vec![]],
         [b"Z\nX".to_vec(), vec![]],
     );
-    let step = (false, [1, 0], &[None, Some(0), Some(1)][..]);
+    let step = (false, ([1, 0], None), &[None, Some(0), Some(1)][..]);
     let clip =
         clip_after(side.clip.clone(), step, (&cut, &unlinked), (b"B id:b", 0));
     let was = shown(&side.model);
@@ -535,10 +674,11 @@ fn places_hold_of_their_rows() {
         side.clip = clip.clone();
         side.clip.behind(&before);
         let mut press = press(&was, seen);
-        let moved = rows_kept((&before, &side.files()));
-        (press.said, press.listed, press.moved) =
+        let moved = rows_kept((&before[0], &side.files()[0]));
+        (press.said, press.listed, press.moved[0]) =
             (read(said.clone()), &before, &moved);
-        let named = || side.named(&press, &before);
+        let (now, after) = (shown(&side.model), side.files());
+        let named = || side.named(&press, &now, [&before, &after]);
         let held = catch_unwind(AssertUnwindSafe(named)).is_ok();
         assert_eq!(held, holds, "{said:?} on {seen:?}");
     }
@@ -556,7 +696,7 @@ fn lost_rows_are_read_against_the_list() {
     let claimed = [gone(), vec![claim(row(1), Phrase::Was, false)]].concat();
     let lost: [Lost; 4] = [
         (gone(), vec![vec![], vec![1]], b"A\nB", b"A\nB", false),
-        (gone(), vec![vec![], vec![2]], b"A\nA\nB", b"A\nB", true),
+        (gone(), vec![vec![], vec![2]], b"A\nA\nB", b"A\nB", false),
         (gone(), vec![vec![], vec![1]], b"A +r\nB", b"B", false),
         (claimed, vec![vec![], vec![2]], b"A\nA\nB", b"A\nB", false),
     ];
@@ -569,7 +709,8 @@ fn lost_rows_are_read_against_the_list() {
         (press.said, press.rows) = (read(said), &[(0, 0)]);
         press.listed = &listed;
         let before = [before.to_vec(), listed[1].clone()];
-        let named = || side.named(&press, &before);
+        let (now, after) = (shown(&side.model), side.files());
+        let named = || side.named(&press, &now, [&before, &after]);
         let held = catch_unwind(AssertUnwindSafe(named)).is_ok();
         assert_eq!(held, holds, "{before:?} -> {after:?}");
     }
@@ -577,41 +718,75 @@ fn lost_rows_are_read_against_the_list() {
 
 /// A key that finishes an interrupted move writes, and leaves no more done
 /// lines with its id than it acted on, or than the done file held before,
-/// or one: the todo file before the key, the copies the done file held
-/// before and holds after, the lines acted on.
+/// or one; an undo or a redo gives the files back whatever ids they share,
+/// and writes too: the todo file before the key, the copies the done file
+/// held before and holds after, the lines acted on, the undo or redo.
 fn finished_moves_leave_one_copy_of_each_id() {
-    let side = Side::new(b"A", 9);
     let copies = |n: usize| b"x 2026-09-01 Kept id:o\n".repeat(n);
-    let rows: [Finish; 6] = [
-        (b"B", 2, &[], 2, true),
-        (b"A", 1, &[], 1, false),
-        (b"A", 0, &[], 2, false),
-        (b"A id:o\nB id:o", 0, &[(0, 0), (0, 1)], 2, true),
-        (b"A id:o\nB", 0, &[(0, 0), (0, 1)], 2, false),
-        (b"A", 0, &[], 1, true),
+    let rows: [Finish; 8] = [
+        (b"B", 2, &[], 2, None, true),
+        (b"A", 1, &[], 1, None, false),
+        (b"A", 1, &[], 1, Some(Action::Redo), false),
+        (b"A", 0, &[], 2, None, false),
+        (b"A", 0, &[], 2, Some(Action::Undo), true),
+        (b"A id:o\nB id:o", 0, &[(0, 0), (0, 1)], 2, None, true),
+        (b"A id:o\nB", 0, &[(0, 0), (0, 1)], 2, None, false),
+        (b"A", 0, &[], 1, None, true),
     ];
     let shown = HashMap::new();
-    for (todo, was, seen, now, holds) in rows {
+    for (todo, was, seen, now, aim, holds) in rows {
         let mut press = press(&shown, seen);
-        press.said = read([C::FinishedMove(id("o"))]);
-        std::fs::write(side.dir.path().join("done.txt"), copies(now)).unwrap();
+        press.aim = aim;
+        press.said = read([C::FinishedMove(line(1, true), b"o".to_vec())]);
         let before = [todo.to_vec(), copies(was)];
-        let finish = || side.finished(&press, &before);
+        let after = [b"A".to_vec(), copies(now)];
+        let finish = || finished(&press, [&before, &after]);
         let held = catch_unwind(AssertUnwindSafe(finish)).is_ok();
-        assert_eq!(held, holds, "{todo:?} {was} {seen:?} {now}");
+        assert_eq!(held, holds, "{todo:?} {was} {seen:?} {now} {aim:?}");
     }
+    finished_moves_are_named(&copies(1));
     // The copy a finish wrote over is archived; one of another id, or with
     // no finish said, is not.
     let done = |text: &[u8]| [Vec::new(), text.to_vec()];
-    let (copy, other) = (done(&copies(1)), done(b"x 2026-09-01 K id:p"));
-    let finish = read([C::FinishedMove(id("o"))]);
+    let other = [&copies(1)[..], b"x 2026-09-01 K id:p"].concat();
+    let (copy, both) = (done(&copies(1)), done(&other));
+    let finish = read([C::FinishedMove(line(1, true), b"o".to_vec())]);
     let all = |_: &Line| true;
     assert_eq!(archived([&copy, &copy], &finish, all), 1);
-    assert_eq!(archived([&other, &other], &finish, all), 0);
+    assert_eq!(archived([&both, &both], &finish, all), 1);
     assert_eq!(
         archived([&copy, &copy], &read([fixed(1, Fixed::Deleted)]), all),
         0
     );
+}
+
+/// A finished move is named by the line it names: the row of a step and
+/// the line its undo retells are one; an id names the one line that
+/// holds it. That line holds an id a line the key acted on holds, or the
+/// key is an undo or a redo.
+fn finished_moves_are_named(copies: &[u8]) {
+    let shown = HashMap::new();
+    let files = [b"Blocker id:b\nC id:c\n".to_vec(), copies.to_vec()];
+    let named = |n, rows: &Rows, aim| {
+        let mut press = press(rows, &[(0, 0), (1, 0)]);
+        (press.said, press.files) =
+            (read([C::FinishedMove(n, Vec::new())]), [&files; 2]);
+        press.aim = aim;
+        let name = || name_finished(&mut press, rows);
+        catch_unwind(AssertUnwindSafe(name)).ok()?;
+        Some(press.said.clauses.swap_remove(0).kind)
+    };
+    let rows = HashMap::from([(1, (0, 0)), (2, (0, 1))]);
+    let step = named(row(1), &rows, None);
+    assert_eq!(step, Some(Kind::Finished(Name::Line(1))));
+    assert_eq!(named(id("b"), &shown, None), step);
+    assert_eq!(named(line(1, false), &shown, None), step);
+    let done = Some(Kind::Finished(Name::Done(1)));
+    assert_eq!(named(id("o"), &shown, None), done);
+    assert_eq!(named(row(2), &rows, None), None);
+    assert_eq!(named(id("c"), &shown, None), None);
+    let undone = Some(Kind::Finished(Name::Line(2)));
+    assert_eq!(named(id("c"), &shown, Some(Action::Undo)), undone);
 }
 
 /// Each way a message says a task waits for others or not, read once.
@@ -624,11 +799,14 @@ fn waits_name_their_tasks() {
     let waits =
         |names, waits, had| Kind::Waits(names, Link::Waits { waits, had });
     let by = vec![
-        Blocker(row(1), b"A, b".to_vec()),
-        Blocker(row(3), b"C".to_vec()),
+        Blocker(row(1), task_words("A, b")),
+        Blocker(row(3), task_words("C")),
     ];
     let blocked = Blocked {
-        by: vec![(Name::Row(1), "A, b".into()), (Name::Row(3), "C".into())],
+        by: vec![
+            (Name::Row(1), task_words("A, b")),
+            (Name::Row(3), task_words("C")),
+        ],
         cycle: false,
         then: Some(Then::Finish(None)),
     };
@@ -665,10 +843,6 @@ fn waits_name_their_tasks() {
         let got = first(vec![of(2, said), tail.clone()]);
         assert_eq!(got, (Some(Name::Row(2)), kind));
     }
-    // a done line waits for nothing: a start of it is not refused
-    let at = |todo: &[u8]| blocked_at(&[todo.to_vec(), Vec::new()], (0, 0));
-    assert!(at(b"H dep:o\nO id:o"));
-    assert!(!at(b"x 2026-09-29 H dep:o\nO id:o"));
     let cycle = C::Cycle(typed(&[2, 1, 2]));
     let looped = C::Looped(vec![row(2), line(1, true), row(2)]);
     let path = vec![Name::Row(2), Name::Done(1), Name::Row(2)];
@@ -722,7 +896,8 @@ fn edits_say_their_row(files: &Files) {
     let echo = |said: Vec<C>, files: [&Files; 2]| {
         let mut press = press(&rows, &[]);
         (press.said, press.files) = (read(said), files);
-        let held = || echoes_held(&press, &rows);
+        press.listed = files[0];
+        let held = || echoes_held(&press, &rows, &Board::default());
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
     let edit = |said: C| echo(vec![said], [&before, files]);
@@ -730,14 +905,13 @@ fn edits_say_their_row(files: &Files) {
     let tag = |o: fn(Vec<u8>) -> O, t: &[u8]| of(1, o(t.to_vec()));
     let has = |o: fn(Token) -> O, t: &[u8]| of(1, o(token(t)));
     let pass = |name, why| C::Of(name, O::Pass(why, None));
-    let wontdo = |text: &[u8]| of(1, O::Done(true, text.to_vec()));
     // An echo says what the line of its task holds, and whether the key
     // made it so (`(A) A started:…` before, `A id:a` after; `x E id:e` on
     // both sides); a twin warning only tells; a key written twice is the
     // first of two on the line.
     let held = [
         line(b"A id:a"),
-        C::Of(id("e"), O::Done(false, b"E".to_vec())),
+        C::Of(id("e"), O::Done(false, task_words("E"))),
         pass(id("e"), Pass::AlreadyDone),
         fixed(1, Fixed::Stopped),
         has(O::Tagged, b"id:a"),
@@ -751,8 +925,8 @@ fn edits_say_their_row(files: &Files) {
         line(b"id:a"),
         line(b"B dep:a"),
         line(b"A"),
-        C::Of(id("e"), O::Done(false, b"zz".to_vec())),
-        C::Of(id("e"), O::Done(true, b"E".to_vec())),
+        C::Of(id("e"), O::Done(false, task_words("zz"))),
+        C::Of(id("e"), O::Done(true, task_words("E"))),
         of(1, O::Started(None)),
         pass(row(1), Pass::NotUnderway),
         tag(O::Untagged, b"id:a"),
@@ -769,17 +943,29 @@ fn edits_say_their_row(files: &Files) {
     ];
     assert!(held.into_iter().all(edit));
     assert!(!wrong.into_iter().any(edit));
-    // An archived echo says a done line the files did not have before.
-    let archived_wontdo = || vec![wontdo(b"E"), archived_to(None)];
-    let archived_done = || vec![done(1, "E"), archived_to(None)];
-    let fresh = [todo.to_vec(), b"x D id:a\nx F id:f".to_vec()];
-    let [was, now] = [[&fresh, files], [&before, files]];
-    assert!(!echo(archived_wontdo(), now));
-    assert!(echo(archived_done(), was) && !echo(archived_done(), now));
+    archived::echoes_say_the_line_before(echo);
     let twice = [b"A id:a id:b".to_vec(), files[1].clone()];
     let first = |t, was| echo(vec![first(t, was)], [&before, &twice]);
     assert!(first(b"id:a", None) && !first(b"id:b", None));
     assert!(first(b"id:a", Some(b"id:b")) && !first(b"id:a", Some(b"id:c")));
+    a_refused_paste_names_a_clipboard_line(&rows);
+}
+
+/// A line a refused paste would have added is named by its words: the
+/// line of the clipboard with them holds what it says.
+fn a_refused_paste_names_a_clipboard_line(rows: &Rows) {
+    let board = Board::default();
+    board.set("A id:a id:b\nX id:c");
+    let added = |words: &str| {
+        let mut press = press(rows, &[]);
+        let name =
+            lsty_core::errs::Name::on_screen(Shown::Words(words.into()));
+        let one = C::Hint(Hint::Words(Words::OneId));
+        press.said = read([C::Of(name, O::AlreadyHasId("a".into())), one]);
+        let held = || echoes_held(&press, rows, &board);
+        catch_unwind(AssertUnwindSafe(held)).is_ok()
+    };
+    assert!(added("A") && !added("X"));
 }
 
 /// A key counts the lines it changed and left, each in its state.
@@ -933,20 +1119,13 @@ fn a_clipboard_line_keeps_what_its_unlink_left() {
     let (changed, left) = ((Said::Changed, None), Said::Left);
     let (b, p) = ((left, Some("b")), (left, Some("p")));
     says(both, &[changed, b, changed, p, changed]);
-    // A cycle that kept a `dep:` out is one clause, its `;` and all.
-    let kept = vec![
-        C::Count(Count::Pasted(2, 2, 0)),
-        of(1, O::WouldCloseCycle("b".into())),
-        since(2),
-        C::Unrestored("p".into()),
-    ];
-    says(kept, &[changed, (Said::Already, None), p, changed]);
     // `already` holds of a line left as it was, `left` of one changed since.
     let held = |s, at| said_held(s, at, at) && !said_held(s, true, false);
     assert!(held(Said::Already, false) && held(Said::Left, true));
+    assert!(held(Said::Kept, false));
     let files = |todo: &[u8]| [todo.to_vec(), Vec::new()];
     let [was, gone] = [files(b"B id:b\nH dep:b\n"), files(b"\nH\n")];
-    let step = (false, [1, 0], &*rows_kept((&was, &gone)));
+    let step = (false, ([1, 0], None), &*rows_kept((&was[0], &gone[0])));
     let cut = clip_after(Clip::default(), step, (&was, &gone), (b"B id:b", 0));
     // A paste names the dependent on its line, as a write behind the list
     // left it.
@@ -965,7 +1144,7 @@ fn a_clipboard_line_keeps_what_its_unlink_left() {
     let other = |id| changed(&cut, id, b"\nH +r\n");
     assert!(!other(Some("p")) && !other(None));
     assert!(!outside(b"\nH\nH\n", &Clip::default()));
-    unlinks_are_read(&files);
+    gone::unlinks_are_read(&files);
     moves_are_kept(&cut, &files);
     changes_are_said();
 }
@@ -1003,38 +1182,48 @@ fn changes_are_said() {
     }
 }
 
+/// Each write: `+` a key, `u` an undo, `r` a redo, `U` and `R` the same
+/// refused, `b` a write behind the list, and the todo file read before it
+/// and written.
+type Write<'a> = (u8, [&'a [u8]; 2]);
+
+/// Whether the dependent of `cut` on the second line is changed since,
+/// after `writes`.
+fn changed_over(
+    cut: &Clip,
+    files: &impl Fn(&[u8]) -> Files,
+    writes: &[Write<'_>],
+) -> bool {
+    use crate::history::Way;
+    let (mut cut, mut stacks) = (cut.clone(), [1, 0]);
+    for (key, [read, wrote]) in writes.iter().map(|(w, f)| (w, f.map(files))) {
+        if *key == b'b' {
+            cut.behind(&wrote);
+            continue;
+        }
+        let [undo, redo] = stacks;
+        let way;
+        (stacks, way) = match key {
+            b'u' => ([undo - 1, redo + 1], Some(Way::Undo)),
+            b'r' => ([undo + 1, redo - 1], Some(Way::Redo)),
+            b'U' => ([undo - 1, redo], Some(Way::Undo)),
+            b'R' => ([undo, redo - 1], Some(Way::Redo)),
+            _ => ([undo + 1, 0], None),
+        };
+        let moved = rows_kept((&read[0], &wrote[0]));
+        for links in &mut cut.links {
+            links.follow(&moved, (&read, &wrote), (stacks, way));
+        }
+    }
+    cut.links.iter().any(|l| l.changed_since((0, 1)))
+}
+
 /// A dependent a write behind the list twinned stays changed since, even
 /// once the list's own keys gave it its words back; one only the list's
 /// keys changed and gave back does not, nor one whose old words a write
-/// behind the list twinned, nor one the list's own keys twinned. An undo
-/// or a redo gives the dependent its line at that step; one the list
-/// refused, which wrote nothing, drops the step it popped.
+/// behind the list twinned, nor one the list's own keys twinned.
 fn moves_are_kept(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
-    use crate::history::Way;
-    // Each write: `+` a key, `u` an undo, `r` a redo, `U` and `R` the same
-    // refused, and the todo file read before it and written.
-    type Write<'a> = (u8, [&'a [u8]; 2]);
-    let changed = |writes: &[Write<'_>]| {
-        let (mut cut, mut stacks) = (cut.clone(), [1, 0]);
-        for (key, [read, wrote]) in
-            writes.iter().map(|(w, f)| (w, f.map(files)))
-        {
-            let [undo, redo] = stacks;
-            let way;
-            (stacks, way) = match key {
-                b'u' => ([undo - 1, redo + 1], Some(Way::Undo)),
-                b'r' => ([undo + 1, redo - 1], Some(Way::Redo)),
-                b'U' => ([undo - 1, redo], Some(Way::Undo)),
-                b'R' => ([undo, redo - 1], Some(Way::Redo)),
-                _ => ([undo + 1, 0], None),
-            };
-            let moved = rows_kept((&read, &wrote));
-            for links in &mut cut.links {
-                links.follow(&moved, (&read, &wrote), (stacks, way));
-            }
-        }
-        cut.links.iter().any(|l| l.changed_since((0, 1)))
-    };
+    let changed = |writes: &[Write<'_>]| changed_over(cut, files, writes);
     let done: [&[u8]; 2] = [b"\nH\n", b"\nx H\n"];
     assert!(!changed(&[(b'+', done), (b'+', [b"\nx H\n", b"\nH\n"])]));
     let twinned: [&[u8]; 2] = [b"\nx H\nx H\n", b"\nH\nx H\n"];
@@ -1057,6 +1246,13 @@ fn moves_are_kept(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
     let idle = (b'+', [bad[1], bad[1]]);
     let left = changed(&[(b'+', [below[0], bad[0]]), (b'u', bad), idle]);
     assert_eq!([ours, moved, left], [true, false, false]);
+    steps_are_kept(&changed);
+}
+
+/// An undo or a redo gives the dependent its line at that step; one the
+/// list refused, which wrote nothing, drops the step it popped. An undo
+/// below the cut moves and changes it as a key does.
+fn steps_are_kept(changed: &impl Fn(&[Write<'_>]) -> bool) {
     let [a, b]: [&[u8]; 2] = [b"\n(A) H\n", b"\n(B) H\n"];
     let raised = [(b'+', [&b"\nH\n"[..], a]), (b'+', [a, b])];
     assert!(changed(&[raised[0], raised[1], (b'u', [b, a])]));
@@ -1069,51 +1265,26 @@ fn moves_are_kept(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
     let other = (b'+', [a, a]);
     let [raise_b, back_b] = [(b'+', [a, b]), (b'u', [b, a])];
     let undone = [(b'u', [a, a]), (b'R', [a, a]), (b'r', [a, b])];
-    let redone = [&[raised[0], other, raise_b, back_b][..], &undone].concat();
-    assert!(changed(&redone));
-}
-
-/// A line of the clipboard holds the dependents a write that took it out
-/// unlinked, until the clipboard changes, a paste, or a write that puts it
-/// back with its `dep:`.
-fn unlinks_are_read(files: &impl Fn(&[u8]) -> Files) {
-    let [was, gone] = [files(b"B id:b\nH dep:b"), files(b"H")];
-    let step = |cut, pasted, from: &Files, to: &Files, board: &[u8]| {
-        let moved = rows_kept((from, to));
-        clip_after(cut, (pasted, [1, 0], &moved), (from, to), (board, 0))
-    };
-    let held = |cut: &Clip| -> Vec<Vec<u8>> {
-        let since = cut.links.iter().flat_map(|l| &l.since);
-        since.map(|s| s.left.clone()).collect()
-    };
-    // The cut takes line 0 out: the dependent goes up a row.
-    let (cut, none) = ((false, [1, 0], &[None, Some(0)][..]), [b""; 0]);
-    let cut = clip_after(Clip::default(), cut, (&was, &gone), (b"B id:b", 0));
-    assert_eq!(held(&cut), [b"H"]);
-    // Not an edit, a line the clipboard lacks or one that stays.
-    let not = |to: &[u8], board| {
-        let cut = step(Clip::default(), false, &was, &files(to), board);
-        assert_eq!(held(&cut), none, "{to:?}");
-    };
-    not(b"H", b"C id:b");
-    not(b"B id:b\nH dep:b +r", b"B id:b");
-    not(b"B id:b\nH", b"B id:b");
-    // An edit keeps it; a second unlink keeps the first; a write that
-    // puts the line back with its `dep:`, a paste or a new clipboard
-    // ends it.
-    let edited = files(b"H +r");
-    let kept = step(cut.clone(), false, &gone, &edited, b"B id:b");
-    let again = files(b"B id:b\nH +r dep:b");
-    let again = step(kept.clone(), false, &again, &edited, b"B id:b");
-    assert!(held(&kept) == [b"H"] && held(&again) == [b"H"]);
-    let back = step(cut.clone(), false, &gone, &was, b"B id:b");
-    let pasted = step(cut.clone(), true, &gone, &gone, b"B id:b");
-    let same = (false, [1, 0], &*rows_kept((&gone, &gone)));
-    let yanked = clip_after(cut.clone(), same, (&gone, &gone), (b"H", 1));
-    for cut in [back, pasted, yanked] {
-        assert_eq!(held(&cut), none);
-    }
-    pastes_say_unrestored(&cut, files);
+    assert!(changed(
+        &[&[raised[0], other, raise_b, back_b][..], &undone].concat()
+    ));
+    // A write behind the list that types its words on the row of its line
+    // out leaves it out: the undo gives it back on the line it wrote.
+    let typed = [
+        (b'+', [h, b"\n\n"]),
+        (b'b', [h, h]),
+        (b'u', [h, b"\nH\nH\n"]),
+        (b'+', [b"\nH\nH\n", b"\nH +r\nH\n"]),
+    ];
+    assert!(!changed(&typed));
+    // Below the cut, and refused there: the redo takes the raise.
+    assert!(changed(&[(b'u', [h, b"\nH +r\n"])]));
+    assert!(changed(&[
+        raised[0],
+        (b'u', [a, h]),
+        (b'U', [h, h]),
+        (b'r', [h, a])
+    ]));
 }
 
 /// A paste says each dependent it did not put back by its id: one the
@@ -1127,46 +1298,121 @@ fn pastes_say_unrestored(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
     let told = [fixed(1, Fixed::ChangedSince), C::Unrestored("b".into())];
     assert_eq!(missing(&[], b"H"), 0);
     assert_eq!(missing(&[], b"H +r"), 1);
-    assert_eq!(missing(&[C::Unrestored("p".into())], b"H +r"), 1);
+    // an id the clipboard holds no dependent of is a lie
+    let p = [C::Unrestored("p".into())];
+    assert!(catch_unwind(AssertUnwindSafe(|| missing(&p, b"H +r"))).is_err());
     assert_eq!(missing(&told, b"H +r"), 0);
     assert_eq!(missing(&[C::DependentGone("b".into())], b"A"), 0);
-    let cycle = C::Of(id("h"), O::WouldCloseCycle("b".into()));
-    assert_eq!(missing(&[cycle], b"H +r"), 0);
-    kept_cycles_are_read(files);
+    // gone, it is said; waiting for the id again, it is not
+    assert_eq!(missing(&[], b" "), 1);
+    assert_eq!(missing(&[C::DependentGone("b".into())], b" "), 0);
+    assert_eq!(missing(&[], b"H +r dep:b"), 0);
+    gone::pastes_say_gone(cut, files);
+    pastes_relink(cut, files);
+    gone::pastes_link_to_tasks(cut, files);
+    loops_said_are_read(files);
 }
 
-/// A dependent a paste kept out as a cycle holds when a path of `dep:`
-/// leads from the id back to the dependent, done lines too, and the
-/// dependent has no `dep:` on it. A loop said holds when the key brought
+/// A paste puts each dependent it found as the cut left it back on an id it
+/// added, the line's own or its copy's, unless it says why not; every
+/// `dep:` it gives names an id a task holds, and it takes none off.
+fn pastes_relink(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
+    // what the paste says, the todo file before and after it, the ids owed
+    type Owed<'a> = (&'a [C], [&'a [u8]; 2], &'a str);
+    let short = |cut, said: &[C], [before, wrote]: [&[u8]; 2]| {
+        let [before, wrote] = [before, wrote].map(files);
+        let moved = gone::recorded(&before, &wrote);
+        let said = [&[C::Count(Count::Pasted(1, 1, 0))], said].concat();
+        let short = unrelinked(cut, &read(said), (&before, &wrote), &moved);
+        let short = short.iter().map(|id| String::from_utf8_lossy(id));
+        short.collect::<Vec<_>>().join(" ")
+    };
+    let copied: &[u8] = b"H\nB id:b";
+    let told = [C::Unrestored("b".into())];
+    // a write behind the list twinned the dependent, then took the twin
+    let mut twinned = cut.clone();
+    for write in [&b"H\nH"[..], b"H"] {
+        twinned.behind(&files(write));
+    }
+    let rows: [Owed<'_>; 9] = [
+        (&[], [b"H", b"H dep:b\nB id:b"], ""),
+        (&[], [copied, b"H dep:t1\nB id:b\nB id:t1"], ""),
+        // left on the copied id, or on one no task holds
+        (&[], [copied, b"H dep:b\nB id:b\nB id:t1"], "b"),
+        (&[], [copied, b"H dep:t9\nB id:b\nB id:t1"], "b t9"),
+        (&[], [b"H", b"H\nB id:b"], "b"),
+        // one no write behind the list may have moved, though told
+        (&told, [b"H", b"H\nB id:b"], "b"),
+        // changed since: nothing is owed
+        (&[], [b"H +r", b"H +r\nB id:b"], ""),
+        (&[], [b"H\nK dep:z", b"H dep:b\nK dep:z dep:b\nB id:b"], ""),
+        // a link the line had, made one on an id no task holds
+        (&[], [b"H\nK dep:z", b"H dep:b\nK dep:y\nB id:b"], "y z"),
+    ];
+    for (said, files, want) in rows {
+        let wrote = String::from_utf8_lossy(files[1]);
+        assert_eq!(short(cut, said, files), want, "{wrote}");
+    }
+    // one a write behind the list may not have kept, once told
+    for (said, want) in [(&told[..], ""), (&[], "b")] {
+        assert_eq!(short(&twinned, said, [b"H", b"H\nB id:b"]), want);
+    }
+    // an undo that gives it back on row 1 and turns the line it puts on
+    // row 0 to its text: it is owed on row 1 only
+    let blanked = gone::blanked(cut, files);
+    let swapped = [Some(1), Some(0)];
+    let back = (b" \nH x".as_slice(), b"H\nH".as_slice());
+    let twin = gone::given_back(&blanked, files, back, &swapped);
+    for (wrote, want) in
+        [(b"H\nH dep:b\nB id:b", ""), (b"H dep:b\nH\nB id:b", "b")]
+    {
+        assert_eq!(short(&twin, &[], [b"H\nH", wrote]), want);
+    }
+}
+
+/// A loop said holds when the key brought
 /// in a link of it: a `dep:` gained, a line reopened, or a link of an id
 /// that had a twin before.
-fn kept_cycles_are_read(files: &impl Fn(&[u8]) -> Files) {
-    let closes = |todo: &[u8]| {
-        let files = files(todo);
-        catch_unwind(|| closes(&files, (0, 0), "b", "")).is_ok()
-    };
-    assert!(closes(b"H id:h\nB id:b dep:c\nx C id:c dep:h"));
-    assert!(!closes(b"H id:h\nB id:b dep:c\nC id:c"));
-    assert!(!closes(b"H id:h dep:b\nB id:b dep:h"));
+fn loops_said_are_read(files: &impl Fn(&[u8]) -> Files) {
+    // before, after, the paths said, whether they are what the key says
+    type Said<'a> = (&'a [u8], &'a [u8], Vec<Vec<(usize, usize)>>, bool);
+    // a prerequisite in done.txt blocks none, `x` or not
+    let blocked =
+        |done: &[u8]| blocked_at(&[b"H dep:o".into(), done.into()], (0, 0));
+    assert!(!blocked(b" id:o"));
+    assert!(blocked_at(&files(b"H dep:o\nO id:o"), (0, 0)));
+    assert!(!blocked_at(&files(b"x 2026-09-29 H dep:o\nO id:o"), (0, 0)));
     let rows = HashMap::new();
-    let said = |before: &[u8], after: &[u8], path: Vec<(usize, usize)>| {
+    let said = |before: &[u8], after: &[u8], paths: &[Vec<(usize, usize)>]| {
         let [before, after] = [before, after].map(files);
         let mut press = press(&rows, &[]);
         press.files = [&before, &after];
-        let held = || loops_said(&press, &[path]);
+        let held = || loops_said(&press, paths);
         catch_unwind(AssertUnwindSafe(held)).is_ok()
     };
-    let ab = || vec![(0, 0), (0, 1), (0, 0)];
-    let looped = b"A id:a dep:b\nB id:b dep:a";
-    assert!(said(b"A id:a\nB id:b dep:a", looped, ab()));
-    assert!(said(b"A id:a dep:b\nx B id:b dep:a", looped, ab()));
-    assert!(said(b"A id:a dep:b\nB id:b dep:a\nB id:b", looped, ab()));
-    assert!(said(b"A id:a", b"A id:a dep:a", vec![(0, 0); 2]));
+    let ab = || vec![vec![(0, 0), (0, 1), (0, 0)]];
+    let looped: &[u8] = b"A id:a dep:b\nB id:b dep:a";
     // A twin the key brought back: the files tell neither from the other.
-    let twins = b"A id:a dep:a\nA id:a dep:a";
-    assert!(said(b"A id:a dep:a", twins, vec![(0, 0); 2]));
-    let stale = b"A id:a dep:b dep:c\nB id:b dep:a\nC id:c";
-    assert!(!said(looped, stale, ab()));
+    let twins: &[u8] = b"A id:a dep:a\nA id:a dep:a";
+    let stale: &[u8] = b"A id:a dep:b dep:c\nB id:b dep:a\nC id:c";
+    // A `dep:` on twins links to the first: an id typed on the dependent
+    // closes a loop through it, which the key says.
+    let twinned: &[u8] = b"A id:t dep:f\nB id:t\nX dep:t";
+    let typed: &[u8] = b"A id:t dep:f\nB id:t\nX dep:t id:f";
+    let rows: [Said<'_>; 8] = [
+        (b"A id:a\nB id:b dep:a", looped, ab(), true),
+        (b"A id:a dep:b\nx B id:b dep:a", looped, ab(), true),
+        (b"A id:a dep:b\nB id:b dep:a\nB id:b", looped, ab(), true),
+        (b"A id:a", b"A id:a dep:a", vec![vec![(0, 0); 2]], true),
+        (b"A id:a dep:a", twins, vec![vec![(0, 0); 2]], true),
+        (looped, stale, ab(), false),
+        (twinned, typed, vec![vec![(0, 0), (0, 2), (0, 0)]], true),
+        (twinned, typed, vec![], false),
+    ];
+    for (before, after, paths, want) in rows {
+        let got = said(before, after, &paths);
+        assert_eq!(got, want, "{}", String::from_utf8_lossy(after));
+    }
 }
 
 /// A prompt counts the lines it changed, left and moved, exactly (a line
@@ -1226,4 +1472,51 @@ fn a_prompt_a_move_and_a_yank_count_what_they_did() {
     let pasted = [b"A\nB\nA B".to_vec(), Vec::new()];
     press.files = [&pasted, &before];
     counts_held(&press, &board);
+}
+
+/// The todo files a step gives back, its undo found and wrote; the same of
+/// the done files; whether the undo made no id shared.
+type Shared = ([&'static [u8]; 3], [&'static [u8]; 3], bool);
+
+/// An undo or a redo over another writer's edit makes no id shared that the
+/// files its step gives back held on one line at most, in either file; a
+/// `dep:` given back, or an id shared before the step, is none.
+#[test]
+fn an_undo_makes_no_id_shared_its_step_held_once() {
+    let rows: [Shared; 6] = [
+        // the holder another writer copied, put back beside it
+        ([b"A id:q", b"B id:q", b"A id:q\nB id:q"], [b""; 3], false),
+        // into the done file, where the copy went
+        (
+            [b"A id:q", b"", b"A id:q"],
+            [b"", b"x B id:q", b"x B id:q"],
+            false,
+        ),
+        // shared before the step
+        (
+            [b"A id:q\nB id:q", b"B id:q", b"A id:q\nB id:q"],
+            [b""; 3],
+            true,
+        ),
+        // a `dep:` given back
+        (
+            [b"A id:q\nB dep:q", b"A id:q", b"A id:q\nB dep:q"],
+            [b""; 3],
+            true,
+        ),
+        // on one line still
+        ([b"A id:q", b"B", b"A id:q\nB"], [b""; 3], true),
+        // the copy was there when the undo found the files
+        (
+            [b"A id:q", b"A id:q\nB id:q", b"A id:q\nB id:q"],
+            [b""; 3],
+            true,
+        ),
+    ];
+    for (todo, done, holds) in rows {
+        let [back, now, wrote] =
+            [0, 1, 2].map(|i| [todo[i].to_vec(), done[i].to_vec()]);
+        let held = none_made_shared(&back, &now, &wrote);
+        assert_eq!(held, holds, "{todo:?} {done:?}");
+    }
 }

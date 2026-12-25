@@ -2,9 +2,9 @@
 
 use super::{
     Pass,
-    claim::{ClaimMode, check_task_claim, claim_phrase, held_by_other},
+    claim::{check_task_claim, claim_phrase, held_by_other},
     env::Env,
-    lifecycle::{ClaimOpts, refuse_blocked, start_hint, with_claim},
+    lifecycle::{ClaimOpts, refuse_blocked, with_claim},
     refs::Target,
     result::Outcome,
     run::run,
@@ -12,7 +12,7 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Of, Result},
+    errs::{After, Of, Result, Verb},
     list::{State, TaskId},
     todotxt::Line,
 };
@@ -52,9 +52,10 @@ fn start_task(
         State::Todo => {}
     }
     let human = env.actor.is_human();
-    refuse_blocked(tx, (id, task), start_hint(tx, id, human), human)?;
+    let start = || tx.step(task, Verb::Start, After::None);
+    refuse_blocked(tx, (id, task), start, human)?;
     let claimed = with_claim(&line, env);
-    tx.set(id, claimed.raw(), Path::Action);
+    tx.set_line(id, claimed, Path::Action);
     let by = Some(env.actor.name()).filter(|n| !n.is_empty());
     tx.did(name.of(Of::Started(by.map(str::to_owned))));
     Ok(())
@@ -78,10 +79,11 @@ fn restart_task(
     let holder = holder.to_vec();
     check_task_claim(snap, &env.actor, task, &name.typed, opts)?;
     let human = env.actor.is_human();
-    refuse_blocked(tx, (id, task), start_hint(tx, id, human), human)?;
+    let start = || tx.step(task, Verb::Start, After::None);
+    refuse_blocked(tx, (id, task), start, human)?;
     let claimed = with_claim(line, env);
-    tx.set(id, claimed.raw(), Path::Action);
-    let phrase = claim_phrase(env.actor.is_human(), ClaimMode::Ends);
+    tx.set_line(id, claimed, Path::Action);
+    let phrase = claim_phrase(&env.actor);
     let yours = env.actor.is_human();
     tx.note(name.of(Of::Claim(phrase, holder, yours, None)));
     tx.did_last();

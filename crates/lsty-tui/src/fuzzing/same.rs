@@ -1,37 +1,89 @@
 //! How a line a press wrote may differ from the line it was.
 
-use lsty_core::{dates::Date, todotxt::Line};
+use lsty_core::{
+    dates::Date,
+    todotxt::{Kind as Token, Line, TokenView, is_claim_key},
+};
 
-use super::{but_tags, claims::claim_cut};
+use super::{but_deps, but_tags};
 
 /// Whether a written line, now and before, differs only as the press says.
 #[derive(Clone)]
 pub(super) enum Same {
-    /// Only its tags of this key differ: `dep` for a dependent unblocked or
-    /// relinked.
-    But(&'static [u8]),
-    /// It was given this id on this day (see `given_id`).
-    Id(String, Date),
-    /// It is its line before without its claim tags, and its clause names
-    /// the owner of that line (see `claim_cut`): a dependent stopped.
-    Cut(Option<String>),
+    /// Only its `dep:` tags differ: it lost one or more and gained none
+    /// (core `cascade.rs`, which cuts the `dep:` of a lost id).
+    Unblocked,
+    /// Only its `dep:` tags differ, and it has more of them: a paste put back
+    /// the ones a cut took (core `relink.rs`).
+    Relinked,
+    /// Only its `dep:` tags differ: a `dep:` followed a renewed task to its
+    /// new id ([`follows`]).
+    Followed,
+    /// It was given this id, in place of the one it says if it does, on
+    /// this day (see `given_id`).
+    Id(String, Option<String>, Date),
+    /// It is its line before without its claim tags (see `claim_cut`): a
+    /// dependent stopped.
+    Cut,
 }
 
 impl Same {
     pub(super) fn holds(&self, now: &[u8], was: &[u8]) -> bool {
         match self {
-            Self::But(key) => {
-                let but = |l| but_tags(l, |t| t.is_tag(key));
-                but(now) == but(was)
+            Self::Unblocked | Self::Relinked | Self::Followed
+                if but_deps(now) != but_deps(was) =>
+            {
+                false
             }
-            Self::Cut(holder) => claim_cut(holder.as_deref(), now, was),
-            Self::Id(id, today) => given_id(now, was, id, *today),
+            Self::Unblocked => {
+                let (now, was) = (Line::parse(now), Line::parse(was));
+                let was: Vec<_> = was.deps().collect();
+                now.deps().count() < was.len()
+                    && now.deps().all(|d| was.contains(&d))
+            }
+            Self::Relinked => {
+                Line::parse(now).deps().count()
+                    > Line::parse(was).deps().count()
+            }
+            Self::Followed => true,
+            Self::Cut => claim_cut(now, was),
+            Self::Id(id, old, today) => {
+                given_id(now, was, id, *today)
+                    && old
+                        .as_ref()
+                        .is_none_or(|old| first_id(was).as_ref() == Some(old))
+            }
         }
     }
 }
 
+/// Whether the line `now` waits for the id `id` once, as a dependent that
+/// followed a renewed task to it does: a `dep:` followed to a new id that
+/// the line named already is dropped (no line here starts with one that
+/// holds its text off a stamp, which stays). It holds of a line the key
+/// wrote as well, whose words no [`Same`] reads.
+pub(super) fn follows(now: &[u8], id: &str) -> bool {
+    let line = Line::parse(now);
+    line.deps().filter(|d| *d == id.as_bytes()).count() == 1
+}
+
+/// A dependent stopped that the key did not act on is its line before
+/// without its claim tags.
+pub(super) fn claim_cut(now: &[u8], was: &[u8]) -> bool {
+    let claim =
+        |t: &TokenView<'_>| t.kind == Token::Tag && is_claim_key(t.key);
+    now.split(|b| *b == b' ').collect::<Vec<_>>() == but_tags(was, claim)
+}
+
 /// A line a press says it wrote, with how it may differ.
 pub(super) type Written = ((usize, usize), Same);
+
+/// The value of the first `id:` tag of `line`, if it has one.
+fn first_id(line: &[u8]) -> Option<String> {
+    let line = Line::parse(line);
+    let id = line.tokens().find(|t| t.is_tag(b"id"))?;
+    Some(String::from_utf8_lossy(id.value).into_owned())
+}
 
 /// Whether `now` is `was` given the id `id` on `today`: its first `id:`
 /// tag replaced by one of `id`, or that appended when it has none. A line

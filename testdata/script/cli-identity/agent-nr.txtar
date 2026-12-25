@@ -11,4 +11,4 @@ Add CLI ls +spec02 id:k3f9
 Write docs
 -- stderr.want --
 lsty: agents name tasks by id
-hint: use id: — lsty id 1 --expect 'Call client'
+hint: use id: — lsty --no-config id 1 --expect 'Call client'

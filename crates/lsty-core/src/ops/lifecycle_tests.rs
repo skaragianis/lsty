@@ -140,11 +140,20 @@ const CASES_A: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "a finish keeps another's owner: that is the only word",
+        name: "a claimed line of tags is named without its claim",
+        todo: "+proj started:2026-09-29T0800Z owner:a1 id:k\n",
+        ops: &[Op::Do],
+        want: "x 2026-09-29 +proj started:2026-09-29T0800Z ended:2026-09-29T0900Z id:k\n",
+        msgs: &["1 done: +proj id:k", "1 was claimed by a1"],
+        state: Some(State::Done),
+        ..BASE
+    },
+    Case {
+        name: "a finish keeps another's owner: a line of tags is named by them",
         todo: "owner:bob\n",
         ops: &[Op::Do],
         want: "x 2026-09-29 owner:bob\n",
-        msgs: &["1 done: "],
+        msgs: &["1 done: owner:bob"],
         state: Some(State::Done),
         ..BASE
     },
@@ -165,6 +174,57 @@ const CASES_A: &[Case] = &[
         msgs: &["1 is not underway"],
         state: Some(State::Todo),
         no_op: true,
+        ..BASE
+    },
+    Case {
+        name: "a finish drops another's owner: before a date and a space",
+        todo: "owner:bob 2026-09-01 \n",
+        ops: &[Op::Do],
+        want: "x 2026-09-29 2026-09-29 2026-09-01 \n",
+        msgs: &["1 done: 2026-09-01"],
+        state: Some(State::Done),
+        ..BASE
+    },
+    Case {
+        name: "a start that dates a date word keeps the space after it",
+        todo: "owner:bob 2026-09-01 \n",
+        ops: &[Op::Start],
+        want: "2026-09-29 2026-09-01  started:2026-09-29T0900Z\n",
+        msgs: &["1 started"],
+        state: Some(State::Doing),
+        ..BASE
+    },
+    Case {
+        name: "a reopen gives a lone x no date",
+        todo: "x 2026-09-28 x wontdo:true\n",
+        ops: &[Op::Reopen],
+        want: "x\n",
+        msgs: &["1 reopened"],
+        ..BASE
+    },
+    Case {
+        name: "a reopen gives a lone (A) no date",
+        todo: "x 2026-09-28 (A) wontdo:true\n",
+        ops: &[Op::Reopen],
+        want: "(A)\n",
+        msgs: &["1 reopened"],
+        ..BASE
+    },
+    Case {
+        name: "a reopen of a task without text leaves no blank line",
+        todo: "x 2026-09-28  \n",
+        ops: &[Op::Reopen],
+        want: "2026-09-29  \n",
+        msgs: &["1 reopened"],
+        ..BASE
+    },
+    Case {
+        name: "a finish gives a date word that a tab follows no date",
+        todo: "(A) owner:me 2026-09-01 pri:B\t+p\n",
+        ops: &[Op::Do],
+        want: "x 2026-09-29 2026-09-01\t+p pri:A\n",
+        msgs: &["1 done: 2026-09-01"],
+        state: Some(State::Done),
         ..BASE
     },
     Case {
@@ -274,7 +334,7 @@ const CASES_B: &[Case] = &[
         refs: "2",
         ops: &[Op::DoIgnoring],
         want: "A id:a\nx 2026-09-29 B dep:a\n",
-        msgs: &["2 done: B", "2 was blocked by 1"],
+        msgs: &["2 done: B"],
         state: Some(State::Done),
         ..BASE
     },
@@ -578,6 +638,16 @@ const ERRORS: &[ErrRow] = &[
         "",
     ),
     (
+        "start blocked by a line of tags, named by them",
+        "+proj started:2026-09-29T0800Z id:k\nB dep:k\n",
+        "2",
+        Op::Start,
+        Code::Blocked,
+        "task 2 is blocked by 1 (+proj id:k)",
+        "finish what it waits for first",
+        "",
+    ),
+    (
         "start of another's claim on a blocked task",
         "A id:a\nB dep:a started:2026-09-29T0800Z owner:agent2\n",
         "2",
@@ -698,17 +768,19 @@ fn blocked_error_names_the_blockers() {
     assert_eq!(blockers[0].id.as_deref(), Some("a"));
     assert_eq!(blockers[0].source, Source::Todo);
     // An agent reads each blocker by the id that finds that very task (the
-    // todo line before its done copy) and that lsty takes, else by its line.
+    // todo line before its done copies) and that lsty takes, else by its
+    // line.
     let mine = "started:2026-09-29T0800Z owner:agent1";
     let copy = "x 2026-09-28 A id:a\n";
     let twins = copy.repeat(2);
     let claimed = format!("A id:a\nB id:w dep:a {mine}\n");
-    let rows: [(&[u8], _, _, _); 7] = [
+    let rows: [(&[u8], _, _, _); 8] = [
         (b"A id:a\nB id:w dep:a\n", None, Op::Start, "id:a"),
         (b"A id:a\nB id:w dep:a\n", Some(copy), Op::Start, "id:a"),
         (claimed.as_bytes(), None, Op::Do, "id:a"),
         (b"A id:a\nB id:w dep:a\nA id:a\n", None, Op::Start, "1"),
-        (b"A id:a\nB id:w dep:a\n", Some(&twins), Op::Start, "1"),
+        (b"A id:a\nB id:w dep:a\n", Some(&twins), Op::Start, "id:a"),
+        (b"A id:old/key\nB id:w dep:old/key\n", None, Op::Start, "1"),
         (b"A id:a+b\nB id:w dep:a+b\n", None, Op::Start, "1"),
         (b"A id:a\xff\nB id:w dep:a\xff\n", None, Op::Start, "1"),
     ];
@@ -718,16 +790,15 @@ fn blocked_error_names_the_blockers() {
         env.actor = Actor::named("agent1").expect("actor");
         let err = apply(&env, op, "id:w").expect_err(name);
         let want = format!("task w is blocked by {name} (A)");
-        assert_eq!(parts(&err).1, want, "{}", todo.escape_ascii());
+        let todo = todo.escape_ascii();
+        assert_eq!(parts(&err).1, want, "{todo}");
+        // Its reference carries that id too, and no id that misses it.
+        let Some(Field::Refs(blockers)) = err.field("blockers") else {
+            panic!("no blockers");
+        };
+        let id = name.strip_prefix("id:");
+        assert_eq!(blockers[0].id.as_deref(), id, "{todo}");
     }
-    // Its note when it goes ahead names them the same way.
-    let dir = folder(format!("A id:a\nB id:w dep:a {mine}\n"), None);
-    let mut env = dir.env();
-    env.actor = Actor::named("agent1").expect("actor");
-    let out = apply(&env, Op::DoIgnoring, "id:w").expect("ignoring");
-    let notes = out.messages().into_iter().map(String::from_utf8);
-    let notes: Vec<_> = notes.map(Result::unwrap).collect();
-    assert!(notes.contains(&"w was blocked by id:a".into()), "{notes:?}");
 }
 
 #[test]

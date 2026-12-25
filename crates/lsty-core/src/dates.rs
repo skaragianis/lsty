@@ -10,6 +10,8 @@ mod duration;
 mod fuzzy;
 
 pub use clock::Clock;
+#[cfg(test)]
+pub(crate) use clock::FORMATTED;
 pub use date::Date;
 pub use duration::{format_elapsed, parse_duration};
 pub(crate) use fuzzy::{Fuzzy, resolve};

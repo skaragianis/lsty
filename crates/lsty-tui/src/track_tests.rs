@@ -40,12 +40,8 @@ const TODO_ROWS: [Row; 12] = [
 #[test]
 fn a_todo_line_goes_where_it_went() {
     for (old, new, before, after) in TODO_ROWS {
-        let map = Remap::new(
-            &snapshot(old, "", NOW),
-            &snapshot(new, "", NOW),
-            None,
-            &[],
-        );
+        let map =
+            Remap::new(&snapshot(old, "", NOW), &snapshot(new, "", NOW), None);
         assert_eq!(
             map.place(at(Source::Todo, before)),
             at(Source::Todo, after),
@@ -58,7 +54,7 @@ fn a_todo_line_goes_where_it_went() {
 fn the_two_files_are_followed_apart() {
     let old = snapshot("A\nB\n", "x C\nx D\n", NOW);
     let new = snapshot("B\n", "x D\n", NOW);
-    let map = Remap::new(&old, &new, None, &[]);
+    let map = Remap::new(&old, &new, None);
     assert_eq!(map.place(at(Source::Todo, 2)), at(Source::Todo, 1));
     assert_eq!(map.place(at(Source::Done, 2)), at(Source::Done, 1));
     assert_eq!(map.place(at(Source::Done, 1)), at(Source::Done, 1));
@@ -181,7 +177,7 @@ fn a_task_is_paired_after_an_outside_edit() {
     for (old, old_done, new, new_done, before, went) in PAIRING {
         let (old_snap, new_snap) =
             (snapshot(old, old_done, NOW), snapshot(new, new_done, NOW));
-        let moves = Moves::new(&old_snap, &new_snap, None, &[]);
+        let moves = Moves::new(&old_snap, &new_snap, None);
         let place = at(Source::Todo, before);
         let name = format!("{old:?} to {new:?}, line {before}");
         let to = match went {
@@ -196,7 +192,7 @@ fn a_task_is_paired_after_an_outside_edit() {
     }
     // The other file does not change a line of this one.
     let snap = snapshot("A\nB\n", "x C\n", NOW);
-    let moves = Moves::new(&snap, &snap, None, &[]);
+    let moves = Moves::new(&snap, &snap, None);
     assert_eq!(moves.follow(at(Source::Todo, 2)), Some(at(Source::Todo, 2)));
 }
 
@@ -216,6 +212,7 @@ fn change(
         nr_before: before.and_then(Nr::new),
         nr_after: after.and_then(Nr::new),
         own: true,
+        over: false,
     }
 }
 
@@ -243,15 +240,10 @@ fn a_moved_line_is_followed_by_its_number() {
         &snapshot(old, "", NOW),
         &snapshot(new, "", NOW),
         Some(&rec),
-        &[],
     );
     assert_eq!(map.place(at(Source::Todo, 1)), at(Source::Todo, 3));
-    let plain = Remap::new(
-        &snapshot(old, "", NOW),
-        &snapshot(new, "", NOW),
-        None,
-        &[],
-    );
+    let plain =
+        Remap::new(&snapshot(old, "", NOW), &snapshot(new, "", NOW), None);
     assert_ne!(plain.place(at(Source::Todo, 1)), at(Source::Todo, 3));
 }
 
@@ -267,7 +259,6 @@ fn a_line_the_operation_blanked_or_removed_is_gone() {
         &snapshot(old, "", NOW),
         &snapshot(new, "", NOW),
         Some(&rec),
-        &[],
     );
     assert_eq!(map.track(at(Source::Todo, 1)), Some(at(Source::Todo, 1)));
     assert_eq!(map.track(at(Source::Todo, 2)), None);
@@ -279,7 +270,6 @@ fn a_line_the_operation_blanked_or_removed_is_gone() {
         &snapshot(old, "", NOW),
         &snapshot(new, "", NOW),
         Some(&rec),
-        &[],
     );
     assert_eq!(map.track(at(Source::Todo, 2)), None);
     assert_eq!(map.track(at(Source::Todo, 3)), Some(at(Source::Todo, 2)));
@@ -293,37 +283,64 @@ fn a_changed_line_is_tracked_only_while_it_stands_alone() {
         &snapshot("A\nB\nC\n", "", NOW),
         &snapshot("A\nB2\nC\n", "", NOW),
         None,
-        &[],
     );
     assert_eq!(map.track(at(Source::Todo, 2)), Some(at(Source::Todo, 2)));
     assert_eq!(map.track(at(Source::Todo, 4)), None);
 }
 
-/// Where lines 1 to 4 of the todo file go through a move, with `follow`
-/// the lines followed.
-fn through_move(follow: &[Place]) -> Vec<Place> {
-    let (old, new) = ("A\nX\nX\nB\n", "A\nX\nB\nX\n");
-    let rec =
-        record(old, new, vec![change(ChangeKind::Moved, Some(2), Some(4))]);
-    let map = Remap::new(
-        &snapshot(old, "", NOW),
-        &snapshot(new, "", NOW),
-        Some(&rec),
-        follow,
-    );
-    (1..=4).map(|n| map.place(at(Source::Todo, n))).collect()
-}
+/// The todo file before and after a write, the lines it moved (from, to)
+/// or blanked, and where each line went: `0` for none.
+type Written = (
+    &'static str,
+    &'static str,
+    &'static [(u32, u32)],
+    &'static [u32],
+);
 
+const WRITTEN: &[Written] = &[
+    // a move past a twin: the twin takes the place the moved line left
+    ("A\nX\nX\nB\n", "A\nX\nB\nX\n", &[(2, 4)], &[1, 4, 2, 3]),
+    // twins blanked on both sides, above, below, and two of three
+    (
+        "A\nB\nB\nB\nC\n",
+        "A\n\nB\n\nC\n",
+        &[(2, 0), (4, 0)],
+        &[1, 0, 3, 0, 5],
+    ),
+    ("A\nB\nB\nC\n", "A\n\nB\nC\n", &[(2, 0)], &[1, 0, 3, 4]),
+    ("A\nB\nB\nC\n", "A\nB\n\nC\n", &[(3, 0)], &[1, 2, 0, 4]),
+    (
+        "B\nB\nB\nB\nB\n",
+        "B\n\nB\n\nB\n",
+        &[(2, 0), (4, 0)],
+        &[1, 0, 3, 0, 5],
+    ),
+];
+
+/// Every line a write kept is followed exactly, twinned or not: a moved or
+/// blanked twin takes no other line's place.
 #[test]
-fn a_followed_twin_is_paired_by_the_full_diff() {
-    let nrs =
-        |at: Vec<Place>| at.iter().map(|p| p.nr.get()).collect::<Vec<_>>();
-    // Lines of unique text go the same way by either diff, and following
-    // one keeps the quick diff: the twin pairs with the one that stayed.
-    assert_eq!(nrs(through_move(&[at(Source::Todo, 1)])), [1, 4, 2, 3]);
-    assert_eq!(nrs(through_move(&[])), [1, 4, 2, 3]);
-    // Following the twin pairs it as the full diff does.
-    assert_eq!(nrs(through_move(&[at(Source::Todo, 3)]))[2], 4);
-    // A recorded line is followed exactly, so its twin does not count.
-    assert_eq!(nrs(through_move(&[at(Source::Todo, 2)])), [1, 4, 2, 3]);
+fn a_written_twin_is_followed_exactly() {
+    for &(old, new, wrote, want) in WRITTEN {
+        let changes = wrote
+            .iter()
+            .map(|&(from, to)| match to {
+                0 => change(ChangeKind::Blanked, Some(from), Some(from)),
+                _ => change(ChangeKind::Moved, Some(from), Some(to)),
+            })
+            .collect();
+        let rec = record(old, new, changes);
+        let map = Remap::new(
+            &snapshot(old, "", NOW),
+            &snapshot(new, "", NOW),
+            Some(&rec),
+        );
+        let went: Vec<u32> = (1..=want.len())
+            .map(|n| {
+                let nr = u32::try_from(n).unwrap_or_default();
+                map.track(at(Source::Todo, nr)).map_or(0, |p| p.nr.get())
+            })
+            .collect();
+        assert_eq!(went, want, "{old:?} to {new:?}");
+    }
 }

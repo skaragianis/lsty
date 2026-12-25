@@ -9,6 +9,8 @@ use crate::{
     list::State,
 };
 
+mod stamped_tests;
+
 /// One call of an operation.
 #[derive(Clone, Copy)]
 enum Op {
@@ -97,6 +99,14 @@ const PRI_TAG: Want =
 const NO_LETTER: Want =
     Want::Refused(IV, "priority zz is not a letter from A to Z", "");
 const NO_DEP: Want = Want::Refused(Code::NoTask, "no task id:nope", "");
+const STAMP_HINT: &str =
+    "the text would start with a stamp-like word; reword it first";
+const STAMP_1: Want =
+    Want::Refused(WS, "1: a text edit can't change a stamp", STAMP_HINT);
+const STAMP_2: Want =
+    Want::Refused(WS, "2: a text edit can't change a stamp", STAMP_HINT);
+const STOP_1: Want =
+    Want::Refused(WS, "1: a text edit can't change a claim", "use lsty stop");
 
 const APPEND: &[Case] = &[
     (
@@ -296,19 +306,6 @@ const APPEND: &[Case] = &[
         ],
     ),
     (
-        "date-like text on a dated task",
-        "(A) 2026-09-20 Call\n",
-        "",
-        &[(
-            "1",
-            Op::Prepend("2026-01-01 note"),
-            Want::Done(
-                "(A) 2026-09-20 2026-01-01 note Call\n",
-                &["1 (A) 2026-09-20 2026-01-01 note Call"],
-            ),
-        )],
-    ),
-    (
         "date-like text on priority-only lines",
         "(A) Call\n(B)\n",
         "agent1",
@@ -336,6 +333,7 @@ const APPEND: &[Case] = &[
         "x 2026-09-28 Fix\nx Fix\n",
         "",
         &[
+            ("2", Op::Prepend("2026-01-02 2026-01-03 New"), STAMP_2),
             (
                 "1",
                 Op::Prepend("2026-01-01 note"),
@@ -496,10 +494,7 @@ const REPLACE: &[Case] = &[
             Op::Replace("Ring"),
             Want::Done(
                 "Ring started:2026-09-29T0800Z owner:agent1 id:k3f9\n",
-                &[
-                    "1 Ring started:2026-09-29T0800Z owner:agent1 id:k3f9",
-                    "1 is claimed by agent1",
-                ],
+                &["1 Ring started:2026-09-29T0800Z owner:agent1 id:k3f9"],
             ),
         )],
     ),
@@ -514,7 +509,6 @@ const REPLACE: &[Case] = &[
                 "Ring rec:2w dep:a started:2026-09-29T0800Z owner:agent1 id:k3f9\n",
                 &[
                     "1 Ring rec:2w dep:a started:2026-09-29T0800Z owner:agent1 id:k3f9",
-                    "1 is claimed by agent1",
                 ],
             ),
         )],
@@ -528,10 +522,7 @@ const REPLACE: &[Case] = &[
             Op::Replace("Ring id:k3f9 now"),
             Want::Done(
                 "Ring id:k3f9 now started:2026-09-29T0800Z owner:agent1\n",
-                &[
-                    "1 Ring id:k3f9 now started:2026-09-29T0800Z owner:agent1",
-                    "1 is claimed by agent1",
-                ],
+                &["1 Ring id:k3f9 now started:2026-09-29T0800Z owner:agent1"],
             ),
         )],
     ),
@@ -645,15 +636,7 @@ const REPLACE: &[Case] = &[
         "replace changing the owner refused",
         "Call started:2026-09-29T0800Z owner:agent1\n",
         "agent1",
-        &[(
-            "1",
-            Op::Replace("Ring owner:agent2"),
-            Want::Refused(
-                WS,
-                "1: a text edit can't change a claim",
-                "use lsty stop",
-            ),
-        )],
+        &[("1", Op::Replace("Ring owner:agent2"), STOP_1)],
     ),
 ];
 
@@ -753,15 +736,7 @@ const DEL: &[Case] = &[
         "pay (B) ab\n(A) pay (B) cd\n",
         "",
         &[
-            (
-                "1",
-                Op::Del("pay"),
-                Want::Refused(
-                    WS,
-                    "1: a text edit can't change a stamp",
-                    "the text would start with a stamp-like word; reword it first",
-                ),
-            ),
+            ("1", Op::Del("pay"), STAMP_1),
             (
                 "2",
                 Op::Del("pay"),
@@ -783,29 +758,31 @@ const DEL: &[Case] = &[
         "words left over do not become a done mark",
         "pay x ab\n",
         "",
-        &[(
-            "1",
-            Op::Del("pay"),
-            Want::Refused(
-                WS,
-                "1: a text edit can't change a stamp",
-                "the text would start with a stamp-like word; reword it first",
-            ),
-        )],
+        &[("1", Op::Del("pay"), STAMP_1)],
     ),
     (
         "words left over do not become a date",
         "pay 2025-01-01 ab\n",
         "",
-        &[(
-            "1",
-            Op::Del("pay"),
-            Want::Refused(
-                WS,
-                "1: a text edit can't change a stamp",
-                "the text would start with a stamp-like word; reword it first",
-            ),
-        )],
+        &[("1", Op::Del("pay"), STAMP_1)],
+    ),
+    (
+        "words left over by a claim's end do not become a date",
+        "owner:a started:2026-09-29T0800Z 2026-01-01 Work\n\
+         x owner:a started:2026-09-29T0800Z 2026-01-01 Work\n",
+        "",
+        &[
+            ("1", Op::Del("started:2026-09-29T0800Z"), STAMP_1),
+            ("2", Op::Del("started:2026-09-29T0800Z"), STAMP_2),
+            ("1", Op::Untag(&["started:"]), STAMP_1),
+            ("2", Op::Untag(&["started:"]), STAMP_2),
+        ],
+    ),
+    (
+        "an agent ending its own claim by a text edit is told to stop, stamp-like text or not",
+        "owner:a started:2026-09-29T0800Z 2026-01-01 Work\n",
+        "a",
+        &[("1", Op::Del("started:2026-09-29T0800Z"), STOP_1)],
     ),
     (
         "a priority with only white space left is empty",
@@ -1047,7 +1024,7 @@ const TAG: &[Case] = &[
         "Fix\nMore\n",
         "",
         &[
-            ("1,2", Op::Tag(&["pri:b"]), PRI_TAG),
+            ("1,2,1", Op::Tag(&["pri:b"]), PRI_TAG),
             ("1", Op::Tag(&["pri:zz"]), NO_LETTER),
         ],
     ),
@@ -1085,15 +1062,7 @@ const CLAIMS: &[Case] = &[
         "remove owner by tag refused",
         "Call started:2026-09-29T0800Z owner:agent2\n",
         "agent1",
-        &[(
-            "1",
-            Op::Untag(&["owner:agent2"]),
-            Want::Refused(
-                WS,
-                "1: a text edit can't change a claim",
-                "use lsty stop",
-            ),
-        )],
+        &[("1", Op::Untag(&["owner:agent2"]), STOP_1)],
     ),
     (
         "start and owner by tag",
@@ -1172,7 +1141,7 @@ const CLAIMS: &[Case] = &[
                 Op::Untag(&["owner:a3"]),
                 Want::Done(
                     "A id:a\nB dep:a started:2026-09-29T0800Z owner:a1 owner:a2\n",
-                    &["2 untagged owner:a3", "2 is claimed by a1"],
+                    &["2 untagged owner:a3"],
                 ),
             ),
             (
@@ -1279,7 +1248,7 @@ const ARCHIVED_MSG: &str = "done:1 is archived";
 const ARCHIVED_OPS: [Op; 7] = [
     Op::Append("x"),
     Op::Prepend("x"),
-    Op::Replace("x"),
+    Op::Replace("y"),
     Op::Del("x"),
     Op::Tag(&["+x"]),
     Op::Untag(&["+x"]),
@@ -1488,10 +1457,7 @@ const MORE: &[Case] = &[
             Op::Replace("Ring started:2026-09-30T0800Z"),
             Want::Done(
                 "Ring started:2026-09-30T0800Z owner:agent1\n",
-                &[
-                    "1 Ring started:2026-09-30T0800Z owner:agent1",
-                    "1 is claimed by agent1",
-                ],
+                &["1 Ring started:2026-09-30T0800Z owner:agent1"],
             ),
         )],
     ),
@@ -1690,6 +1656,7 @@ fn append_and_prepend_rows() {
 #[test]
 fn replace_rows() {
     run_all(REPLACE);
+    run_all(stamped_tests::STAMPED);
 }
 
 #[test]

@@ -452,22 +452,11 @@ const DONE_FILE: &[Case] = &[
 
 const REOPENING: &[Case] = &[
     Case {
-        name: "reopen removes the tag and says nothing of a next occurrence",
+        name: "reopen removes the tag",
         op: Op::Reopen,
         todo: "x 2026-09-28 A rec:1w wontdo:true pri:A\n",
         want: "(A) A rec:1w\n",
         msgs: &["1 reopened"],
-        ..BASE
-    },
-    Case {
-        name: "reopen of a plain done task with rec: still says it stays",
-        op: Op::Reopen,
-        todo: "x 2026-09-28 A rec:1w\n",
-        want: "A rec:1w\n",
-        msgs: &[
-            "1 reopened",
-            "1 has rec:; its next occurrence stays in the list",
-        ],
         ..BASE
     },
     Case {
@@ -528,6 +517,16 @@ const REOPENING: &[Case] = &[
         todo: "x 2026-09-28 wontdo:true 2026-01-01 A\n",
         want: "2026-09-29 2026-01-01 A\n",
         msgs: &["1 reopened"],
+        ..BASE
+    },
+    Case {
+        name: "restore gives a lone x no date",
+        op: Op::Restore,
+        done: "x 2026-09-28 x wontdo:true\n",
+        refs: "done:1",
+        want: "x\n",
+        want_done: "\n",
+        msgs: &["done:1 reopened as 1"],
         ..BASE
     },
     Case {

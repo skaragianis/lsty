@@ -1,5 +1,4 @@
-use super::{File, Line};
-use crate::errs::Nr;
+use super::{File, Line, Nr};
 
 /// Raw text and ending of every line, with the byte order mark.
 fn summary(f: &File) -> (Vec<String>, Vec<&'static str>, bool) {

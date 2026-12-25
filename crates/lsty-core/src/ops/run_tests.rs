@@ -9,8 +9,8 @@ use super::{
 };
 use crate::{
     discover::FileState,
-    errs::{self, Code, Fixed, Nr, Of, Source},
-    list::{self, Params, TaskId},
+    errs::{self, Code, Fixed, Lsty, Nr, Of, Source, TaskWords},
+    list::{self, FoundId, Params, TaskId},
     lock::{Cancel, Mode, tests::held_lock},
     todotxt::{Id, Priority},
 };
@@ -66,9 +66,16 @@ fn renumbered_after_an_insert() {
     }
 }
 
+/// Says a task is unchanged, named by the list read as `typed`.
+fn say_as_read(tx: &mut Tx, at: TaskId, typed: &str) {
+    let task = tx.task(at).expect("a task");
+    let name = tx.snapshot().name(task, typed.to_owned());
+    tx.say(name.of(Of::Fixed(Fixed::Unchanged)));
+}
+
 #[test]
 fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
-    let dir = folder("a id:k1\nb\nc\n", Some("x d\n"));
+    let dir = folder("a id:k1\nb\nc\nd id:k2\n", Some("x d\n"));
     let out = run(&dir.env(), "do", true, |tx| {
         let (a, b, c) = (
             id(tx, Source::Todo, 1),
@@ -79,8 +86,8 @@ fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
         let new = tx.insert(Source::Todo, 0, *b"new id:zz", Path::Action);
         let refused = tx.row_name(new);
         assert_eq!(
-            (refused.place, refused.id.as_ref().map(Id::as_str)),
-            (None, Some("zz"))
+            (refused.place, refused.staged, refused.id),
+            (None, errs::Staged::Written, None)
         );
         super::id::put_id(
             tx,
@@ -91,10 +98,15 @@ fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
         tx.send_to(Source::Done, b, *b"x 2026-09-29 b")?;
         tx.say(kept.of(Of::Fixed(Fixed::Unchanged)));
         tx.say(gone.of(Of::Fixed(Fixed::IsArchived)));
+        // As read: by no id the write gives, by its line when it takes one.
+        let last = id(tx, Source::Todo, 4);
+        say_as_read(tx, c, "3");
+        say_as_read(tx, last, "id:k2");
+        tx.set(last, "d id:k3", Path::Action);
         let err = tx.target(&Target::at(Source::Done, 1)).unwrap_err();
         let n = err.said().first_name();
         let (Some(n), Some("use lsty reopen done:1 first")) =
-            (n, err.hint().as_deref())
+            (n, err.hint(&Lsty::CLI).as_deref())
         else {
             panic!("{err:?}");
         };
@@ -104,7 +116,7 @@ fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
             "{n:?}"
         );
         assert_eq!(
-            (n.source, n.id.as_ref().map(Id::as_str)),
+            (n.source, n.id.as_ref().map(FoundId::as_str)),
             (Source::Done, None)
         );
         Ok(())
@@ -119,10 +131,9 @@ fn a_message_names_tasks_by_the_list_each_line_belongs_to() {
     assert_eq!(place(0), (w(4), Some("q9".to_owned())));
     assert_eq!(place(1), (w(2), Some("k1".to_owned())));
     assert_eq!(place(2), (Some(errs::Place::Read(nr(2))), None));
-    assert_eq!(
-        out.messages(),
-        said(&["3 is id:q9", "1 unchanged", "2 is archived"])
-    );
+    assert_eq!((place(3), place(4)), ((w(4), None), (w(5), None)));
+    let want = "3 is id:q9|1 unchanged|2 is archived|3 unchanged|5 unchanged";
+    assert_eq!(out.messages(), said(&want.split('|').collect::<Vec<_>>()));
 }
 
 /// The outcome keeps the lines as read and as left.
@@ -158,6 +169,7 @@ fn undo_record_of_a_change() {
             nr_before: Nr::new(1),
             nr_after: Nr::new(1),
             own: true,
+            over: false,
         }]
     );
 }
@@ -379,7 +391,7 @@ fn a_message_can_carry_bytes_that_are_not_text() {
     let dir = folder(b"caf\xe9 x\n", None);
     let out = run(&dir.env(), "x", false, |tx| {
         let line = tx.line(id(tx, Source::Todo, 1)).expect("line");
-        let said = Of::Done(false, line.raw().to_vec());
+        let said = Of::Done(false, TaskWords::of(line));
         tx.say(tx.name(id(tx, Source::Todo, 1)).of(said));
         Ok(())
     })
@@ -396,23 +408,23 @@ const SHARED_DONE: &[fn(&mut Tx)] = &[
     |tx| tx.dest = Some(Source::Done),
 ];
 
+/// A plan that stages the done file under a shared lock runs again with
+/// the done file locked for writing, and only that run writes.
 #[test]
-fn the_done_file_is_not_staged_under_a_shared_lock() {
-    for stage in SHARED_DONE {
+fn the_done_file_is_staged_only_under_its_write_lock() {
+    for (stage, done) in SHARED_DONE.iter().zip(["B\n", "b\n"]) {
         let dir = folder("a\n", Some("b\n"));
-        let err = run(&dir.env(), "move", false, |tx| {
+        let mut runs = 0;
+        run(&dir.env(), "move", false, |tx| {
+            runs += 1;
             stage(tx);
             let a = id(tx, Source::Todo, 1);
             tx.set(a, "A", Path::Action);
             Ok(())
         })
-        .unwrap_err();
-        assert_eq!(err.code(), Code::Io);
-        assert_eq!(
-            err.message(),
-            "move changed the done file without locking it for writing"
-        );
-        assert_eq!((dir.todo().as_str(), dir.done().as_str()), ("a\n", "b\n"));
+        .unwrap();
+        assert_eq!(runs, 2);
+        assert_eq!((dir.todo().as_str(), dir.done().as_str()), ("A\n", done));
     }
 }
 
@@ -454,11 +466,11 @@ fn the_list_after_is_rebuilt_only_when_something_staged_changes() {
         assert_eq!(added.todo().lines.len(), 3);
         // a change and its reverse still rebuild: the list is right
         // either way
-        let row = tx.todo.rows_mut().get_mut(at.index).expect("the added row");
+        let row = tx.todo.row_mut(at.index).expect("the added row");
         row.raw = Arc::from(&b"d"[..]);
         let set = tx.snapshot_after(&env);
         assert_eq!(set.todo().lines[2].raw(), b"d");
-        let row = tx.todo.rows_mut().get_mut(at.index).expect("the added row");
+        let row = tx.todo.row_mut(at.index).expect("the added row");
         row.raw = Arc::from(&b"c"[..]);
         let back = tx.snapshot_after(&env);
         assert!(!Arc::ptr_eq(&set, &back));
@@ -483,7 +495,7 @@ fn a_staged_file_never_takes_a_state_twice() {
                 tx.append(Source::Todo, *b"c", Path::Action);
             },
             |tx| {
-                tx.todo.rows_mut();
+                tx.todo.row_mut(0);
             },
             |tx| tx.todo.end_open_after(0),
             |tx| {

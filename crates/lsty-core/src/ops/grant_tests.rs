@@ -3,7 +3,7 @@ use super::{
     test_util::{Dir, folder, snapshot},
 };
 use crate::{
-    errs::{Code, Nr, Source},
+    errs::{Code, FoundId, Lsty, Nr, Source},
     todotxt::Id,
 };
 
@@ -11,7 +11,8 @@ use crate::{
 fn grant(dir: &Dir, read: &str, nr: u32, id: &str) -> Grant {
     let snap = snapshot(dir, read.as_bytes(), b"");
     let task = snap.at(Source::Todo, Nr::new(nr).unwrap()).unwrap();
-    Grant::new(&snap, task.task_id(), Id::new(id).unwrap()).unwrap()
+    let id = FoundId::new(Id::new(id).unwrap());
+    Grant::new(&snap, task.task_id(), id).unwrap()
 }
 
 const READ: &str = "Call client\nWrite docs +spec01\n";
@@ -86,6 +87,15 @@ fn a_new_task_gives_the_id_too() {
                 "Write docs id:t001\n2026-09-29 Call client dep:t001 id:aaaa\n",
             ),
         ),
+        // The id a grant writes is taken: the new task draws another.
+        (
+            "Write docs\n",
+            "aaaa",
+            "Call client dep:aaaa",
+            Some(
+                "Write docs id:aaaa\n2026-09-29 Call client dep:aaaa id:bbbb\n",
+            ),
+        ),
         // The task has an id by the time of the write: a grant never moves
         // it, and the new task never takes it.
         ("Alpha id:a\nT dep:a\n", "f", "New id:a dep:f", None),
@@ -106,7 +116,7 @@ fn a_new_task_gives_the_id_too() {
             assert_eq!(e.code(), Code::WrongState, "{text}");
             assert_eq!(e.message(), "1 already has id:a", "{text}");
             assert_eq!(
-                e.hint().as_deref(),
+                e.hint(&Lsty::CLI).as_deref(),
                 Some("a task has one id"),
                 "{text}"
             );

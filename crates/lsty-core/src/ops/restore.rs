@@ -53,7 +53,7 @@ fn need_archived(tx: &mut Tx, target: &Target) -> Result<()> {
     let task = tx.task(id).ok_or_else(gone)?;
     let said = tx.name(id).of(Of::Fixed(Fixed::NotArchived));
     let hint = if task.state() == State::Done {
-        tx.task_hint(Verb::Reopen, id, After::None).into()
+        tx.step(task, Verb::Reopen, After::None).into()
     } else {
         Msg::default()
     };
@@ -67,16 +67,16 @@ pub(super) fn restore_task(
     opts: ClaimOpts,
 ) -> Result<()> {
     if tx.task(id).map(Task::source) == Some(Source::Todo) {
-        if let Some(left) = tx.copy_in(Source::Done, id) {
-            finish_restore(tx, left, id)?;
+        if let Some((left, key)) = tx.copy_in(Source::Done, id) {
+            finish_restore(tx, left, id, &key)?;
             return Ok(());
         }
         let file = tx.file_of(Source::Todo);
         tx.say(tx.name(id).of(Of::AlreadyIn(file)));
         return Ok(());
     }
-    if let Some(copy) = tx.copy_in(Source::Todo, id) {
-        finish_restore(tx, id, copy)?;
+    if let Some((copy, key)) = tx.copy_in(Source::Todo, id) {
+        finish_restore(tx, id, copy, &key)?;
         return Ok(());
     }
     move_back(tx, env, id, opts)
@@ -84,19 +84,24 @@ pub(super) fn restore_task(
 
 /// Blanks the done-file line `left`, which a crash left behind, and makes
 /// the line `kept` that the operation is about, as the line `left` was
-/// moved to, when `left` was.
+/// moved to, when `left` was; `key` is the id that paired them.
 pub(super) fn finish_restore(
     tx: &mut Tx,
     left: TaskId,
     kept: TaskId,
+    key: &[u8],
 ) -> Result<()> {
     let (old, now) = (tx.line_ref(left)?, tx.line_ref(kept)?);
     if tx.primary.iter().any(|p| p.line == old) {
         tx.retarget(old, now);
-        tx.file_mut(now.source).rows_mut()[now.index].origin = Some(left);
+        if let Some(row) = tx.file_mut(now.source).row_mut(now.index) {
+            row.origin = Some(left);
+        }
     }
+    // the kept line is the step's, whatever bytes it holds
+    tx.write_over([now]);
     tx.blank(left);
-    tx.say_interrupted(now)
+    tx.say_interrupted(now, key)
 }
 
 fn move_back(

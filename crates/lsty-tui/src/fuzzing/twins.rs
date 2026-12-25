@@ -1,32 +1,53 @@
 //! A refusal of a twin, read against the rows the list shows after the key.
 
-use lsty_core::{config::Hidden, dates::Date, todotxt::Line};
+use lsty_core::{config::Hidden, dates::Date, errs::Id, todotxt::Line};
 
 use super::{
     Files, Message, Press, Rows,
     claims::passed_over,
     has_id, id_at, in_todo, line_at, line_named,
-    said::{Kind, Left, Name, Twins},
+    said::{By, Kind, Left, Name, Twins},
 };
 use crate::{rows::Shows, sidebar::TOGGLES};
 
 /// Reads each refusal of a twin the press said, against the `rows`, the
 /// files of the press and the switches `shows` after it.
 pub(super) fn held(press: &Press<'_>, rows: &Rows, shows: Shows) {
+    let (files, name) = (press.files[1], press.name);
     for c in &press.said.clauses {
-        let Kind::Twins(twins) = &c.kind else {
-            continue;
-        };
-        let Some(Name::Id(id)) = &c.name else {
-            panic!("a twin named by no id: {}", press.name);
-        };
-        Refusal {
-            press,
-            id,
-            rows,
-            shows,
+        match (&c.name, &c.kind) {
+            (_, Kind::NowOn(id, names)) => {
+                // each line its hint names holds the id
+                let holds = |n| id_at(files, line_named(n, rows, files, name));
+                assert!(
+                    !names.is_empty()
+                        && names.iter().all(|n| holds(n).as_ref() == Some(id)),
+                    "{name}"
+                );
+            }
+            (_, Kind::Renew(n)) => {
+                // the line it names holds an id lsty may not write: a twin's
+                // hint is the twin's own
+                let id = id_at(files, line_named(n, rows, files, name));
+                assert!(id.is_some_and(|id| Id::new(id).is_none()), "{name}");
+            }
+            (Some(Name::Id(id)), Kind::InBoth) => {
+                let held = |f: &Vec<u8>| {
+                    f.split(|b| *b == b'\n').any(|l| has_id(l, id))
+                };
+                assert!(files.iter().all(held), "not in both: {id}: {name}");
+            }
+            (Some(Name::Id(id)), Kind::Twins(twins)) => {
+                Refusal {
+                    press,
+                    id,
+                    rows,
+                    shows,
+                }
+                .read(twins);
+            }
+            (_, kind) => assert!(kind.by() != By::Twins, "{kind:?}: {name}"),
         }
-        .read(twins);
     }
 }
 
@@ -48,7 +69,7 @@ pub(super) fn dep_held(
         else {
             continue;
         };
-        let (Left::Named(names) | Left::Unshown(names, _)) = &twins.left
+        let (Left::Named(names) | Left::Unshown(names, ..)) = &twins.left
         else {
             continue;
         };
@@ -98,22 +119,12 @@ impl Refusal<'_> {
             .map(|s| line_named(s, rows, files, name));
         match &twins.left {
             Left::Named(names) => self.named(twins.lines, names, at),
-            Left::Hidden(switch) => self.hidden(twins.lines, *switch),
-            Left::Unshown(names, switch) => {
+            Left::Hidden(switch, other) => {
+                self.hidden(twins.lines, *switch, *other);
+            }
+            Left::Unshown(names, switch, other) => {
                 self.named(twins.lines, names, at);
-                let first =
-                    names.first().map(|n| line_named(n, rows, files, name));
-                let first =
-                    first.and_then(|at| line_at(files, at)).map(Line::parse);
-                assert!(
-                    names.iter().all(|n| n.row().is_none()),
-                    "shown: {name}"
-                );
-                assert_eq!(
-                    first.and_then(|l| self.hiding(&l)),
-                    *switch,
-                    "{name}"
-                );
+                self.acted_hidden(*switch, *other);
             }
             Left::Bare(file) => self.bare(twins.lines, *file, at),
         }
@@ -195,20 +206,31 @@ impl Refusal<'_> {
         other.any(|c| line.as_ref().is_some_and(|l| c.copy_of(l)))
     }
 
-    /// The lines of todo.txt that hold the id are `lines` and none is a
-    /// row; `switch` is the first switch that is off and hides the first of
-    /// them, `gc` when none is.
-    fn hidden(&self, lines: usize, switch: Option<Hidden>) {
+    /// The lines of todo.txt that hold the id are `lines`, and the hint
+    /// is of the one the key acted on.
+    fn hidden(&self, lines: usize, switch: Option<Hidden>, other: bool) {
+        let held = self.on(0);
+        assert!(held.len() == lines, "{lines} lines: {}", self.press.name);
+        self.acted_hidden(switch, other);
+    }
+
+    /// The line of todo.txt the key acted on (the first pressed that holds
+    /// the id, else the first that does) is no row, and `switch` is the
+    /// first switch that is off and hides it, `gc` when none is; `other`
+    /// says whether a row shows another twin.
+    fn acted_hidden(&self, switch: Option<Hidden>, other: bool) {
         let name = self.press.name;
-        let twins: Vec<_> = (self.press.files[1][0].split(|b| *b == b'\n'))
-            .enumerate()
-            .filter(|(_, l)| has_id(l, self.id))
-            .collect();
-        assert!(twins.len() == lines, "{lines} lines: {name}");
-        let row = |at| self.rows.values().any(|r| *r == (0, at));
-        assert!(!twins.iter().any(|(at, _)| row(*at)), "shown: {name}");
-        let first = Line::parse(twins[0].1);
-        assert_eq!(self.hiding(&first), switch, "{name}");
+        let acted = (self.press.seen.iter())
+            .find(|s| s.0 == 0 && self.holds(**s))
+            .copied()
+            .or_else(|| self.on(0).first().copied());
+        let acted = acted.unwrap_or_else(|| panic!("no line: {name}"));
+        assert!(!self.rows.values().any(|r| *r == acted), "shown: {name}");
+        let others = self.rows.values().any(|r| r.0 == 0 && self.holds(*r));
+        assert_eq!(others, other, "{name}");
+        let line = line_at(self.press.files[1], acted)
+            .unwrap_or_else(|| panic!("no line {acted:?}: {name}"));
+        assert_eq!(self.hiding(&Line::parse(line)), switch, "{name}");
     }
 
     /// The first switch that is off and hides `line` of todo.txt.

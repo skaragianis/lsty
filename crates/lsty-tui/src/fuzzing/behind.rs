@@ -1,7 +1,7 @@
 //! The outside edits of the `hints` fuzz: another writer changes the file
 //! between a count and the key pressed after it.
 
-use std::{cmp::Ordering, fs, path::Path};
+use std::{cmp::Ordering, fs};
 
 use lsty_core::{
     errs::{Nr, Source},
@@ -9,34 +9,47 @@ use lsty_core::{
 };
 
 use super::{
-    AFTER, AMID, AMIDST, LINES, Matcher, Model, NOWHERE, OPENER, OPENERS,
-    Place, REWRITE, Row, STALE, Side, asked, dim, fill, keys, line, reload,
+    AFTER, AMID, AMIDST, DONE_SHIFT, LINES, Lost, Matcher, Model, NOWHERE,
+    OPENER, OPENERS, Place, REIDS, REWRITE, Row, SHIFT, STALE, Side, asked,
+    dim, fill, keys, line, reload,
 };
 
 /// Changes the todo file in `dir` as another writer would: a line `arg`
 /// picks gets more text, goes, or gets a twin next to it or, with bit 3,
 /// at the end of the file, or a line comes first or, with bit 3, before
-/// it. Tells where each line went: none when it changed, went or got a
-/// twin, or a twin of it went; where a row held there goes, as the diff
-/// has it, an edited line in its place, which is how the list itself
-/// follows a sticky row, not a rule of its own; what became of each task,
-/// as the edit made it; and the lines before the edit and after it.
-fn rewrite(dir: &Path, op: u8, arg: usize) -> Rewrite {
-    outside(dir, |lines| {
+/// it; for a `SHIFT` or `REIDS` byte its `id:` goes to another line, as
+/// [`Reid`] says, when it can (else it gets more text). Tells where each
+/// line went: none when it
+/// changed, went or got a twin, or a twin of it went; where a row held
+/// there goes, as the diff has it, an edited line in its place, which is
+/// how the list itself follows a sticky row, not a rule of its own; what
+/// became of each task, as the edit made it; and the lines before the edit
+/// and after it. A `DONE_SHIFT` byte moves the `id:` so in the done file,
+/// else gives the line a twin at its end, so that no done line moves, and
+/// the todo file stays as it was.
+fn rewrite(side: &mut Side, op: u8, arg: usize) -> Rewrite {
+    if DONE_SHIFT.contains(&op) {
+        return in_done(side, arg);
+    }
+    outside(side, "todo.txt", |lines| {
         let n = lines.len();
         let at = arg % n.max(1);
         let matches = op >= REWRITE && op & 8 != 0;
-        let op = match op % 4 {
-            _ if at >= n => 3,
-            3 if matches => 4,
-            2 if matches => 5,
-            op => op,
-        };
         let before = lines.clone();
-        let twin = edit(lines, op, at, (arg, matches));
+        // a line given an id is edit 6; one no id could go to gets more text
+        let reid =
+            Reid::of(op).map(|how| if how.make(lines, arg) { 6 } else { 0 });
+        let op = match (op % 4, reid) {
+            _ if at >= n => 3,
+            (_, Some(reid)) => reid,
+            (3, _) if matches => 4,
+            (2, _) if matches => 5,
+            (op, _) => op,
+        };
+        edit(lines, op, at, (arg, matches));
         Rewrite {
-            moved: went(&before, op, at, twin.as_ref()),
-            held: held(&before, lines, op),
+            moved: went([&before, lines], op, at),
+            held: [Some(held(&before, lines, op)), None],
             tasks: tasks([&before, lines], op, at),
             before,
             after: lines.clone(),
@@ -44,24 +57,53 @@ fn rewrite(dir: &Path, op: u8, arg: usize) -> Rewrite {
     })
 }
 
-/// Writes the lines of the todo file in `dir` as `change` leaves them, as
-/// another writer would; gives what `change` gives.
-fn outside<T>(dir: &Path, change: impl FnOnce(&mut Vec<String>) -> T) -> T {
-    let path = dir.join("todo.txt");
-    let text = fs::read_to_string(&path).unwrap_or_default();
-    let mut lines: Vec<String> = text.lines().map(str::to_owned).collect();
+/// The `DONE_SHIFT` edit of [`rewrite`] at the done line `arg` picks: a
+/// row held on the done file goes as [`held`] has it, the todo file stays.
+fn in_done(side: &mut Side, arg: usize) -> Rewrite {
+    let done = outside(side, "done.txt", |lines| {
+        let at = arg % lines.len().max(1);
+        let before = lines.clone();
+        if at < lines.len() && !Reid::Shift.make(lines, arg) {
+            edit(lines, 4, at, (arg, false));
+        }
+        // a shift moves an id as edit 6; a twin at the end moves no line
+        held(&before, lines, 6)
+    });
+    let lines = side.lines("todo.txt");
+    let same: Wents = (0..lines.len()).map(|i| vec![i]).collect();
+    Rewrite {
+        moved: same,
+        held: [None, Some(done)],
+        tasks: (0..lines.len()).map(Task::At).collect(),
+        before: lines.clone(),
+        after: lines,
+    }
+}
+
+/// Writes the lines of the file `name` of `side` as `change` leaves them,
+/// as another writer would; gives what `change` gives.
+fn outside<T>(
+    side: &mut Side,
+    name: &str,
+    change: impl FnOnce(&mut Vec<String>) -> T,
+) -> T {
+    let path = side.dir.path().join(name);
+    let mut lines = side.lines(name);
     let out = change(&mut lines);
-    let text = lines.iter().fold(String::new(), |all, l| all + l + "\n");
-    fs::write(&path, text).unwrap_or_else(|e| panic!("{e}"));
+    let new = lines.iter().fold(String::new(), |all, l| all + l + "\n");
+    fs::write(&path, &new).unwrap_or_else(|e| panic!("{e}"));
     out
 }
 
-/// Where each line of `before` went at the edit `op` at the line `at`:
-/// none when it changed, went or got a twin, or a twin of it went.
-fn went(before: &[String], op: u8, at: usize, twin: Option<&String>) -> Wents {
+/// Where each line of `before` went at the edit `op` at the line `at`, to
+/// the lines `after`: none when it changed or went, or when the edit left
+/// its text on more or fewer lines, so that it cannot be told from a twin.
+/// An edit 6 is read before the key, which so follows no line of it.
+fn went([before, after]: [&[String]; 2], op: u8, at: usize) -> Wents {
     let went = |i: usize| match (op, i.cmp(&at)) {
-        _ if twin == Some(&before[i]) => Vec::new(),
-        (0 | 1, Ordering::Equal) => Vec::new(),
+        _ if count(before, &before[i]) != count(after, &before[i]) => {
+            Vec::new()
+        }
         (1, Ordering::Greater) => vec![i - 1],
         (2, Ordering::Greater) | (3, _) => vec![i + 1],
         (5, _) if i >= at => vec![i + 1],
@@ -71,67 +113,173 @@ fn went(before: &[String], op: u8, at: usize, twin: Option<&String>) -> Wents {
 }
 
 /// Where a row held on each line of `before` goes, as the diff to `after`
-/// has it: an edited line in its place.
+/// has it: an edited line in its place, or the line its `id:` went to, as
+/// the list follows a task by its id.
 fn held(before: &[String], after: &[String], op: u8) -> Wents {
     let first = before.iter().zip(after).take_while(|(b, a)| b == a);
     let first = first.count();
     let diff = |i: usize| match (op, i.cmp(&first)) {
         (0 | 1, Ordering::Equal) => None,
-        (0, _) | (_, Ordering::Less) => Some(i),
+        (0 | 6, _) | (_, Ordering::Less) => Some(i),
         (1, _) => Some(i - 1),
         _ => Some(i + 1),
     };
     let held = |i: usize| diff(i).or_else(|| (op == 0).then_some(i));
+    let went = |i: usize| {
+        let id = id_word(&before[i]).filter(|_| op == 6)?;
+        let lost = after.get(i).and_then(|l| id_word(l)) != Some(id);
+        after
+            .iter()
+            .position(|l| id_word(l) == Some(id))
+            .filter(|_| lost)
+    };
     (0..before.len())
-        .map(|i| held(i).into_iter().collect())
+        .map(|i| held(i).into_iter().chain(went(i)).collect())
         .collect()
 }
 
 /// Makes the edit `op` at the line `at` of `lines`; `arg` picks a line
-/// that comes in, and `matches` text the search `A` matches. Tells the
-/// text that came in or went, if a line did.
+/// that comes in, and `matches` text the search `A` matches.
 fn edit(
     lines: &mut Vec<String>,
     op: u8,
     at: usize,
     (arg, matches): (usize, bool),
-) -> Option<String> {
+) {
     match op {
         // With bit 3, the text added is one the search `A` matches.
-        0 => {
-            lines[at].push_str(if matches { " +A" } else { " +r" });
-            None
-        }
-        1 => Some(lines.remove(at)),
-        2 => {
-            lines.insert(at, lines[at].clone());
-            Some(lines[at].clone())
-        }
-        3 => {
-            lines.insert(0, LINES[arg % LINES.len()].into());
-            Some(lines[0].clone())
-        }
-        4 => {
-            lines.push(lines[at].clone());
-            Some(lines[at].clone())
-        }
-        _ => {
-            lines.insert(at, LINES[arg % LINES.len()].into());
-            Some(lines[at].clone())
-        }
+        0 => lines[at].push_str(if matches { " +A" } else { " +r" }),
+        6 => {}
+        1 => drop(lines.remove(at)),
+        2 => lines.insert(at, lines[at].clone()),
+        3 => lines.insert(0, LINES[arg % LINES.len()].into()),
+        4 => lines.push(lines[at].clone()),
+        _ => lines.insert(at, LINES[arg % LINES.len()].into()),
     }
+}
+
+/// The `id:` word of `line`, if it has one.
+fn id_word(line: &str) -> Option<&str> {
+    line.split(' ').find(|w| w.starts_with("id:"))
+}
+
+/// How an outside edit gives the `id:` of a line to another line: the
+/// line `arg` picks moves it to the next one, when that has none
+/// (`SHIFT`); or, of the lines with an id, the one `arg` picks gives it to
+/// another task line `arg` picks that holds another or none, copying it
+/// there (a twin made), moving it there, or swapping it with that line's.
+/// A twin may give, when no line holds it, the id a line put back may hold
+/// ([`POOL_ID`]): only an id another writer brings back from nowhere can be
+/// one an undo makes shared, the step having left it on one line at most.
+/// A line given an id loses the one it held.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reid {
+    Shift,
+    Twin,
+    Move,
+    Swap,
+}
+
+impl Reid {
+    /// The edit the step byte `op` makes, if it moves an id.
+    fn of(op: u8) -> Option<Self> {
+        let kinds = [Self::Twin, Self::Move, Self::Swap];
+        let mut reids = REIDS.iter().zip(kinds);
+        let reid = reids.find(|(bytes, _)| bytes.contains(&op));
+        reid.map(|(_, how)| how)
+            .or_else(|| SHIFT.contains(&op).then_some(Self::Shift))
+    }
+
+    /// Makes the edit on `lines`, the bytes `arg` picking the lines; tells
+    /// whether it could.
+    fn make(self, lines: &mut [String], arg: usize) -> bool {
+        let picked = match self {
+            Self::Shift => shift(lines, arg),
+            Self::Twin | Self::Move | Self::Swap => self.pick(lines, arg),
+        };
+        let Some((at, given, to)) = picked else {
+            return false;
+        };
+        let other = id_word(&lines[to]).map(str::to_owned);
+        match (self, at) {
+            (Self::Twin, _) | (_, None) => {}
+            (Self::Swap, Some(at)) => put(&mut lines[at], other.as_deref()),
+            (Self::Shift | Self::Move, Some(at)) => put(&mut lines[at], None),
+        }
+        put(&mut lines[to], Some(&given));
+        true
+    }
+
+    /// The line whose `id:` goes (none for [`POOL_ID`]), the id and the
+    /// line it goes to, as `arg` picks them, for a twin, move or swap.
+    fn pick(self, lines: &[String], arg: usize) -> Picked {
+        let id = |at: Option<usize>| {
+            at.map_or(Some(POOL_ID), |i| id_word(&lines[i]))
+        };
+        let pool = self == Self::Twin
+            && !lines.iter().any(|l| id_word(l) == Some(POOL_ID));
+        let held: Vec<Option<usize>> = (0..lines.len())
+            .map(Some)
+            .filter(|&i| id(i).is_some())
+            .chain(pool.then_some(None))
+            .collect();
+        let &at = held.get(arg % held.len().max(1))?;
+        let given = id(at)?;
+        let took = |&i: &usize| {
+            let other = id(Some(i));
+            Some(i) != at
+                && !lines[i].trim().is_empty()
+                && other != Some(given)
+                && (self != Self::Swap || other.is_some())
+        };
+        let to: Vec<usize> = (0..lines.len()).filter(took).collect();
+        let to = to.get(arg / held.len() % to.len().max(1))?;
+        Some((at, given.to_owned(), *to))
+    }
+}
+
+/// What [`Reid::pick`] picks.
+type Picked = Option<(Option<usize>, String, usize)>;
+
+/// The line `arg` picks and its `id:`, which goes to the line after it
+/// when that has none, for a `SHIFT` byte.
+fn shift(lines: &[String], arg: usize) -> Picked {
+    let at = arg % lines.len().max(1);
+    let given = lines.get(at).and_then(|l| id_word(l))?;
+    let free = lines.get(at + 1).is_some_and(|l| id_word(l).is_none());
+    free.then(|| (Some(at), given.to_owned(), at + 1))
+}
+
+/// The `id:` a twin gives a line when no line holds it: another writer
+/// typing the id of the pool's `Blocker id:b`, which a line put back may
+/// hold.
+const POOL_ID: &str = "id:b";
+
+/// Gives `line` the `id:` word `id` in place of its own, or takes its own
+/// off for none.
+fn put(line: &mut String, id: Option<&str>) {
+    let own = id_word(line).map(str::to_owned);
+    let mut words: Vec<&str> = line
+        .split(' ')
+        .filter(|w| Some(*w) != own.as_deref())
+        .collect();
+    words.extend(id);
+    *line = words.join(" ");
+}
+
+/// How many of `lines` hold `text`.
+fn count(lines: &[String], text: &String) -> usize {
+    lines.iter().filter(|l| *l == text).count()
 }
 
 /// What became of each task of the file `before` in `after`, as the edit
 /// `op` at the line `at` made it.
 fn tasks([before, after]: [&[String]; 2], op: u8, at: usize) -> Vec<Task> {
-    let count = |lines: &[String], text: &String| {
-        lines.iter().filter(|l| *l == text).count()
-    };
     let task = |i: usize| {
         let now = count(after, &before[i]);
         match (op, i.cmp(&at)) {
             _ if now > 0 && now != count(before, &before[i]) => Task::Twin,
+            (6, _) if after.get(i) != Some(&before[i]) => Task::Edited(i),
             (0, Ordering::Equal) => Task::Edited(i),
             (1, Ordering::Equal) => Task::Gone,
             (1, Ordering::Greater) => Task::At(i - 1),
@@ -200,7 +348,7 @@ enum Task {
 /// of the todo file before the edit and after it.
 struct Rewrite {
     moved: Wents,
-    held: Wents,
+    held: Helds,
     tasks: Vec<Task>,
     before: Vec<String>,
     after: Vec<String>,
@@ -209,11 +357,19 @@ struct Rewrite {
 /// For each line of a file, the lines it may now be.
 pub(super) type Wents = Vec<Vec<usize>>;
 
+/// For the todo file and the done file, where each line goes, or none when
+/// every line stays.
+pub(super) type Helds = [Option<Wents>; 2];
+
 /// The places a sticky row at `at` may be at after a reading, given where
-/// each line of the todo file went.
-pub(super) fn followed(at: Place, kept: Option<&[Vec<usize>]>) -> Vec<Place> {
-    match kept {
-        Some(map) if at.source == Source::Todo => map
+/// each line of its file went.
+pub(super) fn followed(at: Place, kept: Option<&Helds>) -> Vec<Place> {
+    let file = match at.source {
+        Source::Todo => 0,
+        Source::Done => 1,
+    };
+    match kept.and_then(|held| held[file].as_ref()) {
+        Some(map) => map
             .get(at.nr.index())
             .into_iter()
             .flatten()
@@ -234,6 +390,8 @@ fn behind(
 ) -> (super::Refuses, Covered) {
     normal(&mut side.model);
     keys(&mut side.model, count);
+    // A loss the keys before left stands: the first write is refused.
+    let seen = side.model.lost == Lost::Seen;
     let typed = side.model.typed_count();
     let places = |m: &Model| m.rows_of(typed).iter().map(Row::place).collect();
     let (mut covered, empty): (Vec<Place>, _) =
@@ -244,7 +402,7 @@ fn behind(
         mut tasks,
         before: mut lines,
         after,
-    } = rewrite(side.dir.path(), op, arg);
+    } = rewrite(side, op, arg);
     let open_first = op & 4 == 0;
     if open_first {
         side.moved = Some(moved);
@@ -262,7 +420,7 @@ fn behind(
     // A key that read the file left every line where the list now has it;
     // one that did not leaves the reading to move the sticky rows.
     let unread = !side.read();
-    side.reading(unread.then_some(&held[..]), |m| drop(reload(m)), trail);
+    side.reading(unread.then_some(&held), |m| drop(reload(m)), trail);
     // A prompt key the footer lit over tasks of the todo file opens,
     // whatever the edit did to them.
     let todo = covered.iter().all(|p| p.source == Source::Todo);
@@ -272,7 +430,7 @@ fn behind(
     assert!(!opener || !lit || !todo || none || typing, "{trail:?}");
     let refuses =
         typing.then(|| open(side, &covered, &tasks, (open_first, typed > 0)));
-    let refuses = refuses.map(|refuses| (refuses, open_first));
+    let refuses = refuses.map(|refuses| (refuses | seen, open_first));
     (
         refuses,
         Covered {
@@ -350,24 +508,76 @@ fn one_run(rows: &[usize]) -> bool {
     lo.zip(hi).is_some_and(|(lo, hi)| hi - lo + 1 == rows.len())
 }
 
-/// Gives the task line `at` picks a second `owner:`, as another writer
-/// would, and reads it: a line no key of the list could write without a
-/// warning. A blank line stays blank: an owner alone there is no task.
-pub(super) fn second_owner(side: &mut Side, at: usize, trail: &[String]) {
-    outside(side.dir.path(), |lines| {
+/// The step bytes for an outside edit that gives the line the next byte
+/// picks a tag, each with its tag: a second `owner:`, which a stop names
+/// no more than the first; an `id:` lsty may not write, which a `:dep` on
+/// it refuses, its hint giving the task a new id; a `rec:` that is not
+/// valid, of which `x` makes no next task. No other seed holds them, so
+/// the others keep their keys.
+const TAGS: [(u8, &str); 3] = [
+    (0xBE, "owner:agent3"),
+    (0xC1, "id:old/key"),
+    (0xCF, "rec:often"),
+];
+
+/// The tag the step byte `op` puts on a line behind the list, if it is one
+/// of [`TAGS`].
+pub(super) fn tag_of(op: u8) -> Option<&'static str> {
+    TAGS.iter().find(|(b, _)| *b == op).map(|(_, tag)| *tag)
+}
+
+/// Gives the task line `at` picks the tag `tag` (one of [`TAGS`]), as
+/// another writer would, and reads it: a line no key of the list could
+/// write without a warning. A blank line stays blank: a tag alone there is
+/// no task.
+pub(super) fn tag_behind(
+    side: &mut Side,
+    (at, tag): (usize, &str),
+    trail: &[String],
+) {
+    outside(side, "todo.txt", |lines| {
         let mut tasks: Vec<_> =
             lines.iter_mut().filter(|l| !l.trim().is_empty()).collect();
         let n = tasks.len().max(1);
         if let Some(line) = tasks.get_mut(at % n) {
-            line.push_str(" owner:agent3");
+            line.push(' ');
+            line.push_str(tag);
         }
     });
     side.reading(None, |m| drop(reload(m)), trail);
 }
 
+/// Another program writes the line `text` at the end of the todo file;
+/// gives the key that goes to it.
+pub(super) fn bare_behind(
+    side: &mut Side,
+    text: &str,
+    trail: &mut Vec<String>,
+) -> (&'static str, &'static str) {
+    trail.push(format!("{text} behind"));
+    outside(side, "todo.txt", |lines| lines.push(text.to_owned()));
+    side.reading(None, |m| drop(reload(m)), trail);
+    ("G", "")
+}
+
 /// Whether the step byte `op` is an outside edit and a key after it.
 pub(super) fn rewrites(op: u8) -> bool {
-    op >= REWRITE || op == OPENER || op == AMID || AFTER.contains(&op)
+    op >= REWRITE
+        || op == OPENER
+        || op == AMID
+        || AFTER.contains(&op)
+        || SHIFT.contains(&op)
+        || DONE_SHIFT.contains(&op)
+        || REIDS.iter().flatten().any(|&b| b == op)
+}
+
+impl Side {
+    /// The lines of the file `name`.
+    fn lines(&self, name: &str) -> Vec<String> {
+        let path = self.dir.path().join(name);
+        let text = fs::read_to_string(path).unwrap_or_default();
+        text.lines().map(str::to_owned).collect()
+    }
 }
 
 /// The tasks a key covered, by their places in the todo file `lines`, and
@@ -397,7 +607,7 @@ impl Amid {
     ) -> bool {
         let (op, arg) = self.edit;
         trail.push(format!("rewrite {op} {arg} amid"));
-        let edit = rewrite(side.dir.path(), op, arg);
+        let edit = rewrite(side, op, arg);
         side.reading(Some(&edit.held), |m| drop(reload(m)), trail);
         let Covered {
             places,

@@ -3,7 +3,7 @@
 use std::{os::unix::ffi::OsStrExt as _, path::Path};
 
 use lsty_core::{
-    errs::{self, Notice, Result},
+    errs::{Notice, Result, TaskWords},
     links::{Link, LinkedFile, links},
     list::{Snapshot, State, Task, TaskId},
     ops::{Landing, Target, resolve},
@@ -35,8 +35,7 @@ pub(crate) fn show(call: &Call<'_>) -> Result<Output> {
         }
     };
     let warned = snap.warnings_for(tasks.iter().copied());
-    let messages: Vec<String> =
-        warned.iter().map(|m| errs::lossy(&m.cli())).collect();
+    let messages: Vec<String> = warned.map(|m| m.text()).collect();
     Ok(Output::either(
         call.json(),
         || {
@@ -130,7 +129,7 @@ fn facts(
     let threshold = tags.threshold.map(|t| task.threshold_text(t));
     maybe("t", threshold.as_deref().map(str::as_bytes));
     maybe("rec", rec_text(line, &tags));
-    maybe("id", tags.id);
+    maybe("id", snap.found_text(task));
     facts.extend(claim_fact(call, task, tags.owner));
     facts.extend(relation_facts(snap, task, numbers));
     facts.extend(link_facts(call.home, task, snap));
@@ -198,8 +197,8 @@ fn blocker_text(
 ) -> Vec<u8> {
     let mut text = number(numbers, snap, blocker).into_bytes();
     text.push(b' ');
-    text.extend_from_slice(&snap.line(blocker).text());
-    if let Some(id) = snap.id_of(blocker) {
+    text.extend_from_slice(TaskWords::of(snap.line(blocker)).as_ref());
+    if let Some(id) = snap.found_text(blocker) {
         text.extend_from_slice(b" (id:");
         text.extend_from_slice(id);
         text.push(b')');

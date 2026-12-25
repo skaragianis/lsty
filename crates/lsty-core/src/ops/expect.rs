@@ -3,20 +3,68 @@
 use super::refs::{Target, resolve};
 use crate::{
     errs::{
-        Clause, Code, Error, Field, Hint, Msg, Refusal, Result, Source, lossy,
-        squash_bytes,
+        ById, Clause, Code, Error, Field, Hint, Msg, Refusal, Result, Source,
+        Verb, lossy, squash_bytes,
     },
-    list::{Snapshot, Task, expect_arg},
+    list::{FoundId, Snapshot, Task, expect_arg},
     query::contains,
+    todotxt::Kind,
 };
 
-/// The hint that gives an agent the command naming `target` by id: `verb`
-/// with the task's own text as its guard, so that running it as given
-/// works. None when the target names no task.
-pub fn id_hint(snap: &Snapshot, target: &Target, verb: &str) -> Option<Msg> {
-    let task = resolve(snap, target).ok()?;
-    let expect = expect_arg(snap, task);
-    Some(Hint::UseId(verb.to_owned(), target.handle(), expect).into())
+/// The hint that gives an agent the way to name `targets` by id. When an
+/// id finds each, a todo.txt task, that id: in `call` (the command and, if
+/// it is one number and plain, the arguments after it), the call itself
+/// run with it; else the id to use for each number. Otherwise, for the
+/// first other target that `command` is not the `verb` for (else the
+/// first), `verb` of it with the task's own text as its guard, so that
+/// running it as given works: `lsty id` for a task with no such id, and
+/// the step that reaches a done.txt line by number.
+///
+/// # Errors
+///
+/// Of the first target that [`resolve`] refuses: `expect_mismatch` when
+/// its guard does not hold, `no_task` when it has none and names no task.
+pub fn id_hint(
+    snap: &Snapshot,
+    targets: &[&Target],
+    call: (&str, Option<&[String]>),
+    verb: impl Fn(&Target, &Task) -> Verb,
+) -> Result<Msg> {
+    let (command, plain) = call;
+    let tasks = targets.iter().map(|t| resolve(snap, t));
+    let tasks: Vec<&Task> = tasks.collect::<Result<_>>()?;
+    let ids = || {
+        targets.iter().zip(&tasks).map(|(target, task)| {
+            let id = snap.found_id(task);
+            id.filter(|_| task.source() == Source::Todo)
+                .map(FoundId::text)
+                .ok_or((target, task))
+        })
+    };
+    let ids: Vec<_> = match ids().collect::<std::result::Result<_, _>>() {
+        Ok(ids) => ids,
+        Err(first) => {
+            // The one the command's own verb does not take, when there is one.
+            let (target, task) = ids()
+                .filter_map(std::result::Result::err)
+                .find(|(t, task)| verb(t, task).name() != command)
+                .unwrap_or(first);
+            let (verb, handle) = (verb(target, task), target.handle());
+            let expect = expect_arg(snap, task);
+            return Ok(Hint::ById(ById::Use(verb, handle, expect)).into());
+        }
+    };
+    let by = match (plain, &ids[..]) {
+        (Some(rest), [id]) => {
+            ById::Call(id.clone(), command.to_owned(), rest.to_vec())
+        }
+        _ => ById::Each(
+            ids.into_iter()
+                .zip(targets.iter().map(|t| t.handle()))
+                .collect(),
+        ),
+    };
+    Ok(Hint::ById(by).into())
 }
 
 /// The text a caller expects a task to have, and how strictly.
@@ -39,6 +87,15 @@ impl Expect {
 
     fn holds(&self, snap: &Snapshot, task: &Task) -> bool {
         let line = snap.line(task);
+        // the whole text, as a hint gives it: nothing to copy or squash
+        let mut words = line.of_kind(Kind::Word).map(|t| t.text);
+        let first = words.next().and_then(|w| self.text.strip_prefix(w));
+        let rest = words.try_fold(first, |rest, w| {
+            Some(rest?.strip_prefix(b" ")?.strip_prefix(w))
+        });
+        if rest.flatten().is_some_and(<[u8]>::is_empty) {
+            return true;
+        }
         let want = squash_bytes(&self.text);
         let text = squash_bytes(&line.text());
         if self.exact {

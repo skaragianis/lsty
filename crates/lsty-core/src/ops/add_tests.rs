@@ -4,8 +4,8 @@ use super::{
 };
 use crate::{
     discover::FileState,
-    errs::{Code, Error, Field, Source},
-    todotxt::Priority,
+    errs::{Code, Error, Field, Lsty, Source},
+    todotxt::{Id, Priority},
 };
 
 /// What a case changes in the setup.
@@ -58,7 +58,7 @@ fn before(nr: i64, texts_: &[&str]) -> AddParams {
 
 fn chosen(id: &str, t: &[&str]) -> AddParams {
     AddParams {
-        id: IdChoice::Chosen(id.to_owned()),
+        id: IdChoice::Chosen(Id::new(id).expect("an id")),
         ..texts(t)
     }
 }
@@ -635,7 +635,7 @@ const REFUSED: &[Refusal] = &[
     refusal!(
         "",
         NONE,
-        chosen("a,b", &["B"]),
+        texts(&["B id:a,b"]),
         Code::InvalidValue,
         "",
         "id"
@@ -667,7 +667,7 @@ const REFUSED: &[Refusal] = &[
     refusal!(
         "A\n",
         NONE,
-        after(Target::todo(9), &["N"]),
+        after(Target::todo(9), &["N id:Bad!"]),
         Code::NoTask,
         "",
         ""
@@ -699,19 +699,11 @@ const REFUSED: &[Refusal] = &[
     refusal!(
         "",
         NONE,
-        chosen("k", &["L1", "L2"]),
-        Code::Usage,
-        "write id:ID in each line",
-        ""
-    ),
-    refusal!(
-        "",
-        NONE,
-        texts(&["X id:a id:b"]),
+        texts(&["X id:Bad! id:b"]),
         Code::WrongState,
         "a task has one id",
         ""
-    ), // two ids
+    ), // two ids, before one that is not an id
     refusal!("", NONE, texts(&["B dep:nope"]), Code::NoTask, "", ""),
     refusal!("", NONE, texts(&["B pri:B"]), Code::WrongState, PRI_HINT_B, ""),
     refusal!("", NONE, texts(&["A id:k1", "B dep:nope"]), Code::NoTask, "", ""),
@@ -728,7 +720,7 @@ fn refuses_and_writes_nothing() {
             panic!("{label}: accepted");
         };
         assert_eq!(err.code(), *code, "{label}: {}", err.message());
-        assert_eq!(err.hint().unwrap_or_default(), *hint, "{label}");
+        assert_eq!(err.hint(&Lsty::CLI).unwrap_or_default(), *hint, "{label}");
         if !field_name.is_empty() {
             assert_eq!(err.text("field"), Some(*field_name), "{label}");
         }
@@ -738,13 +730,17 @@ fn refuses_and_writes_nothing() {
 
 #[test]
 fn an_id_that_cannot_be_appended_is_refused() {
-    // The id would turn the only word into a date or a done mark.
-    for word in ["2026-01-01", "x"] {
+    // The id would turn the only word of the task found into a date or a
+    // done mark; the stamp typed in front leaves that word as the text.
+    for (word, text) in
+        [("2026-01-01", "2026-01-01 2026-01-01"), ("x", "(A) x")]
+    {
         let params = AddParams {
             date: Toggle::Off,
-            ..chosen("k", &[word])
+            if_absent: true,
+            ..chosen("k", &[text])
         };
-        let (file, result) = run_with("", NONE, &params);
+        let (file, result) = run_with(&format!("{word}\n"), NONE, &params);
         let err = result.unwrap_err();
         let (code, message, hint) = parts(&err);
         assert_eq!(code, Code::InvalidValue, "{word}");
@@ -754,20 +750,31 @@ fn an_id_that_cannot_be_appended_is_refused() {
             "the text is only a prefix-like word; reword it first"
         );
         assert_eq!(err.text("field"), Some("id"));
-        assert_eq!(file, "", "{word}");
+        assert_eq!(file, format!("{word}\n"), "{word}");
     }
 }
 
 #[test]
-fn a_word_that_cannot_take_an_id_is_written_without_one_for_a_human() {
-    for word in ["2026-01-01", "x", "(A)"] {
-        let params = with_date(false, &[word]);
-        let (file, result) = run_with("", NONE, &params);
-        result.unwrap();
-        assert_eq!(file, format!("{word}\n"), "{word}");
-        let (file, result) = run_with("", AGENT, &params);
-        assert!(result.is_err(), "{word}");
-        assert_eq!(file, "", "{word}");
+fn a_text_of_stamps_or_tags_alone_is_refused() {
+    for word in [
+        "2026-01-01",
+        "x",
+        "(A)",
+        "(a) 2026-01-01",
+        "+a",
+        "(a) +a @b",
+        "k:1",
+    ] {
+        for setup in [NONE, AGENT] {
+            for date in [false, true] {
+                let params = with_date(date, &[word]);
+                let (file, result) = run_with("", setup, &params);
+                let err = result.unwrap_err();
+                let want = (Code::Usage, "add needs text", "");
+                assert_eq!(parts(&err), want, "{word}");
+                assert_eq!(file, "", "{word}");
+            }
+        }
     }
 }
 

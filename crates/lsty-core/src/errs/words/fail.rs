@@ -275,9 +275,6 @@ fn refusal(fail: &Refusal) -> String {
         }
         Refusal::EmptyTask => "empty task".into(),
         Refusal::NothingToPaste => "nothing to paste".into(),
-        Refusal::DoneUnlocked(action) => format!(
-            "{action} changed the done file without locking it for writing"
-        ),
         Refusal::OutsideYears => {
             "the next occurrence is outside the years 0000 to 9999".into()
         }
@@ -336,7 +333,7 @@ fn invalid(fail: &Invalid) -> String {
         Invalid::UnknownValue(w) => format!("unknown value {}", quote(w)),
         Invalid::UnknownSetting(n) => format!("unknown option {}", quote(n)),
         Invalid::HomeOnly => "only the home config sets it, ignored".into(),
-        Invalid::Wrap => "wrap is now list_rows".into(),
+        Invalid::Renamed(old, new) => format!("{old} is now {new}"),
         Invalid::Utf8Byte(byte) => format!("invalid UTF-8 byte: 0x{byte:02x}"),
         Invalid::NumberRange(number, float) => {
             let kind = if *float { "float64" } else { "int64" };

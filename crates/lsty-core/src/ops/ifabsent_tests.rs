@@ -1,8 +1,13 @@
 use super::{
     Actor, AddParams, IdChoice, Outcome, Place, Target, add,
-    test_util::{Sequence, clock_at, folder, said, strings},
+    ifabsent::OpenWords,
+    test_util::{Sequence, clock_at, folder, said, snapshot, strings},
+    tx::Tx,
 };
-use crate::errs::{Code, Error, Field, Source};
+use crate::{
+    errs::{Code, Error, Field, Source},
+    todotxt::Line,
+};
 
 /// One case: the files, the clock, the actor, the calls, and what the
 /// last call and the file must show.
@@ -19,6 +24,8 @@ struct Case {
     messages: &'static [&'static str],
     tasks: &'static [u32],
     changed: &'static [u32],
+    /// The messages that report a change, when the case says.
+    reports: Option<&'static [usize]>,
 }
 
 #[derive(Clone, Copy)]
@@ -43,6 +50,7 @@ const BASE: Case = Case {
     messages: &[],
     tasks: &[],
     changed: &[],
+    reports: None,
 };
 
 fn params(texts: &[&str], id: Id) -> AddParams {
@@ -52,7 +60,9 @@ fn params(texts: &[&str], id: Id) -> AddParams {
         id: match id {
             Id::Implied => IdChoice::Implied,
             Id::Random => IdChoice::Random,
-            Id::Chosen(c) => IdChoice::Chosen(c.to_owned()),
+            Id::Chosen(c) => {
+                IdChoice::Chosen(crate::todotxt::Id::new(c).expect("an id"))
+            }
         },
         ..AddParams::default()
     }
@@ -96,6 +106,9 @@ fn check(c: &Case) {
     assert_eq!(file, c.want, "{}", c.label);
     assert_eq!(out.no_op(), c.no_op, "{}", c.label);
     assert_eq!(out.messages(), said(c.messages), "{}", c.label);
+    if let Some(reports) = c.reports {
+        assert_eq!(out.reports(), reports, "{}", c.label);
+    }
     assert_eq!(nrs(&out, out.tasks()), c.tasks, "{}", c.label);
     assert_eq!(nrs(&out, out.changed()), c.changed, "{}", c.label);
 }
@@ -310,6 +323,109 @@ const CASES: &[Case] = &[
         ..BASE
     },
     Case {
+        label: "no id wanted keeps an id that finds no task, unsaid",
+        todo: "Write parser id:x1\nB id:x1\nC id:old/key\n",
+        calls: &[&["Write parser", "C"]],
+        want: "Write parser id:x1\nB id:x1\nC id:old/key\n",
+        no_op: true,
+        messages: &[
+            "1 already there: Write parser",
+            "3 already there: C",
+            "id:x1 is on 2 lines of todo.txt",
+        ],
+        tasks: &[1, 3],
+        ..BASE
+    },
+    Case {
+        label: "a random id renews an id that finds no task",
+        todo: "Write parser id:x1\nB id:x1\nC id:old/key\n",
+        calls: &[&["Write parser", "C"]],
+        id: Id::Random,
+        want: "Write parser id:exb0\nB id:x1\nC id:h8wz\n",
+        messages: &[
+            "1 is now id:exb0 (was id:x1)",
+            "3 is now id:h8wz (was id:old/key)",
+            "1 already there as id:exb0: Write parser",
+            "3 already there as id:h8wz: C",
+        ],
+        tasks: &[1, 3],
+        changed: &[1, 3],
+        reports: Some(&[0, 1]),
+        ..BASE
+    },
+    Case {
+        label: "a twin that does not lead draws and a dep: stays",
+        todo: "X id:x1\nA id:x1\nC dep:x1\n",
+        calls: &[&["A"]],
+        id: Id::Random,
+        want: "X id:x1\nA id:aaaa\nC dep:x1\n",
+        messages: &[
+            "2 is now id:aaaa (was id:x1)",
+            "2 already there as id:aaaa: A",
+        ],
+        tasks: &[2],
+        changed: &[2],
+        ..BASE
+    },
+    Case {
+        label: "an agent on a line with an id lsty may not write",
+        todo: "A id:old/key\n",
+        agent: "agent1",
+        calls: &[&["A"]],
+        want: "A id:h8wz\n",
+        messages: &[
+            "1 is now id:h8wz (was id:old/key)",
+            "1 already there as id:h8wz: A",
+        ],
+        tasks: &[1],
+        changed: &[1],
+        ..BASE
+    },
+    Case {
+        label: "a twin that leads renews and its dep: follows",
+        todo: "A id:x1\nB id:x1\nC dep:x1\n",
+        calls: &[&["A", "A"]],
+        id: Id::Random,
+        want: "A id:exb0\nB id:x1\nC dep:exb0\n",
+        messages: &[
+            "1 is now id:exb0 (was id:x1); 3 now waits for id:exb0",
+            "1 already there as id:exb0: A",
+            "1 already there as id:exb0: A",
+        ],
+        tasks: &[1, 1],
+        changed: &[1, 3],
+        ..BASE
+    },
+    Case {
+        label: "a typed id replaces an id that finds no task",
+        todo: "A id:old/key\n",
+        calls: &[&["A"]],
+        id: Id::Chosen("kk"),
+        want: "A id:kk\n",
+        messages: &[
+            "1 is now id:kk (was id:old/key)",
+            "1 already there as id:kk: A",
+        ],
+        tasks: &[1],
+        changed: &[1],
+        ..BASE
+    },
+    Case {
+        label: "a drawn id avoids an id typed on an earlier text",
+        todo: "X id:x1\nA id:x1\n",
+        calls: &[&["Other id:aaaa", "A"]],
+        id: Id::Random,
+        want: "X id:x1\nA id:bbbb\n2026-09-29 Other id:aaaa\n",
+        messages: &[
+            "2 is now id:bbbb (was id:x1)",
+            "3 added as id:aaaa: Other",
+            "2 already there as id:bbbb: A",
+        ],
+        tasks: &[3, 2],
+        changed: &[2],
+        ..BASE
+    },
+    Case {
         label: "id in the text",
         todo: "Other id:parser\n",
         calls: &[&["Write parser id:parser"]],
@@ -369,6 +485,29 @@ const CASES: &[Case] = &[
         tasks: &[1, 2],
         ..BASE
     },
+    Case {
+        label: "a done row of the words is not found once the table is built",
+        todo: "x 2026-09-28 A\nA\n",
+        calls: &[&["Q", "A"]],
+        want: "x 2026-09-28 A\nA\n2026-09-29 Q id:aaaa\n",
+        messages: &["3 added as id:aaaa: Q", "2 already there: A"],
+        tasks: &[3, 2],
+        ..BASE
+    },
+    Case {
+        label: "a text the add inserted is found by the texts after it",
+        calls: &[&["A", "B", "A", "B", "C"]],
+        want: "2026-09-29 A id:aaaa\n2026-09-29 B id:bbbb\n2026-09-29 C id:cccc\n",
+        messages: &[
+            "1 added as id:aaaa: A",
+            "2 added as id:bbbb: B",
+            "1 already there as id:aaaa: A",
+            "2 already there as id:bbbb: B",
+            "3 added as id:cccc: C",
+        ],
+        tasks: &[1, 2, 1, 2, 3],
+        ..BASE
+    },
 ];
 
 #[test]
@@ -409,8 +548,8 @@ fn a_match_reports_the_task_before_too() {
     assert_eq!(before, [1]);
 }
 
-/// The file, the call, the id, and the code, the `holder.source` text
-/// and the task's id the error shows.
+/// The file, the call, the id, and the code, the holder (its file and
+/// line) and the task's id the error shows.
 struct Refusal {
     label: &'static str,
     todo: &'static str,
@@ -419,7 +558,7 @@ struct Refusal {
     id: Id,
     code: Code,
     holder: &'static str,
-    /// The id of the task the error names.
+    /// The line of the task the error names, and the id that finds it.
     task: &'static str,
 }
 
@@ -431,8 +570,8 @@ const REFUSALS: &[Refusal] = &[
         texts: &["W"],
         id: Id::Chosen("parser"),
         code: Code::IdTaken,
-        holder: "todo",
-        task: "",
+        holder: "todo:1",
+        task: "2",
     },
     Refusal {
         label: "a done task's id wins over an open text match",
@@ -441,8 +580,8 @@ const REFUSALS: &[Refusal] = &[
         texts: &["W"],
         id: Id::Chosen("parser"),
         code: Code::IdTaken,
-        holder: "todo",
-        task: "",
+        holder: "todo:1",
+        task: "3",
     },
     Refusal {
         label: "the done file holds the id",
@@ -451,8 +590,18 @@ const REFUSALS: &[Refusal] = &[
         texts: &["W"],
         id: Id::Chosen("parser"),
         code: Code::IdTaken,
-        holder: "done",
-        task: "",
+        holder: "done:1",
+        task: "1",
+    },
+    Refusal {
+        label: "the done file holds the key, an open line at its place",
+        todo: "V\n",
+        done: Some("x 2026-09-28 W id:parser\n"),
+        texts: &["W id:parser"],
+        id: Id::Implied,
+        code: Code::IdTaken,
+        holder: "done:1",
+        task: "2",
     },
     Refusal {
         label: "another id on the match",
@@ -462,7 +611,17 @@ const REFUSALS: &[Refusal] = &[
         id: Id::Chosen("parser"),
         code: Code::WrongState,
         holder: "",
-        task: "x1",
+        task: "1 id:x1",
+    },
+    Refusal {
+        label: "the id typed again as the one two lines share",
+        todo: "A id:x1\nB id:x1\n",
+        done: None,
+        texts: &["A id:x1"],
+        id: Id::Implied,
+        code: Code::IdTaken,
+        holder: "todo:2",
+        task: "1",
     },
     Refusal {
         label: "another id on a line staged earlier in the call",
@@ -472,7 +631,7 @@ const REFUSALS: &[Refusal] = &[
         id: Id::Implied,
         code: Code::WrongState,
         holder: "",
-        task: "a",
+        task: "1",
     },
     Refusal {
         label: "the text is checked first",
@@ -486,6 +645,14 @@ const REFUSALS: &[Refusal] = &[
     },
 ];
 
+/// The name of the file of `source`, as a holder's text shows it.
+fn file(source: Source) -> &'static str {
+    match source {
+        Source::Todo => "todo",
+        Source::Done => "done",
+    }
+}
+
 #[test]
 fn if_absent_refusals() {
     for r in REFUSALS {
@@ -496,19 +663,50 @@ fn if_absent_refusals() {
         assert_eq!(err.code(), r.code, "{}", r.label);
         assert_eq!(dir.todo(), r.todo, "{}", r.label);
         if !r.holder.is_empty() {
-            let source = match err.field("holder") {
-                Some(Field::Ref(h)) => Some(h.source),
-                _ => None,
+            let holder = match err.field("holder") {
+                Some(Field::Ref(h)) => {
+                    format!("{}:{}", file(h.source), h.nr.get())
+                }
+                _ => String::new(),
             };
-            let want = if r.holder == "done" {
-                Source::Done
-            } else {
-                Source::Todo
-            };
-            assert_eq!(source, Some(want), "{}", r.label);
+            assert_eq!(holder, r.holder, "{}", r.label);
         }
-        let task = err.task().and_then(|i| i.id.as_deref());
-        assert_eq!(task.unwrap_or_default(), r.task, "{}", r.label);
+        let task = err.task().map_or_else(String::new, |task| {
+            let id = task.id.as_deref().map(|id| format!(" id:{id}"));
+            format!("{}{}", task.nr.get(), id.unwrap_or_default())
+        });
+        assert_eq!(task, r.task, "{}", r.label);
         assert_eq!(err.field("state").is_some(), r.code == Code::WrongState);
     }
+}
+
+/// The first open row of the words wins among the rows an add inserts too:
+/// `A id:k` is refused for the done task's id, but is a row of the add that
+/// the texts after it find, at its place in the list.
+#[test]
+fn the_first_row_of_the_words_wins_among_rows_the_add_inserts() {
+    // (place, the code the last text meets)
+    let rows = [(Place::End, Code::IdTaken), (Place::Top, Code::WrongState)];
+    for (place, want) in rows {
+        let mut dir = folder("A\n", Some("x 2026-09-01 D id:k\n"));
+        dir.clock = clock_at(NOW);
+        let add_params = AddParams {
+            place,
+            ..params(&["Q", "R", "A id:k", "A id:j"], Id::Implied)
+        };
+        let err = add(&dir.env(), &add_params).expect_err("refused");
+        assert_eq!(err.code(), want);
+        assert_eq!(dir.todo(), "A\n");
+    }
+}
+
+/// A row the table holds for the hash of a text's words is checked: a row
+/// of other words that the hash fits is passed over, and the rows are
+/// walked for the text.
+#[test]
+fn a_row_of_other_words_the_hash_finds_is_passed_over() {
+    let todo = b"A\nB\n";
+    let tx = Tx::new(snapshot(&folder("", None), todo, b""), false);
+    let b = Line::parse(b"B");
+    assert_eq!(OpenWords::holding(&b, 0).find(&tx, &b), Some(1));
 }

@@ -1,38 +1,4 @@
-use super::{Eol, Line, Priority, line::EditError};
-
-fn text(raw: &str) -> String {
-    String::from_utf8_lossy(&Line::parse(raw).text()).into_owned()
-}
-
-#[test]
-fn text_drops_projects_contexts_and_tags() {
-    let rows = [
-        (
-            "project, context and tag removed",
-            "(A) 2026-09-20 Call client +work @phone due:2026-09-29",
-            "Call client",
-        ),
-        (
-            "runs of spaces collapse",
-            "Add  CLI +spec02   ls id:k3f9",
-            "Add CLI ls",
-        ),
-        ("token in the middle", "Call +work client", "Call client"),
-        ("only tokens", "+work @phone due:2026-09-29", ""),
-        (
-            "done line drops marker and dates",
-            "x 2026-09-28 2026-09-20 Fix bug +work",
-            "Fix bug",
-        ),
-        ("words keep source order", "c b a", "c b a"),
-        ("tabs become single spaces", "a\tb", "a b"),
-        ("blank line", "   ", ""),
-        ("leading space in description", "(A)  Buy", "Buy"),
-    ];
-    for (name, raw, want) in rows {
-        assert_eq!(text(raw), want, "{name}");
-    }
-}
+use super::{Eol, Holds, Line, Priority, line::EditError};
 
 struct Remove {
     name: &'static str,
@@ -107,12 +73,7 @@ fn remove_token() {
         ),
         remove("first token is a project", "+work Call", 0, "Call"),
         remove("only word", "Buy", 0, ""),
-        remove(
-            "only word after priority keeps priority",
-            "(A) Buy",
-            0,
-            "(A) ",
-        ),
+        remove("only word after priority", "(A) Buy", 0, "(A) "),
         remove("only word after leading space", "(A)  Buy", 0, "(A)  "),
         remove(
             "first word after leading space",
@@ -122,7 +83,8 @@ fn remove_token() {
         ),
         remove("run of spaces keeps the rest", "Add  CLI ls", 1, "Add  ls"),
         remove("last word after run of spaces", "Add  CLI", 1, "Add "),
-        remove("tab before", "a\tb c", 1, "a c"),
+        remove("tab before keeps the tab", "a\tb c", 1, "a\tc"),
+        remove("tab before the last word", "a\tb", 1, "a"),
         remove("tab after first word", "Call\tclient", 0, "client"),
         remove(
             "duplicate removes the one at index",
@@ -420,6 +382,23 @@ fn accessors() {
     assert_eq!(line.completed(), Some("2026-09-28"));
     assert_eq!(line.created(), Some("2026-09-20"));
     assert_eq!(line.description(), b"Fix bug");
+
+    holds_by_kind();
+}
+
+fn holds_by_kind() {
+    for (raw, held) in [
+        ("", Holds::Nothing),
+        ("(A) 2026-09-20 ", Holds::Nothing),
+        ("+a id:f", Holds::Tags),
+        ("@b k:1", Holds::Tags),
+        ("`+a`", Holds::Text),
+        ("https://x.y", Holds::Text),
+        ("+", Holds::Text),
+        ("foo +a", Holds::Text),
+    ] {
+        assert_eq!(Line::parse(raw).holds(), held, "{raw:?}");
+    }
 }
 
 #[test]

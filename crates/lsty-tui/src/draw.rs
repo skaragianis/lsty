@@ -403,7 +403,7 @@ impl Model {
             let shape = Shape {
                 first: layout.text,
                 later: layout.text,
-                rows: 1,
+                lines: 1,
             };
             let mut one = lay_out(line, paint, inline, shape);
             one.pop().unwrap_or_default()

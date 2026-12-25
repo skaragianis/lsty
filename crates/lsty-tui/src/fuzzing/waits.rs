@@ -1,12 +1,11 @@
 //! The checks of the clauses that say a task waits for others or not, or
-//! that a `dep:` would close a cycle. Each names tasks by the list shown
-//! after the key (its rows `now`), as every message does.
+//! that a `dep:` would close or closed a loop. Each names tasks by the list
+//! shown after the key (its rows `now`), as every message does.
 
-use lsty_core::{errs::lossy, keys::Action, todotxt::Line};
+use lsty_core::{errs::TaskWords, keys::Action, todotxt::Line};
 
 use super::{
-    Files, Link, Name, Press, Rows, Spot, found_by, id_at, line_at,
-    line_named,
+    Files, Link, Name, Press, Rows, Spot, done_of, id_at, line_at, line_named,
     said::{Blocked, Then},
 };
 
@@ -42,18 +41,33 @@ pub(super) fn holders(files: &Files, id: &[u8]) -> Vec<Spot> {
         .unwrap_or_default()
 }
 
+/// The line of `files` that the task `id` is found by, the only one of
+/// its `holders`; an error when there are more, as it then names no task.
+pub(super) fn found_by(files: &Files, id: &str) -> Result<Option<Spot>, ()> {
+    match holders(files, id.as_bytes())[..] {
+        [] => Ok(None),
+        [one] => Ok(Some(one)),
+        _ => Err(()),
+    }
+}
+
+/// The line a `dep:` on `id` links to: the first of its `holders`, even
+/// when the id finds none of them.
+fn linked(files: &Files, id: &[u8]) -> Option<Spot> {
+    holders(files, id).first().copied()
+}
+
 /// The prerequisites of the line `at`, open or done, in the order of its
-/// `dep:` tags: for each, the first of its `holders`.
+/// `dep:` tags: for each, the line it is `linked` to.
 fn prereqs(files: &Files, at: Spot) -> Vec<Spot> {
     let line = Line::parse(line_at(files, at).unwrap_or_default());
-    let first = |id: &[u8]| holders(files, id).first().copied();
     let deps = line.tags().deps.into_iter();
-    deps.filter_map(first).collect()
+    deps.filter_map(|id| linked(files, id)).collect()
 }
 
 /// Whether the line `at` of `files` is an open task.
 fn open(files: &Files, at: Spot) -> bool {
-    line_at(files, at).is_some_and(|l| !Line::parse(l).is_done())
+    done_of(files, at) == Some(false)
 }
 
 /// The prerequisites of the open line `at` that block it: those open; none
@@ -103,28 +117,6 @@ fn reaches(files: &Files, from: Spot, to: Spot, links: Links) -> bool {
     distance(files, from, to, links).is_some()
 }
 
-/// A dependent a paste did not give back its `dep:` on `id` because it
-/// would close a cycle: its line `at` after the paste has no such `dep:`,
-/// and a path of `dep:` links between the `id:` tags of todo.txt (open or
-/// done) leads from `id` to the dependent's own.
-pub(super) fn closes(files: &Files, at: Spot, id: &str, key: &str) {
-    assert!(!waits_for(files, at, Some(id)), "dep:{id} restored: {key}");
-    let own = id_at(files, at).unwrap_or_default().into_bytes();
-    let lines: Vec<_> =
-        files[0].split(|c| *c == b'\n').map(Line::parse).collect();
-    let (mut seen, mut next) = (Vec::new(), vec![id.as_bytes().to_vec()]);
-    while let Some(b) = next.pop() {
-        if b == own {
-            return;
-        }
-        let new = !seen.contains(&b);
-        let of_b = lines.iter().filter(|l| new && l.tags().id == Some(&b));
-        next.extend(of_b.flat_map(|l| l.tags().deps).map(<[u8]>::to_vec));
-        seen.push(b);
-    }
-    panic!("dep:{id} closes no cycle at {at:?}: {key}");
-}
-
 /// The open prerequisites of the line `at`, in the order of its `dep:`
 /// tags, from which a path leads back to it: the line is on a cycle
 /// exactly when it has one.
@@ -143,7 +135,8 @@ fn links_back(files: &Files, at: Spot) -> Vec<Spot> {
 /// the id are that task's line alone; and it closes no loop: no path of
 /// `dep:`s, through open or done tasks, leads from that line back. An undo
 /// says the key's clause again: of its lines after it and before it the
-/// other way round.
+/// other way round; its `now`, as a redo's, names the task the `dep:`
+/// finds in the files it wrote.
 pub(super) fn waits_on(
     press: &Press<'_>,
     now: &Rows,
@@ -178,7 +171,7 @@ pub(super) fn waits_on(
 }
 
 /// The line `at` now waits for the line `on`, by the id `id`: a `now`
-/// clause, as `waits_on` reads it.
+/// clause, as `waits_on` reads it, an undo's and a redo's too.
 fn now_waits(
     listed: &Files,
     (at, on): (Spot, Spot),
@@ -223,10 +216,12 @@ pub(super) fn blocked(
     let (listed, key) = (press.files[1], press.name);
     let at = line_named(task, now, listed, key);
     let name = |b: Spot| called(now, listed, b);
-    let by = open_blockers(listed, at).into_iter().map(|b| {
-        let line = Line::parse(line_at(listed, b).unwrap_or_default());
-        (name(b), lossy(&line.text()))
-    });
+    let words = |b: Spot| {
+        TaskWords::of(&Line::parse(line_at(listed, b).unwrap_or_default()))
+    };
+    let by = open_blockers(listed, at)
+        .into_iter()
+        .map(|b| (name(b), words(b)));
     let back = links_back(listed, at);
     let targets = match press.aim {
         Some(Action::ToggleComplete) => Some(press.seen),
@@ -234,31 +229,47 @@ pub(super) fn blocked(
         _ => None,
     };
     let then = match (targets, back.is_empty()) {
-        (Some(targets), acyclic) => {
-            let targets = if press.selected { &[][..] } else { targets };
-            let called = targets.iter().map(|&t| name(t)).collect();
+        (Some(targets), acyclic) => told(press, targets, &at).map(|told| {
+            let called = told.iter().map(|&t| name(t)).collect();
             if acyclic {
                 Then::Finish(Some(called))
             } else {
                 Then::Do(called)
             }
-        }
+        }),
         (None, false) if press.aim == Some(Action::ToggleStart) => {
             let on = back.iter().map(|&b| name(b));
-            Then::Undep(name(at), on.collect())
+            Some(Then::Undep(name(at), on.collect()))
         }
-        (None, false) => Then::Unstarted,
-        (None, true) => Then::Finish(None),
+        (None, false) => Some(Then::Unstarted),
+        (None, true) => Some(Then::Finish(None)),
     };
     let want = Blocked {
         by: by.collect(),
         cycle: !back.is_empty(),
-        then: Some(then),
+        then,
     };
     assert!(
         *said == want,
         "{at:?} is blocked by {said:?}, not {want:?}: {key}"
     );
+}
+
+/// The tasks the hint of a do over `targets`, refused as blocked at `at`,
+/// names: each, where none is archived; else `at` alone, as `passing`
+/// chooses; over a selection none, or no hint at all for a task alone.
+fn told<'a>(
+    press: &Press<'_>,
+    targets: &'a [Spot],
+    at: &'a Spot,
+) -> Option<&'a [Spot]> {
+    let finishes = |&(file, _): &Spot| file == 0;
+    match (press.said.selected, targets.iter().all(finishes)) {
+        (true, true) => Some(&[]),
+        (true, false) => None,
+        (false, true) => Some(targets),
+        (false, false) => Some(std::slice::from_ref(at)),
+    }
 }
 
 /// A refusal that a `dep:` would close a cycle names a path of tasks that
@@ -315,9 +326,8 @@ fn id_links(files: &Files) -> Vec<IdLink> {
     let links = |(id, at): (String, Spot)| {
         let line = Line::parse(line_at(files, at).unwrap_or_default());
         let deps = line.tags().deps.into_iter();
-        let to = |d: &[u8]| holders(files, d).first().copied();
         let lossy = |d: &[u8]| String::from_utf8_lossy(d).into_owned();
-        let links = deps.map(|d| (id.clone(), lossy(d), at, to(d)));
+        let links = deps.map(|d| (id.clone(), lossy(d), at, linked(files, d)));
         links.collect::<Vec<_>>()
     };
     with_ids.flat_map(links).collect()

@@ -66,7 +66,7 @@ fn defaults() {
         show_sidebar: true,
         sidebar_min_width: 80,
         show_detail: true,
-        list_rows: 3,
+        list_lines: 3,
         show_ids: true,
         detail_min_width: 120,
         detail_position: DetailPosition::Right,
@@ -104,7 +104,7 @@ sort = "due"
 show_sidebar = false
 sidebar_min_width = 0
 show_detail = false
-list_rows = 4
+list_lines = 4
 show_ids = false
 detail_min_width = 10
 detail_position = "bottom"
@@ -144,7 +144,7 @@ fn every_option_is_read() {
         show_sidebar: false,
         sidebar_min_width: 0,
         show_detail: false,
-        list_rows: 4,
+        list_lines: 4,
         show_ids: false,
         detail_min_width: 10,
         detail_position: DetailPosition::Bottom,
@@ -401,7 +401,17 @@ const WARNINGS: &[WarningRow] = &[
     (
         "wrap was renamed",
         "wrap = false",
-        &["wrap is now list_rows"],
+        &["wrap is now list_lines"],
+    ),
+    (
+        "list_rows was renamed",
+        "list_rows = 4",
+        &["list_rows is now list_lines"],
+    ),
+    (
+        "an action name is no option",
+        "more_rows = 3",
+        &[r#"unknown option "more_rows""#],
     ),
     (
         "float is not an integer",
@@ -470,8 +480,8 @@ fn upcoming(c: &Config) -> String {
 fn sidebar(c: &Config) -> String {
     c.sidebar_min_width.to_string()
 }
-fn list_rows(c: &Config) -> String {
-    c.list_rows.to_string()
+fn list_lines(c: &Config) -> String {
+    c.list_lines.to_string()
 }
 fn detail(c: &Config) -> String {
     c.detail_min_width.to_string()
@@ -642,8 +652,30 @@ const VALUES: &[ValueRow] = &[
     ("too many days", "upcoming_days = 10000", upcoming, "7", 1),
     ("negative width", "sidebar_min_width = -1", sidebar, "80", 1),
     ("float width", "detail_min_width = 1.5", detail, "120", 1),
-    ("zero rows", "list_rows = 0", list_rows, "3", 1),
-    ("five rows", "list_rows = 5", list_rows, "5", 0),
+    ("zero lines", "list_lines = 0", list_lines, "3", 1),
+    ("five lines", "list_lines = 5", list_lines, "5", 0),
+    (
+        "old name counts beside a table",
+        "list_rows = 5\n[hints]\nnormal = [\"help\"]",
+        list_lines,
+        "5",
+        1,
+    ),
+    (
+        "new name wins before the old",
+        "list_lines = 5\nlist_rows = 4",
+        list_lines,
+        "5",
+        1,
+    ),
+    (
+        "new name wins after the old",
+        "list_rows = 4\nlist_lines = 5",
+        list_lines,
+        "5",
+        1,
+    ),
+    ("wrap does not count", "wrap = 5", list_lines, "3", 1),
     (
         "timeout in milliseconds",
         r#"lock_timeout = "500ms""#,
@@ -922,6 +954,7 @@ fn relative_file_is_read_from_the_given_folder() {
 #[test]
 fn a_project_file_layers_over_the_home_one() {
     let home = "show_ids = false\ntheme = \"nord\"\npaste_command = \"p\"\n\
+                list_lines = 4\n\
                 [filters]\nwork = \"+w\"\nhome = \"@h\"\n\
                 [hints]\nnormal = [\"a\"]\nvisual = [\"v\"]\n";
     let (mut cfg, _) = load_text(home);
@@ -929,7 +962,7 @@ fn a_project_file_layers_over_the_home_one() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("project.toml");
     let text = "show_ids = true\ntheme = \"dracula\"\ncopy_command = \"c\"\n\
-                default_file = \"d\"\npaste_command = \"x\"\n\
+                default_file = \"d\"\npaste_command = \"x\"\nlist_rows = 5\n\
                 [filters]\nwork = \"+p\"\nnew = \"@n\"\n\
                 [hints]\nnormal = [\"b\"]\n";
     fs::write(&file, text).unwrap();
@@ -942,15 +975,18 @@ fn a_project_file_layers_over_the_home_one() {
         [
             refused("copy_command"),
             refused("default_file"),
-            refused("paste_command")
+            refused("paste_command"),
+            format!("{from}|list_rows is now list_lines")
         ]
     );
-    assert_eq!((cfg.show_ids, cfg.theme.as_str()), (true, "dracula"));
+    let set = (cfg.show_ids, cfg.theme.as_str(), cfg.list_lines);
+    assert_eq!(set, (true, "dracula", 5));
     assert_eq!(cfg.project_file.as_ref(), Some(&file));
     let files: Vec<_> = cfg.project_files.iter().collect();
     assert_eq!(
         files,
         [
+            (&"list_lines".to_owned(), &file),
             (&"show_ids".to_owned(), &file),
             (&"theme".to_owned(), &file)
         ]
@@ -1028,7 +1064,7 @@ fn the_readme_lists_every_option_once_with_its_default() {
         show_sidebar,
         sidebar_min_width,
         show_detail,
-        list_rows,
+        list_lines,
         show_ids,
         detail_min_width,
         detail_position,

@@ -1,7 +1,9 @@
 //! A message as data: its clauses and the tasks they name.
 
+use std::{borrow::Borrow, ops::Deref, sync::Arc};
+
 use super::{
-    Id, Nr, Source,
+    FoundId, Nr, Source,
     clause::{Clause, Count, Fail, Fixed, Hint, Of, Shown, Words},
     words,
 };
@@ -19,6 +21,20 @@ pub enum Place {
     Read(Nr),
 }
 
+/// Where the report finds the id of a name of a staged row
+/// (`place_names`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Staged {
+    /// No staged row's: the name has the id it is given.
+    #[default]
+    No,
+    /// By the id the row is written with.
+    Written,
+    /// By the id its task was read with, which a move keeps: no line of
+    /// the write is parsed to find it again.
+    Read,
+}
+
 /// What a name is in a hint to run a command again.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Role {
@@ -31,6 +47,9 @@ pub(crate) enum Role {
     /// The only task the command is for, which a selection would widen:
     /// the hint is left out there.
     Alone,
+    /// The task a command other than the refused one is for: named even
+    /// where tasks are selected, which that command is not for.
+    Own,
 }
 
 /// A task a message names.
@@ -39,27 +58,62 @@ pub struct Name {
     /// What the command line prints for it: the reference the caller
     /// wrote, or the line as the operation read it.
     pub typed: String,
-    /// The task's `id:`, if it has one that lsty may write: a command takes
-    /// it back.
-    pub id: Option<Id>,
+    /// The task's `id:`, if it has one that finds it: a command takes it
+    /// back.
+    pub id: Option<FoundId>,
+    /// Whether it names a staged row by an id, which the report makes `id`
+    /// where it finds the row (`place_names`).
+    pub(crate) staged: Staged,
     /// The file the line is in.
     pub source: Source,
     /// The line, if it has one.
     pub place: Option<Place>,
-    /// The staged row it is, while the operation runs.
-    pub(crate) row: Option<LineRef>,
+    /// The staged row it is, while the operation runs, or the line a
+    /// refused write would have added.
+    pub(crate) row: StagedRow,
     /// The line the task had before the write, for a name that says where
     /// the task went.
     pub from: Option<(Source, Place)>,
     pub(crate) role: Role,
+    /// Whether the caller named it by an id, which no guard follows.
+    pub(crate) by_id: bool,
     /// How the list on screen names it, once it has.
     pub shown: Option<Shown>,
+}
+
+/// The staged row a name is of.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum StagedRow {
+    /// None, or one the operation is done with.
+    #[default]
+    None,
+    /// This one, while the operation runs.
+    Row(LineRef),
+    /// The line of one a refused write would have added: no file holds it.
+    /// Boxed, as a write that names every task holds a name for each.
+    Added(Box<Arc<[u8]>>),
 }
 
 impl Name {
     /// How the command line names the task.
     pub fn cli(&self) -> String {
         self.typed.clone()
+    }
+
+    /// The staged row it is, while the operation runs.
+    pub(crate) const fn row(&self) -> Option<LineRef> {
+        match self.row {
+            StagedRow::Row(at) => Some(at),
+            StagedRow::None | StagedRow::Added(_) => None,
+        }
+    }
+
+    /// Its line, when a refused write would have added it.
+    pub fn added(&self) -> Option<&[u8]> {
+        match &self.row {
+            StagedRow::Added(line) => Some(line),
+            StagedRow::None | StagedRow::Row(_) => None,
+        }
     }
 
     /// Moves every line this name holds, each with its file, by `to`.
@@ -70,28 +124,47 @@ impl Name {
             self.from.map(|(source, place)| (source, to(source, place)));
     }
 
-    /// A name that is not a row of a staged file.
+    /// A name that is not a row of a staged file, by no id: `by_found`
+    /// gives one that finds the task.
     pub(crate) fn new(
         typed: String,
-        id: Option<&[u8]>,
         source: Source,
         place: Option<Place>,
     ) -> Self {
         Self {
             typed,
-            id: id.and_then(Id::new),
+            id: None,
+            staged: Staged::No,
             source,
             place,
-            row: None,
+            row: StagedRow::None,
             from: None,
             role: Role::Plain,
+            by_id: false,
             shown: None,
         }
     }
 
+    /// A name of a line a write stages, by the id it is written with,
+    /// which nothing has checked yet to find the line: the report names the
+    /// line by it where it finds the line in the list the write leaves, or
+    /// by the one it was read with in the list read (`place_names`), and a
+    /// refusal by the id it was read with.
+    pub(crate) fn staged(
+        typed: String,
+        source: Source,
+        place: Option<Place>,
+    ) -> Self {
+        Self {
+            staged: Staged::Written,
+            ..Self::new(typed, source, place)
+        }
+    }
+
     /// What a message says for this name, `name` writing a task: a target
-    /// of a call is left out where a task is `selected`, and a task a
-    /// command is for alone leaves the whole message out (`None`).
+    /// of a call is left out where a task is `selected`, a task a command
+    /// is for alone leaves the whole message out (`None`), and the task of
+    /// another command than the refused one is named.
     fn said(
         &self,
         name: &impl Fn(&Self) -> String,
@@ -100,7 +173,8 @@ impl Name {
         if self.role == Role::Plain {
             return Some(name(self));
         }
-        let text = if selected { String::new() } else { name(self) };
+        let out = self.left_out(selected);
+        let text = if out { String::new() } else { name(self) };
         match (self.role, text.is_empty()) {
             (Role::Alone, true) => None,
             (_, true) => Some(text),
@@ -109,9 +183,11 @@ impl Name {
     }
 
     /// Whether a message leaves the name out where tasks are `selected`:
-    /// a target of a call is one of them already.
+    /// a target of a call is one of them already, and the task a command
+    /// is for alone would widen to them; the task of another command than
+    /// the refused one is not.
     pub fn left_out(&self, selected: bool) -> bool {
-        selected && self.role != Role::Plain
+        selected && !matches!(self.role, Role::Plain | Role::Own)
     }
 
     /// This name as a target of the call a hint repeats.
@@ -128,11 +204,18 @@ impl Name {
         self
     }
 
+    /// This name as the task of a command other than the refused one.
+    #[must_use]
+    pub(crate) fn own(mut self) -> Self {
+        self.role = Role::Own;
+        self
+    }
+
     /// This name for the line `row` of the list the write leaves, which is
     /// line `nr` of it.
     pub(crate) fn written(mut self, nr: Nr, row: LineRef) -> Self {
         self.place = Some(Place::Written(nr));
-        self.row = Some(row);
+        self.row = StagedRow::Row(row);
         self
     }
 
@@ -141,7 +224,7 @@ impl Name {
     /// where it went starts with.
     #[must_use]
     pub(crate) fn read(mut self) -> Self {
-        self.row = None;
+        self.row = StagedRow::None;
         self
     }
 
@@ -167,7 +250,7 @@ impl Name {
 
 /// Names a line of the snapshot, or one staged, for the whole
 /// transaction, however lines are inserted, moved or removed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct LineRef {
     pub(crate) source: Source,
     pub(crate) index: usize,
@@ -180,9 +263,41 @@ pub(crate) enum Part {
     Text(Vec<u8>),
     /// A task.
     Name(Name),
-    /// The program a command a message names runs in: `lsty ` on the
-    /// command line, `:` in the TUI.
+    /// How a command a message names starts: the program, then the
+    /// options of the call that choose its list and its actor.
     Lsty,
+}
+
+/// How a command a message names starts: the program (`lsty ` on the
+/// command line, `:` in the TUI), then the options of the call that choose
+/// its list and its actor, each word and a space.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lsty {
+    program: &'static str,
+    options: String,
+}
+
+impl Lsty {
+    /// The bare program of the command line.
+    pub const CLI: Self = Self::cli(String::new());
+    /// The TUI's command line.
+    pub const TUI: Self = Self {
+        program: ":",
+        options: String::new(),
+    };
+
+    /// The command line's, with the options of the call that choose its
+    /// list and its actor.
+    pub const fn cli(options: String) -> Self {
+        Self {
+            program: "lsty ",
+            options,
+        }
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        [self.program, &self.options].concat().into_bytes()
+    }
 }
 
 impl Part {
@@ -190,13 +305,13 @@ impl Part {
     fn said(
         self,
         name: &impl Fn(&Name) -> String,
-        lsty: &str,
+        lsty: &impl Deref<Target: Borrow<Lsty>>,
         selected: bool,
     ) -> Option<Vec<u8>> {
         Some(match self {
             Self::Text(text) => text,
             Self::Name(n) => n.said(name, selected)?.into_bytes(),
-            Self::Lsty => lsty.as_bytes().to_vec(),
+            Self::Lsty => (**lsty).borrow().bytes(),
         })
     }
 }
@@ -225,7 +340,14 @@ impl Msg {
 
     /// The names, to place them.
     pub fn names_mut(&mut self) -> Vec<&mut Name> {
-        self.0.iter_mut().flat_map(Clause::names_mut).collect()
+        let mut names = Vec::new();
+        self.each_name(&mut |name| names.push(name));
+        names
+    }
+
+    /// Gives each name to `each`, in the order the message says them.
+    pub fn each_name<'a>(&'a mut self, each: &mut impl FnMut(&'a mut Name)) {
+        self.0.iter_mut().for_each(|clause| clause.each_name(each));
     }
 
     /// The first task the message names.
@@ -242,22 +364,27 @@ impl Msg {
         }
     }
 
-    /// What the message says when it is shown on the row the task is on
-    /// already: where it went is left out.
-    #[must_use]
-    pub fn unmoved(&self) -> Self {
-        Self(self.0.iter().map(Clause::unmoved).collect())
+    /// Leaves out where the task went, as the message says it when it is
+    /// shown on the row the task is on already.
+    pub fn unmove(&mut self) {
+        for clause in &mut self.0 {
+            if let Clause::Moved { second: at, .. } | Clause::Archived(_, at) =
+                clause
+            {
+                *at = None;
+            }
+        }
     }
 
     /// The task a note of a claim, or of whose claim a reopened task is
-    /// back to, is about.
-    pub fn claimed(&self) -> Option<&Name> {
+    /// back to, is about, and its place: a note names its task by its line.
+    pub fn claimed(&self) -> Option<(&Name, Place)> {
         let (Clause::Of(name, Of::Claim(..) | Of::Reopened(None, Some(_)))
         | Clause::Of(_, Of::Reopened(Some(name), Some(_)))) = self.clause()?
         else {
             return None;
         };
-        Some(name)
+        Some((name, name.place?))
     }
 
     /// Says what a move says the other way, as when it is undone or done
@@ -279,7 +406,7 @@ impl Msg {
                 each(second, *back);
             }
         } else {
-            self.names_mut().into_iter().for_each(|n| each(n, false));
+            self.each_name(&mut |n| each(n, false));
         }
     }
 
@@ -291,13 +418,13 @@ impl Msg {
     }
 
     /// The bytes of the message, with `name` writing each task and `lsty`
-    /// the program of a command. Where the person has `selected` tasks, a
-    /// command is aimed at them: the targets of a call are left out, and a
-    /// message for one task alone says nothing.
+    /// starting each command, read only for one. Where the person has
+    /// `selected` tasks, a command is aimed at them: the targets of a call
+    /// are left out, and a message for one task alone says nothing.
     pub fn render(
         &self,
         name: impl Fn(&Name) -> String,
-        lsty: &str,
+        lsty: impl Deref<Target: Borrow<Lsty>>,
         selected: bool,
     ) -> Vec<u8> {
         render_all(std::slice::from_ref(self), name, lsty, selected)
@@ -305,7 +432,13 @@ impl Msg {
 
     /// The bytes the command line prints.
     pub fn cli(&self) -> Vec<u8> {
-        self.render(Name::cli, "lsty ", false)
+        self.render(Name::cli, &Lsty::CLI, false)
+    }
+
+    /// The text the command line prints, as [`super::lossy`] reads it.
+    pub fn text(&self) -> String {
+        String::from_utf8(self.cli())
+            .unwrap_or_else(|e| super::lossy(e.as_bytes()))
     }
 
     /// The parts of the message, `None` when it says nothing where tasks
@@ -313,7 +446,7 @@ impl Msg {
     fn parts(
         &self,
         name: &impl Fn(&Name) -> String,
-        lsty: &str,
+        lsty: &impl Deref<Target: Borrow<Lsty>>,
         selected: bool,
     ) -> Option<Vec<u8>> {
         let mut out = Vec::new();
@@ -322,10 +455,19 @@ impl Msg {
             let set = prev.map_or("", |p| words::between(p, clause));
             out.extend_from_slice(set.as_bytes());
             for part in words::parts(clause) {
-                out.extend(part.said(name, lsty, selected)?);
+                append(&mut out, part.said(name, lsty, selected)?);
             }
         }
         Some(out)
+    }
+}
+
+/// Puts `bytes` after `out`, taking them as they are when `out` is empty.
+fn append(out: &mut Vec<u8>, bytes: Vec<u8>) {
+    if out.is_empty() {
+        *out = bytes;
+    } else {
+        out.extend(bytes);
     }
 }
 
@@ -334,13 +476,13 @@ impl Msg {
 pub fn render_all(
     msgs: &[Msg],
     name: impl Fn(&Name) -> String,
-    lsty: &str,
+    lsty: impl Deref<Target: Borrow<Lsty>>,
     selected: bool,
 ) -> Vec<u8> {
     let mut out = Vec::new();
     let mut prev: Option<&Clause> = None;
     for msg in msgs {
-        let Some(said) = msg.parts(&name, lsty, selected) else {
+        let Some(said) = msg.parts(&name, &lsty, selected) else {
             continue;
         };
         let (Some(first), Some(last)) = (msg.0.first(), msg.0.last()) else {
@@ -352,7 +494,7 @@ pub fn render_all(
         if let Some(p) = prev {
             out.extend_from_slice(words::between(p, first).as_bytes());
         }
-        out.extend_from_slice(&said);
+        append(&mut out, said);
         prev = Some(last);
     }
     out
@@ -403,33 +545,37 @@ impl From<Count> for Msg {
 impl Clause {
     /// The names of the clause, in the order it says them.
     pub fn names_mut(&mut self) -> Vec<&mut Name> {
+        let mut names = Vec::new();
+        self.each_name(&mut |name| names.push(name));
+        names
+    }
+
+    /// Gives each name of the clause to `each`, in the order it says them.
+    fn each_name<'a>(&'a mut self, each: &mut impl FnMut(&'a mut Name)) {
         match self {
             Self::Of(name, of) => {
-                let mut names = vec![name];
-                names.extend(of.names_mut());
-                names
+                each(name);
+                of.each_name(each);
             }
             Self::Moved { first, second, .. } => {
-                let mut names = vec![first];
-                names.extend(second.as_mut());
-                names
+                each(first);
+                second.iter_mut().for_each(each);
             }
-            Self::Archived(_, name) => name.iter_mut().collect(),
+            Self::Archived(_, name) => name.iter_mut().for_each(each),
             Self::IdTaken(_, name)
             | Self::Mismatch(name, ..)
-            | Self::FinishedMove(name) => vec![name],
+            | Self::FinishedMove(name, _) => each(name),
             Self::Relinked(names)
             | Self::Unblocked(names)
             | Self::Followed(names, _)
             | Self::Looped(names)
             | Self::Cycle(names)
-            | Self::Twins(_, _, names) => names.iter_mut().collect(),
+            | Self::Twins(_, _, names) => names.iter_mut().for_each(each),
             Self::Blocked(name, blockers, _) => {
-                let mut names = vec![name];
-                names.extend(blockers.iter_mut().map(|b| &mut b.0));
-                names
+                each(name);
+                blockers.iter_mut().map(|b| &mut b.0).for_each(each);
             }
-            Self::Hint(hint) | Self::Tail(hint) => hint.names_mut(),
+            Self::Hint(hint) | Self::Tail(hint) => hint.each_name(each),
             Self::IdInBoth(..)
             | Self::IdOnLinesOf(..)
             | Self::IdLeftIn(..)
@@ -445,34 +591,21 @@ impl Clause {
             | Self::TakesNoTasks(_)
             | Self::Fail(_)
             | Self::Logged(_)
-            | Self::Command(_) => Vec::new(),
+            | Self::Command(_) => {}
         }
-    }
-
-    /// What the clause says when it is shown on the row the task is on
-    /// already: where it went is left out.
-    #[must_use]
-    pub fn unmoved(&self) -> Self {
-        let mut clause = self.clone();
-        if let Self::Moved { second: at, .. } | Self::Archived(_, at) =
-            &mut clause
-        {
-            *at = None;
-        }
-        clause
     }
 }
 
 impl Of {
-    fn names_mut(&mut self) -> Vec<&mut Name> {
+    fn each_name<'a>(&'a mut self, each: &mut impl FnMut(&'a mut Name)) {
         match self {
-            Self::Waits(_, names)
-            | Self::Stopped(names, _)
-            | Self::WasBlockedBy(names) => names.iter_mut().collect(),
-            Self::BlockedBy(blockers, _) => {
-                blockers.iter_mut().map(|b| &mut b.0).collect()
+            Self::Waits(_, names) | Self::Stopped(names, _) => {
+                names.iter_mut().for_each(each);
             }
-            Self::Reopened(at, _) => at.iter_mut().collect(),
+            Self::BlockedBy(blockers, _) => {
+                blockers.iter_mut().map(|b| &mut b.0).for_each(each);
+            }
+            Self::Reopened(at, _) => at.iter_mut().for_each(each),
             Self::Fixed(_)
             | Self::Started(_)
             | Self::StartedBy(..)
@@ -499,33 +632,34 @@ impl Of {
             | Self::Reprioritized(..)
             | Self::HasPriority(_)
             | Self::Added(..)
-            | Self::WouldCloseCycle(_)
             | Self::NextAdded(..)
-            | Self::Claim(..) => Vec::new(),
+            | Self::Claim(..) => {}
         }
     }
 }
 
 impl Hint {
-    fn names_mut(&mut self) -> Vec<&mut Name> {
+    fn each_name<'a>(&'a mut self, each: &mut impl FnMut(&'a mut Name)) {
         match self {
-            Self::Run(_, names, _) => names.iter_mut().collect(),
+            Self::Run(call) | Self::StartFirst(call) => {
+                call.names_mut().iter_mut().for_each(each);
+            }
+            Self::NowOn(_, names) => names.iter_mut().for_each(each),
             Self::Undep(task, on) => {
-                let mut names = vec![task];
-                names.extend(on.iter_mut());
-                names
+                each(task);
+                on.iter_mut().for_each(each);
             }
             Self::Blocked(or) | Self::OwnBlocked(or) => {
-                or.as_deref_mut().map_or_else(Vec::new, Self::names_mut)
+                if let Some(or) = or.as_deref_mut() {
+                    or.each_name(each);
+                }
             }
-            Self::StartFirst(name)
-            | Self::NewId(name, _)
-            | Self::RenewId(name, _) => vec![name],
-            Self::UseId(..)
+            Self::NewId(name, _) | Self::RenewId(name, _) => each(name),
+            Self::ById(_)
             | Self::PriorityFirst(_)
             | Self::Usage(_)
             | Self::Words(_)
-            | Self::KeptIn(_) => Vec::new(),
+            | Self::KeptIn(_) => {}
         }
     }
 }

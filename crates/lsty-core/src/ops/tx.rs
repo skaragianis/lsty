@@ -2,6 +2,7 @@
 
 use std::{
     borrow::Cow,
+    cell::{Cell, RefCell},
     collections::{HashMap, HashSet},
     path::PathBuf,
     sync::Arc,
@@ -11,22 +12,24 @@ use rustix::fs::Mode as Perm;
 
 use super::{
     Pass,
-    env::Env,
+    env::{Actor, Env},
+    holders::Holders,
     landing::Landing,
     refs::{Target, find, no_task},
     reopen::reopens_empty,
     result::Passed,
-    staged::{LineRef, Path, Row, StagedFile},
+    staged::{LineRef, Mark, Path, Row, StagedFile, scanned},
+    step::step_of,
 };
 use crate::{
     dates::Date,
     discover::FileState,
     errs::{
         After, Code, Error, Field, Fixed, Hint, Msg, Name, Nr, Of, Place,
-        Result, Source, Verb, Words,
+        Result, Source, Staged, StagedRow, Verb, Words,
     },
     fsio,
-    list::{Snapshot, State, Task, TaskId},
+    list::{FoundId, Snapshot, State, Task, TaskId},
     todotxt::{Line, share},
 };
 
@@ -76,6 +79,12 @@ pub(super) struct Tx {
     pub(super) own: Option<Vec<LineRef>>,
     /// Lines changed as a side effect.
     pub(super) side: Vec<LineRef>,
+    /// Lines a move or an undo wrote with the bytes they were read with:
+    /// see [`StagedFile::write_over`].
+    pub(super) over: Vec<LineRef>,
+    /// Whether the step keeps an undo record, the only reader of `over`:
+    /// a step notes no line without it.
+    pub(super) records: bool,
     /// Lines the operation created as a by-product.
     pub(super) spawned: Vec<LineRef>,
     pub(super) messages: Vec<Msg>,
@@ -96,13 +105,17 @@ pub(super) struct Tx {
     pub(super) lost: Vec<(usize, Vec<u8>)>,
     /// The new id of the line each replaced id found: a `dep:` on it
     /// follows.
-    pub(super) renamed: HashMap<Vec<u8>, Vec<u8>>,
+    pub(super) renamed: HashMap<Vec<u8>, FoundId>,
     /// Both lines of each pair: a task and the copy of it in the other
     /// file. Neither can be paired again.
     pub(super) paired: HashSet<TaskId>,
     /// The moved tasks, and the copies they were paired with, whose id is
     /// on yet another line.
     pub(super) crowded: Vec<TaskId>,
+    /// The task the last move took out of its file and the row it went to
+    /// in the other ([`Tx::moved_to`]). A note about a task moved follows
+    /// its move at once, before any other move.
+    sent: Option<(TaskId, LineRef)>,
     /// A file written after the two lists, whole: its path and bytes.
     pub(super) log: Option<LogFile>,
     /// The permission bits each file had when it was read, none when it was
@@ -113,6 +126,14 @@ pub(super) struct Tx {
     after: Option<Rebuilt>,
     /// The targets of the call being run, which a hint to repeat it names.
     called: Vec<Target>,
+    /// Who runs it: of an agent, a number its hint names carries a guard.
+    pub(super) actor: Actor,
+    /// What answers the questions about ids, once a second is asked since
+    /// the list was last built (see [`Tx::with_holders`]).
+    pub(super) holders: RefCell<Option<Holders>>,
+    /// Whether a question about ids was asked since the list was last
+    /// built.
+    pub(super) asked: Cell<bool>,
 }
 
 /// The list built from staged lines, kept with the states of both files
@@ -120,8 +141,8 @@ pub(super) struct Tx {
 /// has changed.
 #[derive(Debug)]
 struct Rebuilt {
-    todo: u64,
-    done: u64,
+    todo: Mark,
+    done: Mark,
     snap: Arc<Snapshot>,
 }
 
@@ -137,6 +158,7 @@ impl Tx {
         {
             return Arc::clone(&kept.snap);
         }
+        self.forget_holders();
         let mut found = env.found.clone();
         if found.state == FileState::Missing {
             // Writing the list made the file.
@@ -166,6 +188,8 @@ impl Tx {
             primary: Vec::new(),
             own: None,
             side: Vec::new(),
+            over: Vec::new(),
+            records: false,
             spawned: Vec::new(),
             messages: Vec::new(),
             notes: Vec::new(),
@@ -176,10 +200,14 @@ impl Tx {
             renamed: HashMap::new(),
             paired: HashSet::new(),
             crowded: Vec::new(),
+            sent: None,
             log: None,
             modes: (None, None),
             after: None,
             called: Vec::new(),
+            actor: Actor::Human,
+            holders: RefCell::default(),
+            asked: Cell::new(false),
         }
     }
 
@@ -190,13 +218,84 @@ impl Tx {
     /// Every row of both files whose text is not the one read, with its
     /// place.
     pub(super) fn edited_rows(&self) -> impl Iterator<Item = (LineRef, &Row)> {
+        self.rows_where(Row::edited)
+    }
+
+    /// Every row of both files that `keep` keeps, with its place: a pass
+    /// over each.
+    pub(super) fn rows_where(
+        &self,
+        keep: impl Fn(&Row) -> bool + Copy,
+    ) -> impl Iterator<Item = (LineRef, &Row)> {
         [Source::Todo, Source::Done]
             .into_iter()
             .flat_map(move |source| {
                 let rows = self.file(source).rows().iter().enumerate();
-                rows.filter(|(_, row)| row.edited())
+                rows.inspect(|_| scanned(1))
+                    .filter(move |(_, row)| keep(row))
                     .map(move |(index, row)| (LineRef { source, index }, row))
             })
+    }
+
+    /// Drops what answers the questions about ids: before the list is
+    /// built, and once no rule asks.
+    pub(super) fn forget_holders(&mut self) {
+        self.holders.get_mut().take();
+        self.asked.set(false);
+    }
+
+    /// Each file's writes, the todo file's first.
+    pub(super) fn writes(&self) -> [u64; 2] {
+        [self.todo.writes(), self.done.writes()]
+    }
+
+    /// Runs `f`, which writes the row `at` and no other (the order it
+    /// may), and files that row in the holders when they held every write
+    /// before it.
+    pub(super) fn refiled(
+        &mut self,
+        at: Option<LineRef>,
+        f: impl FnOnce(&mut Self),
+    ) {
+        let before = self.writes();
+        #[cfg(test)]
+        drop(self.take_touched());
+        f(self);
+        #[cfg(test)]
+        {
+            let others = self.take_touched().filter(|&row| Some(row) != at);
+            let others: Vec<_> = others.collect();
+            assert_eq!(others, [], "a refiled write writes only its own row");
+        }
+        let mut kept = self.holders.borrow_mut();
+        if let Some(held) = kept.as_mut().filter(|held| held.seen == before) {
+            if let Some(at) = at {
+                self.file_row(held, at);
+            }
+            held.seen = self.writes();
+        }
+    }
+
+    /// [`Tx::set_line`], filed in the holders: for a write that asks
+    /// again after it.
+    pub(super) fn set_line_filed(
+        &mut self,
+        task: TaskId,
+        line: Line,
+        path: Path,
+    ) {
+        let at = self.line_ref(task).ok();
+        self.refiled(at, |tx| tx.set_line(task, line, path));
+    }
+
+    /// The rows written since the last call, both files.
+    #[cfg(test)]
+    fn take_touched(&mut self) -> impl Iterator<Item = LineRef> {
+        let rows = |source, rows: Vec<usize>| {
+            rows.into_iter().map(move |index| LineRef { source, index })
+        };
+        let todo = rows(Source::Todo, self.todo.take_touched());
+        todo.chain(rows(Source::Done, self.done.take_touched()))
     }
 
     pub(super) fn file_mut(&mut self, source: Source) -> &mut StagedFile {
@@ -240,8 +339,31 @@ impl Tx {
     pub(super) fn name(&self, id: TaskId) -> Name {
         match self.line_ref(id) {
             Ok(at) => self.row_name(at),
-            Err(_) => Name::new(self.handle(id), None, Source::Todo, None),
+            Err(_) => Name::new(self.handle(id), Source::Todo, None),
         }
+    }
+
+    /// [`Tx::name`] for a clause about the task after the write: its row
+    /// is the line a move put it on, when it was archived, which `place_names`
+    /// numbers in the list the write leaves.
+    pub(super) fn name_sent(&self, id: TaskId) -> Name {
+        let name = self.name(id);
+        match self.sent.filter(|&(of, _)| of == id) {
+            Some((_, to)) => Name {
+                row: StagedRow::Row(to),
+                source: to.source,
+                place: None,
+                staged: Staged::Read,
+                ..name
+            },
+            None => name,
+        }
+    }
+
+    /// Records that a move put the task `id` on the row `to` of the other
+    /// file.
+    pub(super) fn moved_to(&mut self, id: TaskId, to: LineRef) {
+        self.sent = Some((id, to));
     }
 
     /// How messages name a task: the reference its target used, or its
@@ -257,26 +379,20 @@ impl Tx {
         }
     }
 
-    /// The reference as the caller wrote it; the handle when it was not
-    /// given.
-    pub(super) fn given(&self, id: TaskId) -> String {
-        let given = self
-            .snap
-            .task(id)
-            .and_then(|task| self.row(task))
-            .and_then(|row| row.given.clone());
-        given.unwrap_or_else(|| self.handle(id))
-    }
-
     /// The line of a task as staged now.
     pub(super) fn current(&self, id: TaskId) -> Option<Line> {
         let task = self.snap.task(id)?;
         let row = self.row(task)?;
-        Some(Line::parse_shared(&row.raw))
+        Some(Line::clone(&row.line()))
     }
 
     fn row(&self, task: &Task) -> Option<&Row> {
-        self.file(task.source()).rows().get(task.nr().index())
+        self.row_at(task.line_ref())
+    }
+
+    /// The row at `at`.
+    pub(super) fn row_at(&self, at: LineRef) -> Option<&Row> {
+        self.file(at.source).rows().get(at.index)
     }
 
     /// The target as the action aimed it, at its line now.
@@ -290,6 +406,12 @@ impl Tx {
     /// Whether `target` names a line of the done file that reopening
     /// would leave empty.
     pub(super) fn names_emptied(&self, target: &Target) -> bool {
+        // A line of the todo file lands in the todo file.
+        if matches!(target.line(), Some((Source::Todo, _))) {
+            return false;
+        }
+        #[cfg(test)]
+        EMPTIED_ASKED.with(|n| n.set(n.get() + 1));
         self.found(target).is_some_and(|task| {
             task.source() == Source::Done
                 && reopens_empty(self.snap.line(task))
@@ -306,22 +428,23 @@ impl Tx {
             let (source, nr) = target.line().unwrap_or((Source::Todo, 0));
             // The line is one of the reading, which `Read` names.
             let place = u32::try_from(nr).ok().and_then(Nr::new);
-            let name = Name::new(handle, None, source, place.map(Place::Read));
+            let name = Name::new(handle, source, place.map(Place::Read));
             return Ok(Picked::Gone(name.of(Of::Fixed(Fixed::AlreadyGone))));
         };
         if !target.accepts(task) {
             let name = self.snap.name(task, handle);
-            let typed = name.clone().typed(target.reference());
-            let hint = self.reopen_hint((task.task_id(), typed), After::First);
+            let typed = target.naming(name.clone());
+            let hint =
+                self.call_step(Verb::Reopen, (task, typed), After::First);
             return Err(closed(&self.snap, task, name, hint));
         }
         let (source, index, id) =
             (task.source(), task.nr().index(), task.task_id());
-        if let Some(row) = self.file_mut(source).rows_mut().get_mut(index)
+        if let Some(row) = self.file_mut(source).row_named(index)
             && row.handle.is_none()
         {
             row.handle = Some(handle);
-            row.given = Some(target.reference());
+            row.id_typed = target.is_id_typed();
         }
         Ok(Picked::Task(id))
     }
@@ -409,6 +532,24 @@ impl Tx {
         Ok(())
     }
 
+    /// Notes that the step wrote `lines`; see [`StagedFile::write_over`].
+    pub(super) fn write_over(
+        &mut self,
+        lines: impl IntoIterator<Item = LineRef>,
+    ) {
+        if !self.records {
+            return;
+        }
+        for line in lines {
+            // a line given other bytes is changed already
+            let file = self.file_mut(line.source);
+            if file.rows()[line.index].as_read() {
+                file.write_over(line.index);
+                self.over.push(line);
+            }
+        }
+    }
+
     /// Stages `raw` as the new text of a task. The same text as now
     /// stages nothing.
     pub(super) fn set(
@@ -417,16 +558,41 @@ impl Tx {
         raw: impl AsRef<[u8]>,
         path: Path,
     ) {
-        let Some(task) = self.snap.task(id) else {
-            return;
-        };
+        let raw = raw.as_ref();
+        if let Some(row) = self.changed_row(id, raw, path) {
+            row.raw = share(raw);
+        }
+    }
+
+    /// The row of task `id` when `raw` is not its text, its path raised
+    /// to `path`.
+    fn changed_row(
+        &mut self,
+        id: TaskId,
+        raw: &[u8],
+        path: Path,
+    ) -> Option<&mut Row> {
+        let task = self.snap.task(id)?;
         let (source, index) = (task.source(), task.nr().index());
-        if let Some(row) = self.file_mut(source).rows_mut().get_mut(index) {
-            let raw = raw.as_ref();
-            if *row.raw != *raw {
-                row.raw = share(raw);
-                row.path = row.path.max(path);
-            }
+        let row = self.file_mut(source).row_mut(index)?;
+        if *row.raw == *raw {
+            return None;
+        }
+        row.path = row.path.max(path);
+        Some(row)
+    }
+
+    /// Drops the parses the rows kept, when every check is done.
+    pub(super) fn forget_lines(&mut self) {
+        self.todo.forget_lines();
+        self.done.forget_lines();
+    }
+
+    /// Stages `line` as the new text of a task, keeping the parse for the
+    /// checks. The same text as now stages nothing.
+    pub(super) fn set_line(&mut self, id: TaskId, line: Line, path: Path) {
+        if let Some(row) = self.changed_row(id, line.raw(), path) {
+            row.set_line(line);
         }
     }
 
@@ -436,7 +602,7 @@ impl Tx {
             return;
         };
         let (source, index) = (task.source(), task.nr().index());
-        if let Some(row) = self.file_mut(source).rows_mut().get_mut(index) {
+        if let Some(row) = self.file_mut(source).row_mut(index) {
             row.raw = Arc::default();
             row.blanked = true;
         }
@@ -452,7 +618,7 @@ impl Tx {
         };
         let row = usize::try_from(nr - 1)
             .ok()
-            .and_then(|index| self.todo.rows_mut().get_mut(index));
+            .and_then(|index| self.todo.row_mut(index));
         if let Some(row) = row
             && !row.raw.is_empty()
             && Line::is_blank_text(&row.raw)
@@ -574,20 +740,22 @@ pub(super) fn wrong_state(
         .with_field("state", Field::Str(state.as_str().to_owned()))
 }
 
-/// A hint to run `verb` on `names`, then `after`: `use lsty reopen 3
-/// first`, where the TUI writes the command its own way and the tasks by
-/// their rows; each name's role says what a selection makes of it.
-pub(super) fn run_hint(
-    verb: Verb,
-    names: impl IntoIterator<Item = Name>,
-    after: After,
-) -> Hint {
-    Hint::Run(verb, names.into_iter().collect(), after)
+#[cfg(test)]
+thread_local! {
+    /// How many hints were built, and how many targets were looked up for
+    /// a line of the done file that reopening would empty, so that a test
+    /// can hold a write that refuses nothing to none of either.
+    pub(super) static HINTED: Cell<usize> =
+        const { Cell::new(0) };
+    pub(super) static EMPTIED_ASKED: Cell<usize> =
+        const { Cell::new(0) };
 }
 
-/// Whether the command a hint names takes a task: a call is named whole
-/// only when it takes each of its targets.
-pub(super) type Takes<'a> = &'a dyn Fn(&Task) -> bool;
+/// Counts one hint built (`HINTED`).
+pub(super) fn hinted() {
+    #[cfg(test)]
+    HINTED.with(|n| n.set(n.get() + 1));
+}
 
 impl Tx {
     /// Notes `targets` as those of the call, which a hint to repeat it
@@ -601,68 +769,70 @@ impl Tx {
         find(&self.snap, &*self.landed(target).ok()?).ok()?
     }
 
-    /// The task each target of the call names, where one is found.
-    pub(super) fn called_tasks(
-        &self,
-    ) -> impl Iterator<Item = Option<&Task>> + '_ {
-        self.called.iter().map(|t| self.found(t))
-    }
-
     /// The task `id` as the caller typed it.
     pub(super) fn typed(&self, id: TaskId) -> Name {
-        self.name(id).typed(self.given(id))
+        let row = self.snap.task(id).and_then(|task| self.row(task));
+        let name = self.name(id);
+        if !row.is_some_and(|row| row.id_typed) {
+            return name;
+        }
+        let typed = ["id:", &name.typed].concat();
+        Name {
+            by_id: true,
+            ..name.typed(typed)
+        }
     }
 
     /// The refusal of a change to the done or archived `task`.
     pub(super) fn closed(&self, task: &Task) -> Error {
         let id = task.task_id();
-        let hint = self.reopen_hint((id, self.typed(id)), After::First);
+        let hint =
+            self.call_step(Verb::Reopen, (task, self.typed(id)), After::First);
         closed(&self.snap, task, self.name(id), hint)
     }
 
-    /// The hint to reopen `refused` as [`Self::call_hint`] gives it: a
-    /// reopen refuses a line it would empty.
-    pub(super) fn reopen_hint(
-        &self,
-        refused: (TaskId, Name),
-        after: After,
-    ) -> Hint {
-        let takes = |t: &Task| !reopens_empty(self.snap.line(t));
-        self.call_hint((Verb::Reopen, &takes), refused, after)
+    /// The hint of the call that passes for `task` alone, when `want` then
+    /// `after` is wanted: nothing is said for a selection, which `want`
+    /// would take as a whole ([`step_of`]).
+    pub(super) fn step(&self, task: &Task, want: Verb, after: After) -> Hint {
+        let name = self.typed(task.task_id());
+        step_of((&self.snap, &self.actor), (want, after), (name, task), None)
     }
 
-    /// A hint to run `verb` on the task `id` alone, then `after`: nothing
-    /// is said for a selection, which `verb` would take as a whole.
-    pub(super) fn task_hint(
+    /// The hint of the call that passes for `refused`, as `name` calls it,
+    /// when `want` then `after` is wanted: over every target of the call
+    /// that was refused when it is one of them, else of it alone. A
+    /// priority goes with each task `pri` names, so its call names only
+    /// `refused`.
+    pub(super) fn call_step(
         &self,
-        verb: Verb,
-        id: TaskId,
+        want: Verb,
+        (refused, name): (&Task, Name),
         after: After,
     ) -> Hint {
-        Hint::Run(verb, vec![self.typed(id).alone()], after)
-    }
-
-    /// A hint to run `verb` again as the call that was refused ran: over
-    /// every target of it, when `takes` each of them. Else `refused`, as
-    /// `name` calls it, is named alone, which a selection leaves out.
-    pub(super) fn call_hint(
-        &self,
-        (verb, takes): (Verb, Takes<'_>),
-        (refused, name): (TaskId, Name),
-        after: After,
-    ) -> Hint {
-        let tasks: Vec<_> = self.called_tasks().collect();
-        let inside = tasks.iter().flatten().any(|f| f.task_id() == refused);
-        let each = tasks.iter().flatten().all(|f| takes(f));
-        let names: Vec<Name> = if inside && each {
-            let name = |(t, f): (&Target, Option<&Task>)| {
-                Some(self.snap.name(f?, t.reference()).called())
+        let inside = self.called.iter().any(|t| {
+            self.found(t)
+                .is_some_and(|f| f.task_id() == refused.task_id())
+        });
+        let call = inside.then(|| {
+            if matches!(after, After::Priority(_)) {
+                return vec![(name.clone().called(), refused)];
+            }
+            let named = |t: &Target| {
+                let task = self.found(t)?;
+                Some((
+                    t.naming(self.snap.name(task, String::new())).called(),
+                    task,
+                ))
             };
-            self.called.iter().zip(tasks).filter_map(name).collect()
-        } else {
-            vec![name.alone()]
-        };
-        run_hint(verb, names, after)
+            self.called.iter().filter_map(named).collect()
+        });
+        step_of(
+            (&self.snap, &self.actor),
+            (want, after),
+            (name, refused),
+            call,
+        )
     }
 }
 

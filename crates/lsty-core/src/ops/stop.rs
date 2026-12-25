@@ -15,7 +15,7 @@ use super::{
 use crate::{
     errs::{Fixed, Of, Result},
     list::{State, TaskId},
-    todotxt::anchored,
+    todotxt::anchored_cut,
 };
 
 /// Removes `started:`, `owner:` and `ended:` from each underway target.
@@ -33,7 +33,7 @@ pub fn stop(
     run(env, "stop", false, |tx| {
         let guard = Guard {
             actor: &env.actor,
-            mode: ClaimMode::Ends,
+            mode: ClaimMode::Guarded,
             opts,
         };
         tx.each_guarded(targets, guard, |tx, id| stop_task(tx, env, id))
@@ -43,15 +43,16 @@ pub fn stop(
 fn stop_task(tx: &mut Tx, env: &Env<'_>, id: TaskId) -> Result<()> {
     let name = tx.name(id);
     let task = tx.task(id).ok_or_else(gone)?;
-    let (state, line) = (task.state(), tx.snapshot().line(task).clone());
-    if state != State::Doing {
+    let line = tx.snapshot().line(task);
+    let today = env.clock.today_stamp();
+    let doing = (task.state() == State::Doing).then_some(line);
+    let Some(stopped) =
+        doing.and_then(|l| anchored_cut(l, today, is_claim_tag))
+    else {
         tx.pass(id, (Pass::NotUnderway, None), None);
         return Ok(());
-    }
-    let stopped = anchored(&line.parts(), env.clock.today_stamp(), |l| {
-        l.cut(is_claim_tag)
-    });
-    tx.set(id, stopped.raw(), Path::Action);
+    };
+    tx.set_line(id, stopped, Path::Action);
     tx.did(name.of(Of::Fixed(Fixed::Stopped)));
     Ok(())
 }

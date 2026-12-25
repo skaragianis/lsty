@@ -4,12 +4,10 @@ use std::{collections::HashSet, sync::Arc};
 
 use super::{
     Pass,
-    claim::{ClaimMode, Guard, check_task_claim},
+    claim::{ClaimMode, Guard},
     env::{Actor, Env, Unmarked},
     ids::Taken,
-    lifecycle::{
-        ClaimOpts, DoOpts, refuse_blocked, refuse_unstarted, say_was_blocked,
-    },
+    lifecycle::{DoOpts, refuse_blocked, refuse_unstarted},
     refs::Target,
     result::Outcome,
     run::run,
@@ -19,45 +17,23 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{After, Clause, Hint, Of, Result, Source, Verb},
+    errs::{After, Clause, Hint, Of, Result, Source, TaskWords, Verb},
     list::{Task, TaskId},
-    todotxt::{Line, Parts, anchored},
+    todotxt::{Holds, Line, Parts, anchored},
 };
 
 /// The tag `wontdo` writes.
 const WONTDO: &[u8] = b"wontdo:true";
 
-/// What the refusal of the blocked `task` tells `actor` to do.
-fn do_blocked_hint(tx: &Tx, actor: &Actor, task: &Task) -> Hint {
-    let id = task.task_id();
-    let again = (id, tx.typed(id));
-    let takes = takes(tx, actor);
-    let again = tx.call_hint((Verb::Do, &takes), again, After::IgnoreBlocked);
+/// What the refusal of the blocked `task` tells to do.
+fn do_blocked_hint(tx: &Tx, task: &Task) -> Hint {
+    let typed = tx.typed(task.task_id());
+    let again = tx.call_step(Verb::Do, (task, typed), After::IgnoreBlocked);
     // Nothing on a cycle can be finished first.
     if task.cycle() {
         return again;
     }
     Hint::Blocked(Some(Box::new(again)))
-}
-
-/// What a text edit that marks `id` done tells `actor` to do: `do`, over
-/// the call when no task of it waits outside it.
-pub(super) fn do_hint(tx: &Tx, actor: &Actor, id: TaskId) -> Hint {
-    let call = named_tasks(tx.called_tasks());
-    let takes = takes(tx, actor);
-    let takes = |t: &Task| takes(t) && !t.waits_outside(&call);
-    tx.call_hint((Verb::Do, &takes), (id, tx.typed(id)), After::None)
-}
-
-/// Whether a `do` by `actor` takes a task: one the actor started, or may
-/// end the claim of.
-fn takes<'a>(tx: &'a Tx, actor: &'a Actor) -> impl Fn(&Task) -> bool + 'a {
-    move |t| {
-        let snap = tx.snapshot();
-        refuse_unstarted(tx, actor, t.task_id(), t).is_ok()
-            && check_task_claim(snap, actor, t, "", ClaimOpts::default())
-                .is_ok()
-    }
 }
 
 /// Completes each target. A task of the done file is accepted, and is a
@@ -84,15 +60,15 @@ pub fn finish(
             && !spawns_from_done(tx, &targets, env.unmarked, opts.wontdo);
         let guard = Guard {
             actor: &env.actor,
-            mode: ClaimMode::Ends,
+            mode: ClaimMode::Guarded,
             opts: opts.claim,
         };
         let mut fin = Finishing {
             opts,
             archive,
-            call: named_tasks(targets.iter().map(|t| tx.found(t))),
+            call: named_tasks(tx, &targets),
             pending: Vec::new(),
-            taken: Taken::new(tx.edited_ids()),
+            taken: Taken::new([]),
         };
         let done = tx.each_guarded(&targets, guard, |tx, id| {
             finish_task(tx, env, id, &mut fin)
@@ -133,17 +109,15 @@ fn finish_task(
     }
     refuse_unready(tx, &env.actor, task, fin)?;
     let done = completion(env, &line, opts.wontdo);
-    tx.did(name.of(Of::Done(opts.wontdo, line.text())));
+    tx.did(name.of(Of::Done(opts.wontdo, TaskWords::of(&line))));
+    let wontdo = done.has_wontdo();
     if fin.archive && source == Source::Todo {
         archive_done(tx, id, done.shared())?;
     } else {
-        tx.set(id, done.raw(), Path::Action);
+        tx.set_line(id, done, Path::Action);
     }
     fin.pending
-        .extend(spawn_next(tx, env, id, &done, &mut fin.taken)?);
-    if opts.ignore_blocked {
-        say_was_blocked(tx, id, env.actor.is_human());
-    }
+        .extend(spawn_next(tx, env, id, wontdo, &mut fin.taken)?);
     Ok(())
 }
 
@@ -160,21 +134,21 @@ fn refuse_unready(
         return Ok(());
     }
     let id = task.task_id();
-    refuse_unstarted(tx, actor, id, task)?;
+    refuse_unstarted(tx, actor, (id, task))?;
     // A prerequisite of the call is done by the time its turn comes.
-    if task.waits_outside(&fin.call) && !fin.opts.ignore_blocked {
-        let hint = do_blocked_hint(tx, actor, task);
+    if tx.snapshot().waits_outside(task, &fin.call) && !fin.opts.ignore_blocked
+    {
+        let hint = || do_blocked_hint(tx, task);
         refuse_blocked(tx, (id, task), hint, actor.is_human())?;
     }
     Ok(())
 }
 
-/// The ids of `tasks`, those targets name: a prerequisite among them is
-/// done by the time the task waiting for it is, so it does not block.
-fn named_tasks<'a>(
-    tasks: impl Iterator<Item = Option<&'a Task>>,
-) -> HashSet<TaskId> {
-    tasks.flatten().map(Task::task_id).collect()
+/// The tasks the targets name: a prerequisite among them is done by the
+/// time the task waiting for it is, so it does not block.
+fn named_tasks(tx: &Tx, targets: &[Target]) -> HashSet<TaskId> {
+    let found = targets.iter().filter_map(|t| tx.found(t));
+    found.map(Task::task_id).collect()
 }
 
 /// Why, and what follows it, a command says about a task that is already
@@ -198,8 +172,8 @@ pub(super) fn already_done(
     } else {
         Pass::AlreadyDone
     };
-    let hint =
-        (why != repeats).then(|| tx.task_hint(Verb::Reopen, id, After::First));
+    let task = tx.task(id).filter(|_| why != repeats);
+    let hint = task.map(|task| tx.step(task, Verb::Reopen, After::First));
     (why, hint)
 }
 
@@ -233,8 +207,9 @@ fn archive_done(tx: &mut Tx, id: TaskId, done: Arc<[u8]>) -> Result<()> {
     let file = tx.file_of(Source::Done);
     let at = tx.written_name(line)?.moved_from(&tx.name(id));
     tx.did(Clause::Archived(file, Some(at)));
-    if over {
-        tx.say_interrupted(line)?;
+    if let Some(key) = over {
+        tx.write_over([line]);
+        tx.say_interrupted(line, &key)?;
     }
     Ok(())
 }
@@ -253,9 +228,8 @@ fn completion(env: &Env<'_>, line: &Line, wontdo: bool) -> Line {
         completed: Some(today),
         ..line.parts()
     };
-    anchored(&parts, today, |done| {
-        let owned = done.clone();
-        let mut done = finished_by(&env.actor, line, done);
+    let settled = anchored(&parts, today, |before| {
+        let mut done = finished_by(&env.actor, line, before.clone());
         if wontdo && !done.has_wontdo() {
             let first = first_of_key(&done, b"wontdo");
             let set = first.and_then(|at| done.replace_token(at, WONTDO));
@@ -267,14 +241,18 @@ fn completion(env: &Env<'_>, line: &Line, wontdo: bool) -> Line {
                 .cut(|t| t.is_tag(b"ended"))
                 .with_token(ended.as_bytes());
         }
-        let done = match line.priority().filter(|_| env.config.keep_priority) {
+        match line.priority().filter(|_| env.config.keep_priority) {
             Some(priority) => done
                 .cut(|t| t.is_tag(b"pri"))
                 .with_token(format!("pri:{priority}").as_bytes()),
             None => done,
-        };
-        Some(done).filter(Line::has_text).unwrap_or(owned)
-    })
+        }
+    });
+    // Asked of the settled line: the creation date it may have got makes
+    // a date word text again.
+    Some(settled)
+        .filter(|done| done.holds() > Holds::Nothing)
+        .unwrap_or_else(|| anchored(&parts, today, Line::clone))
 }
 
 /// `done` with the `owner:` of whoever finished the task: kept when it is

@@ -5,11 +5,13 @@
 //! action is aimed from, and covers both files: one line that changed,
 //! moved or went refuses the whole undo, and nothing is written. A line
 //! that was taken away is put back whatever became of its neighbours. The
-//! rule layer does not run, since an undo restores what was there.
+//! rule layer does not run, since an undo restores what was there; the
+//! ids it puts back are checked against those another writer gave out.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ops::RangeInclusive,
+    sync::Arc,
 };
 
 use super::{
@@ -25,7 +27,7 @@ use crate::{
     errs::{Clause, Code, Error, Fixed, Msg, Nr, Result, Source, Way},
     lineid,
     list::Snapshot,
-    todotxt::{Line, share},
+    todotxt::{Line, raw_id, share},
 };
 
 /// Reverts `rec`, or refuses when a line it wrote no longer stands.
@@ -53,7 +55,7 @@ pub fn redo(env: &Env<'_>, rec: &UndoRecord) -> Result<Outcome> {
 pub fn lands(rec: &UndoRecord, snap: &Snapshot) -> bool {
     rec.files.iter().all(|f| {
         let now = &snap.file(f.source).lines;
-        !f.stale(now, kept_in(f.post(), now).as_deref())
+        !f.stale(now, kept_in(f.post(), now).map(|k| k.lines).as_deref())
     })
 }
 
@@ -62,7 +64,7 @@ impl FileRecord {
     /// operation staged are followed by number; the others by a diff.
     #[must_use]
     pub fn pre_to_post(&self) -> Vec<Option<usize>> {
-        let mut map = self.diff_pre_to_post().to_vec();
+        let mut map = self.diff_pre_to_post();
         for change in &self.changes {
             let Some(before) = change.nr_before else {
                 continue;
@@ -136,13 +138,20 @@ fn apply(env: &Env<'_>, rec: &UndoRecord, way: Way) -> Result<Outcome> {
         let mut own = Vec::new();
         for plan in &plans {
             let source = plan.rec.source;
-            let rows = plan.revert(tx.file_mut(source));
+            let mut over = Vec::new();
+            let rows = plan.revert(tx.file_mut(source), &mut over);
+            tx.write_over(
+                over.into_iter().map(|index| LineRef { source, index }),
+            );
             own.extend(
                 rows.into_iter().map(|index| LineRef { source, index }),
             );
         }
         tx.own = Some(own);
         tx.dest = Some(returned_to(tx));
+        if let Some(id) = tx.retaken(&plans) {
+            return Err(refused().with_hint(tx.held_by(&id)));
+        }
         Ok(())
     })?;
     // A line the record wrote stands, but one it moved or blanked went:
@@ -153,6 +162,109 @@ fn apply(env: &Env<'_>, rec: &UndoRecord, way: Way) -> Result<Outcome> {
     env.give_back(out.into_after());
     Err(refused())
 }
+
+impl Tx {
+    /// A line's own id the undo gives back on the rows it put back text on
+    /// that it makes shared: on at most one line before the operation (for
+    /// a redo, the undo) and on several after, another writer having put it
+    /// on a line since. An id shared before is given back as it was.
+    fn retaken(&self, plans: &[Plan<'_>]) -> Option<Vec<u8>> {
+        if unchanged(&self.snap, plans) {
+            return None;
+        }
+        // the ids of the lines put back that the step did not read there,
+        // and that the list read on a line: two lines put back with one
+        // were two before the step, so only a line read can make it shared
+        let mut given: Vec<&[u8]> = self
+            .edited_rows()
+            .filter_map(|(_, row)| {
+                let had = row.task.and_then(|t| self.snap.task(t));
+                let had = had.and_then(|t| self.snap.id_text(t));
+                raw_id(&row.raw).filter(|&id| had != Some(id))
+            })
+            .filter(|id| self.snap.tasks_with_id(id).next().is_some())
+            .collect();
+        given.sort_unstable();
+        // on a line now: those read with it that stay as read, and the run
+        // of lines put back with it; a line put back that keeps the id it
+        // was read with held it before the step too, so `then` counts it
+        let as_read = |id| {
+            let read = self.snap.tasks_with_id(id);
+            read.filter(|t| {
+                self.row_at(t.line_ref()).is_some_and(|r| !r.changed())
+            })
+            .count()
+        };
+        let shared: Vec<&[u8]> = given
+            .chunk_by(|a, b| a == b)
+            .filter_map(|run| Some((*run.first()?, run.len())))
+            .filter(|&(id, n)| as_read(id) + n > 1)
+            .map(|(id, _)| id)
+            .collect();
+        // A file whose lines the record did not keep held none of them.
+        let then = [Source::Todo, Source::Done]
+            .into_iter()
+            .filter_map(|source| before(plans, source))
+            .flatten();
+        let then = held(&shared, then);
+        let lost = shared.into_iter().zip(then).find(|&(_, n)| n <= 1);
+        lost.map(|(id, _)| id.to_vec())
+    }
+}
+
+/// How many lines of `lines` hold each of `ids`, sorted, counted up to
+/// two: one pass, which stops at a second holder of each.
+fn held<'a>(
+    ids: &[&[u8]],
+    lines: impl Iterator<Item = &'a Bytes>,
+) -> Vec<usize> {
+    let at = |id: &[u8]| ids.binary_search(&id).ok();
+    let mut held = vec![0_usize; ids.len()];
+    let mut left = ids.len();
+    for line in lines {
+        if left == 0 {
+            break;
+        }
+        // only a line with a word `id:` of one of them is read as a line
+        let mut words = line.split(|&b| b == b' ' || b == b'\t');
+        if !words.any(|w| w.strip_prefix(b"id:").and_then(at).is_some()) {
+            continue;
+        }
+        if let Some(i) = raw_id(line).and_then(at) {
+            held[i] += 1;
+            left -= usize::from(held[i] == 2);
+        }
+    }
+    held
+}
+
+/// Whether the list is as the operation left it: no file it wrote changed
+/// since, and the other file is as the record kept it, or empty.
+fn unchanged(snap: &Snapshot, plans: &[Plan<'_>]) -> bool {
+    [Source::Todo, Source::Done].into_iter().all(|source| {
+        if let Some(plan) = plans.iter().find(|p| p.rec.source == source) {
+            return plan.kept.is_none();
+        }
+        let then = before(plans, source).unwrap_or_default();
+        let now = &snap.file(source).lines;
+        then.len() == now.len()
+            && then.iter().zip(now).all(|(t, l)| **t == *l.raw())
+    })
+}
+
+/// The lines of the file `source` before the operation: those it wrote
+/// over, or those of the other file the record kept; `None` when it kept
+/// none.
+fn before<'p>(plans: &'p [Plan<'_>], source: Source) -> Option<&'p [Bytes]> {
+    let written = plans.iter().find(|p| p.rec.source == source);
+    written.map(|p| p.rec.pre()).or_else(|| {
+        let mut kept = plans.iter().map(|p| p.rec.elsewhere.as_slice());
+        kept.find(|lines| !lines.is_empty())
+    })
+}
+
+/// A line's bytes, shared with the list it was read in.
+type Bytes = Arc<[u8]>;
 
 /// The file that lines were put back into: the first with a line that
 /// was empty and is not any more. The todo file when there is none.
@@ -177,23 +289,23 @@ struct Plan<'a> {
     /// it. `None` when the file is as the record left it.
     kept: Option<Vec<Option<usize>>>,
     /// For a row, the line of the record's `pre` it is.
-    pre_of: HashMap<usize, usize>,
+    pre_of: Vec<Option<usize>>,
 }
 
 impl<'a> Plan<'a> {
     fn new(tx: &Tx, rec: &'a FileRecord) -> Self {
         let now = &tx.snap.file(rec.source).lines;
-        let kept = kept_in(rec.post(), now);
+        let kept = kept_in(rec.post(), now).map(|k| k.lines);
         let at = if kept.is_some() {
             lineid::remap(rec.post(), now)
         } else {
             (0..now.len()).map(Some).collect()
         };
-        let mut pre_of = HashMap::new();
+        let mut pre_of = vec![None; now.len()];
         for (pre, post) in rec.pre_to_post().into_iter().enumerate() {
             let row = post.and_then(|p| at.get(p).copied().flatten());
-            if let Some(row) = row {
-                pre_of.insert(row, pre);
+            if let Some(of) = row.and_then(|row| pre_of.get_mut(row)) {
+                *of = Some(pre);
             }
         }
         Self {
@@ -223,19 +335,25 @@ impl<'a> Plan<'a> {
             .filter(|&s| rows.contains(&order[s]))
             .collect();
         let mut back: Vec<usize> = slots.iter().map(|&s| order[s]).collect();
-        back.sort_by_key(|row| self.pre_of.get(row));
+        back.sort_by_key(|&row| self.pre_of.get(row).copied().flatten());
         for (slot, row) in slots.into_iter().zip(back) {
             order[slot] = row;
         }
     }
 
     /// Reverts the file. Gives the rows of the changes that were the
-    /// operation's own.
-    fn revert(&self, file: &mut StagedFile) -> Vec<usize> {
+    /// operation's own, and puts the rows it wrote over in `over`.
+    fn revert(
+        &self,
+        file: &mut StagedFile,
+        over: &mut Vec<usize>,
+    ) -> Vec<usize> {
         let (mut back, mut own) = (Vec::new(), Vec::new());
         for change in &self.rec.changes {
             let row = self.revert_change(file, change, &mut back);
             own.extend(row.filter(|_| change.own));
+            // a line the step wrote with its own bytes is written so again
+            over.extend(row.filter(|_| change.over));
         }
         back.sort_by_key(|c| c.nr_before.map(Nr::get));
         // The rows the changes took out leave the order in one pass.
@@ -290,7 +408,9 @@ impl<'a> Plan<'a> {
                 break;
             }
             order.pop();
-            file.rows_mut()[last].removed = true;
+            if let Some(row) = file.row_mut(last) {
+                row.removed = true;
+            }
         }
     }
 
@@ -305,21 +425,23 @@ impl<'a> Plan<'a> {
         let row = self.row_index(change);
         match (change.kind, row) {
             (ChangeKind::Changed, Some(i)) => {
-                set_text(&mut file.rows_mut()[i], &change.before);
+                set_text(file, i, &change.before);
                 return Some(i);
             }
             (ChangeKind::Added, Some(i)) => {
-                unadd(file, i);
+                unadd(file, i, self.kept.is_none());
                 return Some(i);
             }
             (ChangeKind::Moved, Some(i)) => {
-                file.rows_mut()[i].moved = true;
+                if let Some(row) = file.row_mut(i) {
+                    row.moved = true;
+                }
                 return Some(i);
             }
             (ChangeKind::Blanked | ChangeKind::Removed, _) => {
                 let row = row.filter(|&i| file.rows()[i].raw.is_empty());
                 if let Some(i) = row {
-                    set_text(&mut file.rows_mut()[i], &change.before);
+                    set_text(file, i, &change.before);
                     return Some(i);
                 }
                 back.push(change);
@@ -345,10 +467,10 @@ struct Places {
 }
 
 impl Places {
-    fn new(order: &[usize], pre_of: &HashMap<usize, usize>) -> Self {
+    fn new(order: &[usize], pre_of: &[Option<usize>]) -> Self {
         let known = order
             .iter()
-            .filter_map(|row| Some((*pre_of.get(row)?, *row)))
+            .filter_map(|&row| Some(((*pre_of.get(row)?)?, row)))
             .collect();
         Self {
             known,
@@ -391,18 +513,23 @@ const fn must_hold(kind: ChangeKind) -> bool {
     matches!(kind, ChangeKind::Changed | ChangeKind::Added)
 }
 
-fn set_text(row: &mut Row, text: &[u8]) {
-    row.raw = share(text);
-    row.blanked = text.is_empty() && !row.orig.is_empty();
+fn set_text(file: &mut StagedFile, index: usize, text: &[u8]) {
+    if let Some(row) = file.row_mut(index) {
+        row.raw = share(text);
+        row.blanked = text.is_empty() && !row.orig.is_empty();
+    }
 }
 
-/// Takes out a line the operation added: the done file keeps a blank
-/// line in its place (`trim_done_end` removes those at its end), the todo
-/// file loses the line.
-fn unadd(file: &mut StagedFile, index: usize) {
-    if file.source == Source::Done {
-        set_text(&mut file.rows_mut()[index], &[]);
+/// Takes out a line the operation added: the todo file loses the line.
+/// The done file blanks it, and when the file is as the operation left it
+/// (`as_left`) loses it too; another writer's change since keeps the blank
+/// in its place (`trim_done_end` removes those at the end).
+fn unadd(file: &mut StagedFile, index: usize, as_left: bool) {
+    if file.source == Source::Done && !as_left {
+        set_text(file, index, &[]);
         return;
     }
-    file.rows_mut()[index].removed = true;
+    if let Some(row) = file.row_mut(index) {
+        row.removed = true;
+    }
 }

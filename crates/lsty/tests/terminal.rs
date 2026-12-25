@@ -46,6 +46,9 @@ const PAUSE: Duration = Duration::from_millis(10);
 const ADDED: &str = "Walk the dog";
 const LIST: &str = "(A) Call client +work\nBuy milk +home\n";
 
+/// What a terminal that does not clear the alternate screen shows there.
+const OLD: char = '\u{2592}';
+
 /// What the program wrote to its terminal.
 struct Screen {
     seen: Vec<u8>,
@@ -175,13 +178,8 @@ impl Grid {
                 params.push(c);
                 self.mode = Mode::Csi(params);
             }
-            Mode::Csi(params) if c == 'H' => {
-                let mut n = params
-                    .split(';')
-                    .map(|p| p.parse::<usize>().map_or(0, |n| n.max(1) - 1));
-                let (row, col) =
-                    (n.next().unwrap_or(0), n.next().unwrap_or(0));
-                self.at = (row.min(ROWS - 1), col.min(COLS - 1));
+            Mode::Csi(params) if matches!(c, 'H' | 'J' | 'h') => {
+                self.finish(&params, c);
             }
             Mode::Text if c == '\x1b' => self.mode = Mode::Esc,
             Mode::Text if !c.is_control() => {
@@ -192,6 +190,27 @@ impl Grid {
                 self.at.1 = col + 1;
             }
             Mode::Esc | Mode::Csi(_) | Mode::Text => {}
+        }
+    }
+
+    /// A control sequence of the program: `H` moves the cursor, `J`
+    /// erases the screen, and the switch to the alternate screen shows
+    /// [`OLD`] cells, as a terminal that does not clear it.
+    fn finish(&mut self, params: &str, last: char) {
+        match last {
+            'J' => self.cells = vec![vec![' '; COLS]; ROWS],
+            'h' if params == "?1049" => {
+                self.cells = vec![vec![OLD; COLS]; ROWS];
+            }
+            'H' => {
+                let mut n = params
+                    .split(';')
+                    .map(|p| p.parse::<usize>().map_or(0, |n| n.max(1) - 1));
+                let (row, col) =
+                    (n.next().unwrap_or(0), n.next().unwrap_or(0));
+                self.at = (row.min(ROWS - 1), col.min(COLS - 1));
+            }
+            _ => {}
         }
     }
 
@@ -496,6 +515,11 @@ fn q_quits_and_restores() -> Check {
     let (mut child, mut screen) = start(&work.root)?;
     screen.wait_for("sort(manual)")?;
     screen.wait_for(env!("CARGO_PKG_VERSION"))?;
+    // The first frame leaves nothing of what the screen held.
+    let rows = screen.grid.rows();
+    if rows.iter().any(|r| r.contains(OLD)) {
+        return Err(format!("old cells kept: {rows:#?}").into());
+    }
     screen.type_keys(b"q")?;
     screen.ends_with(&mut child, 0)?;
     let text = screen.text();

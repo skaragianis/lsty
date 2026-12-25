@@ -17,12 +17,10 @@ use crate::{
     complete::Completion,
     field::{Field, is_sep},
     focus::Keys,
-    grants::DEP,
     line::{Line, LineKind},
     messages::{self, notice},
     model::{Lost, Model},
     segments::{at_end, cleared, described, line_field},
-    text::head,
     track::{Moves, Place, landed_at},
 };
 
@@ -230,8 +228,9 @@ impl Model {
     /// `insert_dependent`: opens the field of a new task below the one
     /// under the cursor, with the `dep:` that makes it wait for that
     /// one. Where `insert_below` has no anchor, it is `insert_below`.
-    /// An archived task is the prerequisite only with an id, as for
-    /// `dep`, and the new task goes at the end of the todo file.
+    /// An archived task is the prerequisite only with an id that finds
+    /// it, as for `dep`, and the new task goes at the end of the todo
+    /// file. A task whose id finds no single task gets a new one on save.
     pub(crate) fn open_dependent(&mut self) {
         if self.refused(Action::InsertDependent, 1) {
             return;
@@ -240,12 +239,12 @@ impl Model {
             return self.open_new(true);
         };
         let task_id = task.task_id();
-        let id = self.snap.id_of(task).map(errs::lossy);
+        let id = self.snap.found_id(task);
         self.open_new(true);
         let word = match id {
             Some(id) => {
                 self.link_id(task_id, &id);
-                Ok(format!("{DEP}{id}"))
+                Ok(id.dep_word())
             }
             None => self.give_id(task_id),
         };
@@ -285,8 +284,8 @@ impl Model {
     pub(crate) fn blocking(&self) -> Option<String> {
         self.edit.as_ref().filter(|d| d.blocks())?;
         let task = self.anchor_task()?;
-        let name = messages::name_of(self.snap.line(task));
-        Some(Status::Blocks(head(&name, 24)).words())
+        let name = messages::words_of(self.snap.line(task));
+        Some(Status::Blocks(name).words())
     }
 
     fn open_new_at(&mut self, anchor: Option<Place>, below: bool) {
@@ -501,7 +500,7 @@ impl Model {
                 let first = first_touched(&outcome);
                 // The field is as the person will see it when the message
                 // names rows and notes the sticky one.
-                self.adopt_then(outcome, clock, |m| {
+                self.adopt_then((outcome, clock), false, |m, _| {
                     m.end_edit();
                     again.then(|| m.open_new_at(first, true));
                 });
@@ -607,7 +606,7 @@ impl Model {
     /// nothing moves without a place.
     pub(crate) fn cursor_to(&mut self, at: Option<Place>) {
         let Some(at) = at else { return };
-        if let Some(i) = self.row_at(at) {
+        if let Some(i) = self.row_near(at, self.cursor) {
             self.cursor = i;
         }
         self.cursor = self.cursor.min(self.rows.len().saturating_sub(1));

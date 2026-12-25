@@ -8,11 +8,11 @@ use super::{
     grant::{Grant, grant_ids},
     idrules::refuse_agent_id,
     ids::Taken,
-    ifabsent::{How, Placed},
-    newline::{clean_text, needs_text},
+    ifabsent::{How, OpenWords, Placed},
+    newline::{invalid_text, refuse_break},
     refs::{Target, invalid_id},
     result::Outcome,
-    rules::{blocked_error, check_rec, expand_first},
+    rules::{blocked_error, check_rec, expand_first, needs_text},
     run::run,
     seen::Seen,
     staged::{LineRef, Path},
@@ -21,11 +21,11 @@ use super::{
 };
 use crate::{
     errs::{
-        Added, Code, Error, Field, Fixed, Msg, Name, Of, Refusal, Result,
-        Source, Words, lossy,
+        Added, Code, Error, Field, Fixed, Msg, Name, Of, Piece, Refusal,
+        Result, Source, TaskWords, Words, lossy,
     },
-    list::{Snapshot, Task},
-    todotxt::{Id, Line, Parts, Priority, build},
+    list::{FoundId, Snapshot, Task},
+    todotxt::{Holds, Id, Line, Parts, Priority, build, typed_parts},
 };
 
 /// Where new lines go.
@@ -62,7 +62,23 @@ pub enum IdChoice {
     /// Every task gets its own random id.
     Random,
     /// The one task gets this id.
-    Chosen(String),
+    Chosen(Id),
+}
+
+impl IdChoice {
+    /// The choice of `id` for the one task of `texts`.
+    ///
+    /// # Errors
+    ///
+    /// A usage error for several texts, and `invalid_value` for an id lsty
+    /// may not write.
+    pub fn chosen(id: &str, texts: usize) -> Result<Self> {
+        if texts > 1 {
+            return Err(Error::new(Code::Usage, Refusal::SharedId)
+                .with_hint(Words::IdEachLine));
+        }
+        Id::new(id).map(Self::Chosen).ok_or_else(|| invalid_id(id))
+    }
 }
 
 /// The tasks to add.
@@ -91,28 +107,40 @@ pub struct AddParams {
 #[derive(Debug)]
 pub(super) struct NewLine {
     pub(super) line: Line,
-    /// The id the text carries.
-    typed: Option<Vec<u8>>,
-    /// The id to append.
+    /// The id the line has, or gets.
     pub(super) wanted: Wanted,
 }
 
 impl NewLine {
+    /// The id a person typed or chose, which lsty may write.
+    pub(super) const fn chosen_id(&self) -> Option<&Id> {
+        match &self.wanted {
+            Wanted::Typed(id) | Wanted::Chosen(id) => Some(id),
+            Wanted::Fresh | Wanted::Random | Wanted::Unwritable(_) => None,
+        }
+    }
+
     /// The id that names the task: the one in the text, or the one
-    /// chosen.
+    /// chosen, or one lsty may not write.
     pub(super) fn key_id(&self) -> Option<&[u8]> {
-        match (&self.typed, &self.wanted) {
-            (Some(typed), _) => Some(typed),
-            (None, Wanted::Chosen(id)) => Some(id.as_bytes()),
-            (None, Wanted::Nothing | Wanted::Fresh | Wanted::Random) => None,
+        match &self.wanted {
+            Wanted::Typed(id) | Wanted::Chosen(id) => {
+                Some(id.as_str().as_bytes())
+            }
+            Wanted::Unwritable(raw) => Some(raw),
+            Wanted::Fresh | Wanted::Random => None,
         }
     }
 }
 
 #[derive(Debug)]
 pub(super) enum Wanted {
-    Nothing,
-    Chosen(String),
+    /// The id the text carries: nothing to append.
+    Typed(Id),
+    /// An id the text carries that lsty may not write: the line keeps it,
+    /// links nothing, and the id rules refuse it.
+    Unwritable(Vec<u8>),
+    Chosen(Id),
     /// A random id for a new line, and none for a line found.
     Fresh,
     /// A random id for a new line, and for a line found without one.
@@ -137,79 +165,53 @@ fn compose_all(env: &Env<'_>, p: &AddParams) -> Result<Vec<NewLine>> {
 }
 
 impl AddParams {
-    /// Refuses what no text can fix: no text at all, or a chosen id that
-    /// does not fit the texts. `add` checks this first.
+    /// Refuses what no text can fix: no text at all, or `blocks` with
+    /// several texts or `if_absent`. `add` checks this first.
     ///
     /// # Errors
     ///
-    /// A usage error for no text or an id given to several texts, and
-    /// `invalid_value` for an id that is not one.
+    /// A usage error.
     pub fn check(&self) -> Result<()> {
         if self.texts.is_empty() {
-            return Err(Error::new(Code::Usage, needs_text()));
+            return Err(needs_text("add"));
         }
         if self.blocks.is_some() && (self.texts.len() > 1 || self.if_absent) {
             return Err(Error::new(Code::Usage, Refusal::AddedAlone));
         }
-        check_chosen(self)
+        Ok(())
     }
-}
-
-fn check_chosen(p: &AddParams) -> Result<()> {
-    let IdChoice::Chosen(chosen) = &p.id else {
-        return Ok(());
-    };
-    if p.texts.len() > 1 {
-        return Err(Error::new(Code::Usage, Refusal::SharedId)
-            .with_hint(Words::IdEachLine));
-    }
-    if !Id::is_valid(chosen) {
-        return Err(invalid_id(chosen));
-    }
-    Ok(())
 }
 
 fn compose(env: &Env<'_>, p: &AddParams, raw: &str) -> Result<NewLine> {
-    let text = clean_text(raw)?;
-    let (own, body) = own_priority(text);
-    if let (Some(own), Some(given)) = (own, p.pri)
+    let text = raw.trim();
+    refuse_break(text.as_bytes(), Piece::Task, Some(Words::Addm))?;
+    // The stamps typed in front are the task's own, as `replace` reads
+    // them; a text of stamps or tags alone has no words.
+    let typed = typed_parts(text.as_bytes());
+    if typed.holds() < Holds::Text {
+        return Err(needs_text("add"));
+    }
+    if typed.done {
+        return Err(invalid_text(Refusal::NewDone.into(), Words::AddThenDo));
+    }
+    if let (Some(own), Some(given)) = (typed.priority, p.pri)
         && own != given
     {
         return Err(Error::new(Code::Usage, Refusal::HasPriority(own)));
     }
     let today = env.clock.today();
     let stamp = p.date.resolve(env.config.include_creation);
-    // A date typed in front is the creation date, so none is added.
-    let typed = backdated(body);
-    let body = typed.unwrap_or(body);
-    let created = (stamp && typed.is_none()).then(|| env.clock.today_stamp());
-    let body = expand_first(body, today)?;
+    let created = typed
+        .created
+        .or_else(|| stamp.then(|| env.clock.today_stamp()));
+    let body = expand_first(typed.description, today)?;
     let raw = build(&Parts {
-        priority: own.or(p.pri).or(env.config.default_priority),
+        priority: typed.priority.or(p.pri).or(env.config.default_priority),
         created,
         description: &body,
         ..Parts::default()
     });
     finish(env, p, raw)
-}
-
-/// The priority a text starts with, and the rest of it.
-pub(super) fn own_priority(text: &str) -> (Option<Priority>, &str) {
-    if let [b'(', letter, b')', b' ', ..] = text.as_bytes()
-        && let Some(own) = Priority::new(letter.to_ascii_uppercase())
-        && let Some(rest) = text.get(4..)
-    {
-        return (Some(own), rest);
-    }
-    (None, text)
-}
-
-/// The body without the blanks before it, when its first word is a date,
-/// which is then the creation date.
-pub(super) fn backdated(body: &str) -> Option<&str> {
-    let trimmed = body.trim_start_matches([' ', '\t']);
-    let line = Line::parse(trimmed);
-    trimmed.starts_with(line.created()?).then_some(trimmed)
 }
 
 /// Checks the tags of the composed line and decides which id it gets.
@@ -220,29 +222,29 @@ fn finish(env: &Env<'_>, p: &AddParams, raw: Vec<u8>) -> Result<NewLine> {
     if agent {
         refuse_claim_tags(&line)?;
     }
-    let typed = line.tags().id.map(<[u8]>::to_vec);
+    let typed = line.tags().id;
     refuse_agent_id(
         &env.actor,
         typed.is_some() || matches!(p.id, IdChoice::Chosen(_)),
     )?;
-    if let (Some(typed), IdChoice::Chosen(chosen)) = (&typed, &p.id)
-        && typed.as_slice() != chosen.as_bytes()
+    if let (Some(typed), IdChoice::Chosen(chosen)) = (typed, &p.id)
+        && typed != chosen.as_str().as_bytes()
     {
         return Err(mismatch(typed, chosen));
     }
-    let wanted =
-        wanted_id(typed.is_some(), &p.id, agent || p.blocks.is_some());
-    Ok(NewLine {
-        line,
-        typed,
-        wanted,
-    })
+    let wanted = wanted_id(typed, &p.id, agent || p.blocks.is_some());
+    Ok(NewLine { line, wanted })
 }
 
-/// Which id to append to a line.
-fn wanted_id(typed: bool, choice: &IdChoice, agent: bool) -> Wanted {
+/// Which id the line has, or gets appended.
+fn wanted_id(typed: Option<&[u8]>, choice: &IdChoice, agent: bool) -> Wanted {
+    if let Some(typed) = typed {
+        return Id::new(typed).map_or_else(
+            || Wanted::Unwritable(typed.to_vec()),
+            Wanted::Typed,
+        );
+    }
     match choice {
-        _ if typed => Wanted::Nothing,
         IdChoice::Chosen(chosen) => Wanted::Chosen(chosen.clone()),
         IdChoice::Random => Wanted::Random,
         IdChoice::Implied if agent => Wanted::Random,
@@ -251,8 +253,11 @@ fn wanted_id(typed: bool, choice: &IdChoice, agent: bool) -> Wanted {
 }
 
 /// An id typed in the text that is not the one chosen.
-fn mismatch(typed: &[u8], chosen: &str) -> Error {
-    Error::new(Code::Usage, Refusal::TwoIds(lossy(typed), chosen.into()))
+fn mismatch(typed: &[u8], chosen: &Id) -> Error {
+    Error::new(
+        Code::Usage,
+        Refusal::TwoIds(lossy(typed), chosen.to_string()),
+    )
 }
 
 fn refuse_claim_tags(line: &Line) -> Result<()> {
@@ -278,66 +283,80 @@ fn stage(
     grant_ids(tx, env, &p.grants)?;
     let waiting = p.blocks.as_ref().map(|t| tx.anchor(t)).transpose()?;
     let after = insert_point(tx, &p.place)?;
-    let typed = lines.iter().filter_map(|l| l.typed.as_deref());
-    let held = tx.edited_ids().into_iter().chain(typed.map(<[u8]>::to_vec));
+    let named = lines.iter().filter_map(NewLine::key_id);
+    let held = tx.edited_ids().into_iter().chain(named.map(<[u8]>::to_vec));
     let mut taken = Taken::new(held);
+    let mut open = OpenWords::default();
     let mut placed = Vec::with_capacity(lines.len());
     for line in lines {
         let found = if p.if_absent {
-            tx.settle(env, line, &mut taken)?
+            tx.settle(env, line, (&mut taken, &mut open))?
         } else {
             None
         };
         let one = if let Some(one) = found {
             one
         } else {
-            let raw = with_id(tx, env, line, &mut taken)?;
-            if let Some(waiting) = waiting {
-                let new = Line::parse(raw.as_ref());
-                let id = new.tags().id.unwrap_or_default();
+            let (raw, id) = with_id(tx, env, line, &mut taken)?;
+            // Under `--blocks` only an `Unwritable` id leaves `id` empty,
+            // and the id rules refuse that one at commit.
+            if let (Some(waiting), Some(id)) = (waiting, &id) {
                 wait_for(tx, env, waiting, id)?;
             }
+            let line = tx.insert(Source::Todo, after, raw, Path::Typed);
+            open.enter(tx, line.index);
             Placed {
-                line: tx.insert(Source::Todo, after, raw, Path::Typed),
+                line,
                 how: How::Added,
             }
         };
         tx.push_primary(one.line);
         placed.push(one);
     }
+    drop(open);
     announce(tx, env, &placed)?;
     Ok(())
 }
 
-/// The line, with the id it is to get appended.
+/// A new line as written, and the id it has.
+type WithId = (Arc<[u8]>, Option<FoundId>);
+
+/// The line, with the id it is to get appended, and the id it then has:
+/// typed, chosen or drawn where no line has it, which the id rules hold
+/// to finding the line once written.
 fn with_id(
     tx: &Tx,
     env: &Env<'_>,
     line: &NewLine,
     taken: &mut Taken,
-) -> Result<Arc<[u8]>> {
-    match &line.wanted {
-        Wanted::Nothing => Ok(line.line.shared()),
-        Wanted::Chosen(id) => append_id(&line.line, id.as_bytes()),
-        Wanted::Fresh => drawn_id(tx, env, taken, &line.line),
-        Wanted::Random => append_id(
-            &line.line,
-            taken.draw(tx.snapshot(), env.ids)?.as_str().as_bytes(),
-        ),
-    }
+) -> Result<WithId> {
+    let id = match &line.wanted {
+        Wanted::Typed(id) => {
+            return Ok((line.line.shared(), Some(FoundId::new(id.clone()))));
+        }
+        Wanted::Unwritable(_) => return Ok((line.line.shared(), None)),
+        Wanted::Fresh => return drawn_id(tx, env, taken, &line.line),
+        Wanted::Chosen(id) => id.clone(),
+        Wanted::Random => taken.draw(tx.snapshot(), env.ids)?,
+    };
+    let with = append_id(&line.line, id.as_str().as_bytes())?;
+    Ok((with, Some(FoundId::new(id))))
 }
 
-/// `line` with a new random id appended, for a line nobody asked an id for;
-/// text that cannot take one (only a prefix-like word) stays as it is.
+/// `line` with a new random id appended, for a line nobody asked an id
+/// for, and that id; text that cannot take one (only a prefix-like word)
+/// stays as it is, without one.
 pub(super) fn drawn_id(
     tx: &Tx,
     env: &Env<'_>,
     taken: &mut Taken,
     line: &Line,
-) -> Result<Arc<[u8]>> {
+) -> Result<WithId> {
     let id = taken.draw(tx.snapshot(), env.ids)?;
-    Ok(append_id(line, id.as_str().as_bytes())
-        .unwrap_or_else(|_| line.shared()))
+    Ok(match append_id(line, id.as_str().as_bytes()) {
+        Ok(with) => (with, Some(FoundId::new(id))),
+        Err(_) => (line.shared(), None),
+    })
 }
 
 /// `line` with the token `id:ID` appended.
@@ -383,8 +402,7 @@ fn anchor_index(tx: &mut Tx, anchor: &Target) -> Result<usize> {
 fn announce(tx: &mut Tx, env: &Env<'_>, placed: &[Placed]) -> Result<()> {
     let after = tx.snapshot_after(env);
     for one in placed {
-        let ids = tx.tasks_after(&after, [one.line]);
-        let Some(task) = ids.first().and_then(|id| after.task(*id)) else {
+        let Some(task) = tx.task_after(&after)(one.line) else {
             continue;
         };
         if one.how == How::Added && after.tags(task).underway && task.blocked()
@@ -412,12 +430,13 @@ fn message(how: How, after: &Snapshot, task: &Task, name: &Name) -> Msg {
         How::Found => Added::Found,
         How::Named => Added::Named,
     };
-    let id = after.id_of(task).map(lossy);
-    name.clone().of(Of::Added(how, id, after.line(task).text()))
+    let id = after.found_id(task).map(FoundId::text);
+    name.clone()
+        .of(Of::Added(how, id, TaskWords::of(after.line(task))))
 }
 
 fn blocked_start(tx: &Tx, after: &Snapshot, task: &Task) -> Error {
     let said = Fixed::NewTaskWaits.into();
-    blocked_error(after, task, said, &|b| tx.name_read(after, b).1)
+    blocked_error(after, task, said, &|b| tx.ref_read(after, b))
         .with_hint(Words::Unstarted)
 }

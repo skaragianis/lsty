@@ -3,16 +3,17 @@
 use std::os::unix::ffi::OsStrExt as _;
 
 use lsty_core::{
-    errs::{Result, Usage},
+    errs::{Ref, Result, Usage},
     links::linked_files,
     list::{Snapshot, SortField, Task},
     ops::{self, NextParams, Survey},
+    priority::Priority,
     theme::Slot,
 };
 
 use crate::{
     commands::Call,
-    output::{Field, Json, Output, ref_json},
+    output::{Field, Json, Output, ref_fields, ref_json},
     parse::{Hide, Opt, usage},
     read::{list_line, text_lines},
     reflist::without_args,
@@ -48,15 +49,19 @@ pub(crate) fn next(call: &Call<'_>) -> Result<Output> {
             fields.extend([
                 Field::array(
                     "messages",
-                    reading.messages().iter().map(|m| Json::bytes(m)),
+                    call.spoken(&reading.said).iter().map(|m| Json::bytes(m)),
                 ),
                 Field::bool("resumed", reading.seen.resumed),
+                lent_by_field(reading.lent_by()),
             ]);
             fields
         },
         || {
             let mut lines = task_lines(call, snap, task.into_iter());
-            lines.extend(text_lines(&call.paint, reading.messages().iter()));
+            lines.extend(text_lines(
+                &call.paint,
+                call.spoken(&reading.said).iter(),
+            ));
             lines
         },
     ))
@@ -76,6 +81,7 @@ fn start(call: &Call<'_>, params: &NextParams) -> Result<Output> {
                 blocked,
                 claimed,
                 Field::bool("resumed", seen.resumed),
+                lent_by_field(started.lent_by()),
             ];
             call.mutation_fields(&started.outcome, &[stale], &tail)
         },
@@ -85,7 +91,7 @@ fn start(call: &Call<'_>, params: &NextParams) -> Result<Output> {
             lines.extend(text_lines(
                 &call.paint,
                 call.said(
-                    started.outcome.messages(),
+                    call.spoken(started.outcome.said()),
                     started.outcome.reports(),
                 )
                 .iter(),
@@ -94,6 +100,19 @@ fn start(call: &Call<'_>, params: &NextParams) -> Result<Output> {
         },
     );
     Ok(call.print_ids(output, after, started.outcome.tasks_after()))
+}
+
+/// `lent_by`: null, or the waiting task whose letter ranked the chosen one,
+/// as a reference with its `priority`.
+fn lent_by_field(lent: Option<(Priority, Ref)>) -> Field {
+    Field::new(
+        "lent_by",
+        lent.map_or_else(Json::null, |(letter, task)| {
+            let mut fields = ref_fields(&task).to_vec();
+            fields.push(Field::string("priority", &letter.to_string()));
+            Json::object(&fields)
+        }),
+    )
 }
 
 /// The fields `next` reports about what it skipped.

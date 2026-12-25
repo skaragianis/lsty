@@ -7,23 +7,28 @@ use std::fmt;
 use super::{
     Name, Source,
     clause::{
-        Added, After, Back, Blocker, Clause, Count, Did, Fail, Failed, File,
-        First, Fixed, Hidden, Hint, Notice, Of, Pass, Phrase, Screen, Shown,
-        Skip, Status, Tasks, Verb, Waits, Way, Words,
+        Added, After, Back, Blocker, ById, Call, Clause, Count, Did, Fail,
+        Failed, File, First, Fixed, Hidden, Hint, Notice, Of, Pass, Phrase,
+        Screen, Shown, Skip, Status, Tasks, Waits, Way, Words,
     },
     quote,
     said::Part,
+    shell_word,
 };
 
-/// What sets `next` apart from the clause `prev` before it: nothing
-/// after the words of an undo or before what follows a refusal.
+/// What sets `next` apart from the clause `prev` before it: a colon after
+/// the words of an undo, whether it ran or can't, and nothing before what
+/// follows a refusal.
 pub(super) const fn between(prev: &Clause, next: &Clause) -> &'static str {
     match (prev, next) {
-        (Clause::Way(..) | Clause::Screen(Screen::Filter(_)), _)
+        (Clause::Way(..), _) => ": ",
+        (Clause::Screen(Screen::Filter(_)), _)
         | (
             _,
             Clause::Tail(_)
-            | Clause::Screen(Screen::Hidden(_) | Screen::NewId(_)),
+            | Clause::Screen(
+                Screen::Hidden(..) | Screen::NewId(_) | Screen::RenewId(_),
+            ),
         ) => "",
         _ => "; ",
     }
@@ -43,15 +48,39 @@ macro_rules! id_kept {
     };
 }
 
+/// Text a message is given: owned text is kept as it is, borrowed text
+/// copied.
+trait Text {
+    fn bytes(self) -> Vec<u8>;
+}
+
+impl<T: AsRef<[u8]> + ?Sized> Text for &T {
+    fn bytes(self) -> Vec<u8> {
+        self.as_ref().to_vec()
+    }
+}
+
+impl Text for String {
+    fn bytes(self) -> Vec<u8> {
+        self.into_bytes()
+    }
+}
+
+impl Text for Vec<u8> {
+    fn bytes(self) -> Vec<u8> {
+        self
+    }
+}
+
 /// The text and the names of a message, built in order.
 #[derive(Default)]
 struct W(Vec<Part>);
 
 impl W {
-    fn t(mut self, text: impl AsRef<[u8]>) -> Self {
-        let text = text.as_ref();
+    fn t(mut self, text: impl Text) -> Self {
+        let text = text.bytes();
         if !text.is_empty() {
-            self.0.push(Part::Text(text.to_vec()));
+            self.0.push(Part::Text(text));
         }
         self
     }
@@ -61,6 +90,7 @@ impl W {
         self
     }
 
+    /// A command the caller runs, as the call ran: its list and its actor.
     fn lsty(mut self) -> Self {
         self.0.push(Part::Lsty);
         self
@@ -141,7 +171,7 @@ fn said(clause: &Clause) -> W {
         Clause::Archived(file, at) => w
             .t(format!("archived to {}", file.name))
             .opt(at.as_ref(), |w, at| w.t(" as ").n(at)),
-        Clause::FinishedMove(at) => {
+        Clause::FinishedMove(at, _) => {
             w.t("finished an interrupted move of ").n(at)
         }
         Clause::Relinked(names) => w.t("relinked ").list(names),
@@ -188,11 +218,9 @@ fn said(clause: &Clause) -> W {
         Clause::Said(said) => w.t(fixed_words(*said)),
         Clause::Hint(hint) => hinted(w, hint),
         Clause::Tail(hint) => hinted(w.t(" \u{2014} "), hint),
-        Clause::Way(way, true) => {
-            w.t(format!("{}: ", way_words(*way, "undid", "redid")))
-        }
+        Clause::Way(way, true) => w.t(way_words(*way, "undid", "redid")),
         Clause::Way(way, false) => {
-            w.t(format!("can't {}: ", way_words(*way, "undo", "redo")))
+            w.t("can't ").t(way_words(*way, "undo", "redo"))
         }
         Clause::Screen(screen) => on_screen(w, screen),
     }
@@ -231,7 +259,6 @@ fn followed(w: W, names: &[Name], now: &str) -> W {
     w.list(names).t(format!(" now {verb} id:{now}"))
 }
 
-#[expect(clippy::too_many_lines, reason = "every note is listed")]
 fn of_task(w: W, of: &Of) -> W {
     match of {
         Of::Fixed(fixed) => w.t(fixed_words(*fixed)),
@@ -250,7 +277,6 @@ fn of_task(w: W, of: &Of) -> W {
             .t(" stopped: waits for ")
             .list(names)
             .opt(holder.as_ref(), |w, h| w.t(" (was claimed by ").t(h).t(")")),
-        Of::WasBlockedBy(names) => w.t(" was blocked by ").list(names),
         Of::BlockedBy(blockers, cycle) => w.blocked(blockers, *cycle),
         Of::Line(raw) => w.t(" ").t(raw),
         Of::HasNo(tag) => w.t(" has no ").t(tag),
@@ -285,9 +311,6 @@ fn of_task(w: W, of: &Of) -> W {
             .t(id.as_deref().unwrap_or_default())
             .t(": ")
             .t(text),
-        Of::WouldCloseCycle(id) => {
-            w.t(format!(": dep:{id} would close a cycle; not restored"))
-        }
         Of::NextAdded(next, why) => {
             w.t(" next: ").t(next).t(format!(" ({why})"))
         }
@@ -400,7 +423,6 @@ const fn fixed_words(fixed: Fixed) -> &'static str {
         Fixed::NoLongerMatches => " no longer matches the filter",
         Fixed::BadRec => " has a bad rec: value; no next occurrence",
         Fixed::SeriesEnded => " has rec:; the series ended",
-        Fixed::RecStays => " has rec:; its next occurrence stays in the list",
         Fixed::AlreadyThere => " is already there",
         Fixed::AlreadyAtTop => " is already at the top",
         Fixed::AlreadyAtEnd => " is already at the end",
@@ -509,21 +531,7 @@ fn nothing_ready(skips: &[(usize, Skip)]) -> String {
 
 fn hinted(w: W, hint: &Hint) -> W {
     match hint {
-        Hint::Run(verb, names, after) => {
-            let w = w.t("use ").lsty().t(match verb {
-                Verb::Do => "do",
-                Verb::Reopen => "reopen",
-                Verb::Del => "del",
-                Verb::Pri => "pri",
-            });
-            let w = names.iter().fold(w, W::n);
-            match after {
-                After::None => w,
-                After::First => w.t(" first"),
-                After::IgnoreBlocked => w.t(" --ignore-blocked"),
-                After::Priority(p) => w.t(format!(" {p}")),
-            }
-        }
+        Hint::Run(call) => ran(w.t("use ").lsty(), call),
         Hint::Undep(task, on) => {
             let w = w.t("use ").lsty().t("undep ").n(task).t(" on");
             on.iter().fold(w, |w, b| w.t(" ").n(b)).t(" first")
@@ -539,9 +547,7 @@ fn hinted(w: W, hint: &Hint) -> W {
             hinted(w, undep).t(", or stop the claim")
         }
         Hint::OwnBlocked(None) => w.t("work on the blocker or stop the claim"),
-        Hint::StartFirst(name) => {
-            w.t("start it first: ").lsty().t("start ").n(name)
-        }
+        Hint::StartFirst(call) => ran(w.t("start it first: ").lsty(), call),
         Hint::NewId(at, expect) => w
             .t("use ")
             .lsty()
@@ -554,16 +560,55 @@ fn hinted(w: W, hint: &Hint) -> W {
             .t("id ")
             .n(at)
             .t(format!(" {expect} to give it a new id")),
-        Hint::UseId(verb, handle, expect) => w
-            .t("use id: \u{2014} ")
-            .lsty()
-            .t(format!("{verb} {handle} {expect}")),
+        Hint::ById(by) => by_id(w, by),
         Hint::PriorityFirst(p) => {
             w.t(format!("give the priority first, as ({p})"))
         }
         Hint::Usage(synopsis) => w.t("usage: ").lsty().t(synopsis),
         Hint::Words(words) => w.join(hint_words(*words)),
         Hint::KeptIn(path) => w.t(format!("your text is in {path}")),
+        Hint::NowOn(id, names) => {
+            w.t(format!("id:{id} is now on ")).list(names)
+        }
+    }
+}
+
+/// The words of `call`: its command, the tasks it names, their guards and
+/// the words after.
+fn ran(w: W, call: &Call) -> W {
+    let w = call.names().iter().fold(w.t(call.verb().name()), W::n);
+    let w = call.guards().iter().fold(w, |w, g| w.t(format!(" {g}")));
+    match call.after() {
+        After::None => w,
+        After::First => w.t(" first"),
+        After::IgnoreBlocked => w.t(" --ignore-blocked"),
+        After::Priority(p) => w.t(format!(" {p}")),
+    }
+}
+
+/// A hint that names tasks by id in place of their numbers.
+fn by_id(w: W, by: &ById) -> W {
+    match by {
+        ById::Use(verb, handle, expect) => w
+            .t("use id: \u{2014} ")
+            .lsty()
+            .t(format!("{} {handle} {expect}", verb.name())),
+        ById::Call(id, command, rest) => {
+            let words = rest.iter().map(|word| shell_word(word));
+            let line = [command.clone(), format!("id:{id}")].into_iter();
+            let line: Vec<String> = line.chain(words).collect();
+            w.t(format!("use id:{id} \u{2014} "))
+                .lsty()
+                .t(line.join(" "))
+        }
+        ById::Each(each) => {
+            let mut list = String::new();
+            for (id, handle) in each {
+                let sep = if list.is_empty() { "use id:" } else { ", id:" };
+                list.extend([sep, id, " for ", handle]);
+            }
+            w.t(list)
+        }
     }
 }
 
@@ -572,13 +617,15 @@ fn hint_words(words: Words) -> W {
     let run = |verb| W::default().t("use ").lsty().t(verb);
     match words {
         Words::Help => w.t("run \"").lsty().t("help\""),
-        Words::HelpCommands => w.t("run \"lsty help\" for the commands"),
+        Words::HelpCommands => {
+            w.t("run \"").lsty().t("help\" for the commands")
+        }
         Words::Ended => w.t("ended: is written by lsty do"),
         Words::Unstarted => w.t("write it without started:"),
-        Words::Claimed => w.t(
-            "pick another task with lsty next; pass --takeover only when \
-             told to",
-        ),
+        Words::Claimed => w
+            .t("pick another task with ")
+            .lsty()
+            .t("next; pass --takeover only when told to"),
         Words::Takeover => w.t("use --takeover"),
         Words::Start => run("start"),
         Words::Stop => run("stop"),
@@ -632,14 +679,34 @@ fn failed(what: &Failed, why: &Fail) -> String {
     }
 }
 
+/// That the archived task `name` can't be waited for, and why.
+fn unlinked(name: &Shown, why: &str) -> String {
+    format!("{name} is archived and {why} — x reopens it first")
+}
+
+/// What the tail of a refusal says when the line acted on is hidden: no twin
+/// of it is shown, or another is and it is not, and the step that shows it.
+fn hidden(switch: Option<Hidden>, other: bool) -> String {
+    let step = switch.map_or_else(
+        || "gc".to_owned(),
+        |what| format!("the {} switch in [5] Filters", what.label()),
+    );
+    if other {
+        format!(", the line it acted on is not shown — {step} shows it")
+    } else {
+        format!(", none shown — {step} shows them")
+    }
+}
+
 fn on_screen(w: W, screen: &Screen) -> W {
     let words = match screen {
         Screen::Notice(notice) => notice.words().to_owned(),
         Screen::Busy(file) => fail::busy(file),
         Screen::Archived(name) => format!("{name} is archived — x reopens it"),
         Screen::Closed(name) => format!("{name} is done — x reopens it"),
-        Screen::NoId(name) => {
-            format!("{name} is archived and has no id — x reopens it first")
+        Screen::NoId(name) => unlinked(name, "has no id"),
+        Screen::IdFindsNone(name) => {
+            unlinked(name, "its id finds no single task")
         }
         Screen::Emptied(names, alone) => {
             let (has, step) = match (names.as_slice(), alone) {
@@ -663,14 +730,9 @@ fn on_screen(w: W, screen: &Screen) -> W {
         Screen::Theme(name, path) => {
             saved(&format!("theme {name}"), path.as_deref())
         }
-        Screen::Hidden(switch) => {
-            let step = switch.map_or_else(
-                || "gc".to_owned(),
-                |what| format!("the {} switch in [5] Filters", what.label()),
-            );
-            format!(", none shown — {step} shows them")
-        }
+        Screen::Hidden(switch, other) => hidden(*switch, *other),
         Screen::NewId(at) => format!(" — :id {at} gives one a new id"),
+        Screen::RenewId(at) => format!(" — :id {at} gives it a new id"),
         Screen::Sticky => "hides at the next key or in 2 seconds".to_owned(),
         Screen::Links(n) => format!("this task has {}", counted(*n, "link")),
         Screen::Failed(what, why) => failed(what, why),
@@ -786,18 +848,114 @@ mod tests {
     use super::*;
     use crate::{
         errs::{
-            Fail, Invalid, Msg, Nr, Place, SetIn, Source, Token, render_all,
+            Fail, Invalid, Msg, Nr, Place, SetIn, Source, TaskWords, Token,
+            Verb, render_all,
         },
         priority::Priority,
+        todotxt::Line,
     };
 
     fn day() -> Date {
         Date::constant(2026, 1, 2)
     }
 
+    /// (name, line, its plain words, the words a message names it by)
+    type Text = (&'static str, &'static str, &'static str, &'static str);
+
+    const TEXTS: [Text; 19] = [
+        (
+            "project, context and tag removed",
+            "(A) 2026-09-20 Call client +work @phone due:2026-09-29",
+            "Call client",
+            "Call client",
+        ),
+        (
+            "runs of spaces collapse",
+            "Add  CLI +spec02   ls id:k3f9",
+            "Add CLI ls",
+            "Add CLI ls",
+        ),
+        (
+            "token in the middle",
+            "Call +work client",
+            "Call client",
+            "Call client",
+        ),
+        (
+            "only tokens",
+            "+work @phone due:2026-09-29",
+            "",
+            "+work @phone due:2026-09-29",
+        ),
+        (
+            "done line drops marker and dates",
+            "x 2026-09-28 2026-09-20 Fix bug +work",
+            "Fix bug",
+            "Fix bug",
+        ),
+        ("words keep source order", "c b a", "c b a", "c b a"),
+        ("tabs become single spaces", "a\tb", "a b", "a b"),
+        ("blank line", "   ", "", ""),
+        ("leading space in description", "(A)  Buy", "Buy", "Buy"),
+        ("lone x", "x", "x", "x"),
+        ("tags only", "+proj id:k  ", "", "+proj id:k"),
+        (
+            "tags only, done, stamps set aside",
+            "x 2026-01-02 2026-01-01 +proj id:k",
+            "",
+            "+proj id:k",
+        ),
+        (
+            "tags only, claim tags set aside",
+            "+proj started:2026-09-29T0700Z owner:a1 id:k",
+            "",
+            "+proj id:k",
+        ),
+        (
+            "tags only, won't do tags set aside",
+            "x 2026-01-02 +proj wontdo:true ended:2026-01-02 id:k",
+            "",
+            "+proj id:k",
+        ),
+        (
+            "priority and a tag",
+            "(A) 2026-01-01 due:2026-02-03",
+            "",
+            "due:2026-02-03",
+        ),
+        (
+            "only a date",
+            "x 2026-01-02 2026-01-01",
+            "2026-01-01",
+            "2026-01-01",
+        ),
+        ("only a mark", "x ", "", "x"),
+        ("only a priority", "(A) ", "", "(A)"),
+        (
+            "only a mark and a date",
+            "x 2026-01-02  ",
+            "",
+            "x 2026-01-02",
+        ),
+    ];
+
+    #[test]
+    fn a_task_is_named_by_its_plain_words_else_its_tags_else_its_line() {
+        for (name, raw, plain, named) in TEXTS {
+            let line = Line::parse(raw);
+            let text = String::from_utf8_lossy(&line.text()).into_owned();
+            assert_eq!(text, plain, "{name}");
+            assert_eq!(TaskWords::of(&line).lossy(), named, "{name}");
+        }
+    }
+
+    fn tw(text: &[u8]) -> TaskWords {
+        TaskWords::of(&Line::parse(text))
+    }
+
     fn n(typed: &str) -> Name {
         let place = Some(Place::Read(Nr::new(4).unwrap()));
-        Name::new(typed.to_owned(), None, Source::Todo, place)
+        Name::new(typed.to_owned(), Source::Todo, place)
     }
 
     fn of(typed: &str, of: Of) -> Msg {
@@ -816,11 +974,19 @@ mod tests {
     }
 
     fn blocker() -> Vec<Blocker> {
-        vec![Blocker(n("2"), b"write".to_vec())]
+        vec![Blocker(n("2"), tw(b"write"))]
     }
 
     fn run(after: After) -> Hint {
-        Hint::Run(Verb::Do, vec![n("3").called()], after)
+        Hint::Run(call(Verb::Do, n("3").called(), after))
+    }
+
+    fn call(verb: Verb, name: Name, after: After) -> Call {
+        Call::test(verb, vec![name], after)
+    }
+
+    fn alone(verb: Verb, name: &str) -> Call {
+        call(verb, n(name).alone(), After::None)
     }
 
     fn due(text: &[u8]) -> Token {
@@ -844,15 +1010,19 @@ mod tests {
             (of("1", Of::Started(Some("a1".into()))), "1 started by a1"),
             (of("1", Of::Started(None)), "1 started"),
             (
-                of("1", Of::StartedBy("a1".into(), b"t".to_vec())),
+                of("1", Of::StartedBy("a1".into(), tw(b"t"))),
                 "1 started by a1: t",
             ),
-            (of("1", Of::Resumed(b"t".to_vec())), "1 resumed: t"),
+            (of("1", Of::Resumed(tw(b"t"))), "1 resumed: t"),
+            (
+                of("1", Of::Done(false, tw(b"+proj id:k"))),
+                "1 done: +proj id:k",
+            ),
             (
                 of("1", Of::StartsOn("2026-01-02".into())),
                 "1 starts on 2026-01-02",
             ),
-            (of("1", Of::Done(true, b"t".to_vec())), "1 won't do: t"),
+            (of("1", Of::Done(true, tw(b"t"))), "1 won't do: t"),
             (of("1", Of::Due(day())), "1 due 2026-01-02"),
             (
                 of("1", Of::Waits(Waits::NoLonger, vec![n("2"), n("3")])),
@@ -861,10 +1031,6 @@ mod tests {
             (
                 of("1", Of::Stopped(vec![n("2")], Some(b"a1".to_vec()))),
                 "1 stopped: waits for 2 (was claimed by a1)",
-            ),
-            (
-                of("1", Of::WasBlockedBy(vec![n("2")])),
-                "1 was blocked by 2",
             ),
             (
                 of("1", Of::BlockedBy(blocker(), true))
@@ -909,18 +1075,15 @@ mod tests {
                 "1 re-prioritized from (A) to (A)",
             ),
             (
-                of(
-                    "1",
-                    Of::Added(Added::Named, Some("k3".into()), b"t".to_vec()),
-                ),
+                of("1", Of::Added(Added::Named, Some("k3".into()), tw(b"t"))),
                 "1 already there, now id:k3: t",
             ),
             (
-                of("1", Of::Added(Added::Added, None, b"t".to_vec())),
+                of("1", Of::Added(Added::Added, None, tw(b"t"))),
                 "1 added: t",
             ),
             (
-                of("1", Of::NextAdded(b"t".to_vec(), "due 2026-01-02".into())),
+                of("1", Of::NextAdded(tw(b"t"), "due 2026-01-02".into())),
                 "1 next: t (due 2026-01-02)",
             ),
             (
@@ -1050,12 +1213,16 @@ mod tests {
                 "use lsty undep 1 on 2 3 first",
             ),
             (
-                Hint::StartFirst(n("1")).into(),
+                Hint::StartFirst(alone(Verb::Start, "1")).into(),
                 "start it first: lsty start 1",
             ),
             (
-                Hint::UseId("do".into(), "k3".into(), "--expect 't'".into())
-                    .into(),
+                Hint::ById(ById::Use(
+                    Verb::Do,
+                    "k3".into(),
+                    "--expect 't'".into(),
+                ))
+                .into(),
                 "use id: — lsty do k3 --expect 't'",
             ),
             (Words::Help.into(), "run \"lsty help\""),
@@ -1083,6 +1250,7 @@ mod tests {
                     .with(Clause::Said(Fixed::ListChanged)),
                 "can't redo: the list changed — look again",
             ),
+            (Clause::Way(Way::Redo, true).into(), "redid"),
             (Clause::Logged("as typed".into()).into(), "as typed"),
             (screen(Screen::Notice(Notice::NoUndo)), "nothing to undo"),
             (
@@ -1159,11 +1327,11 @@ mod tests {
             ),
             (
                 of("1", Of::Fixed(Fixed::IsDone))
-                    .with(Clause::Screen(Screen::Hidden(None))),
+                    .with(Clause::Screen(Screen::Hidden(None, false))),
                 "1 is done, none shown — gc shows them",
             ),
             (
-                screen(Screen::Hidden(Some(Hidden::Done))),
+                screen(Screen::Hidden(Some(Hidden::Done), false)),
                 ", none shown — the Done switch in [5] Filters shows them",
             ),
             (
@@ -1184,18 +1352,18 @@ mod tests {
             (
                 screen(Screen::Warning(
                     SetIn::File("c.toml".into()),
-                    Invalid::Wrap.into(),
+                    Invalid::Renamed("wrap".into(), "list_lines").into(),
                     None,
                 )),
-                "c.toml: wrap is now list_rows",
+                "c.toml: wrap is now list_lines",
             ),
             (
                 screen(Screen::Warning(
                     SetIn::File("c".into()),
-                    Invalid::Wrap.into(),
+                    Invalid::Renamed("wrap".into(), "list_lines").into(),
                     Some((1, 2)),
                 )),
-                "c: wrap is now list_rows (1 of 2)",
+                "c: wrap is now list_lines (1 of 2)",
             ),
         ]
     }
@@ -1205,15 +1373,19 @@ mod tests {
     fn rows_7() -> Vec<(Msg, &'static str)> {
         vec![
             (
+                screen(Screen::Hidden(None, true)),
+                ", the line it acted on is not shown — gc shows it",
+            ),
+            (
+                screen(Screen::Hidden(Some(Hidden::Later), true)),
+                ", the line it acted on is not shown — the Later switch in \
+                 [5] Filters shows it",
+            ),
+            (
                 of("1", Of::IsNowId("vpa1".into(), "old/key".into()))
                     .with(Clause::Followed(vec![n("2")], "vpa1".into()))
                     .with(Clause::Followed(
-                        vec![Name::new(
-                            "done:1".into(),
-                            None,
-                            Source::Done,
-                            None,
-                        )],
+                        vec![Name::new("done:1".into(), Source::Done, None)],
                         "vpa1".into(),
                     )),
                 "1 is now id:vpa1 (was id:old/key); 2 now waits for id:vpa1; \
@@ -1226,6 +1398,10 @@ mod tests {
             (
                 Hint::RenewId(n("1"), "--expect 'Fix'".into()).into(),
                 "use lsty id 1 --expect 'Fix' to give it a new id",
+            ),
+            (
+                Hint::NowOn("k".into(), vec![n("1"), n("done:2")]).into(),
+                "id:k is now on 1, done:2",
             ),
         ]
     }
@@ -1245,19 +1421,33 @@ mod tests {
             rows_7(),
         ]
         .concat();
-        for (msg, want) in table {
+        for (mut msg, want) in table {
             assert_eq!(String::from_utf8_lossy(&msg.cli()), want, "{msg:?}");
+            // each name it says is one a write that moves names reaches
+            let said = std::cell::Cell::new(0);
+            let lsty = &crate::errs::Lsty::TUI;
+            let count = |_: &Name| {
+                said.set(said.get() + 1);
+                String::new()
+            };
+            render_all(&[msg.clone()], count, lsty, false);
+            assert!(msg.names_mut().len() >= said.get(), "{want}");
         }
         // The TUI's names and `:` in place of `lsty `; a selection leaves
         // out a call's targets, and a message for one task alone.
-        let call =
-            Msg::from(Hint::Run(Verb::Do, vec![n("2").called()], After::None));
-        let alone =
-            Msg::from(Hint::Run(Verb::Del, vec![n("2").alone()], After::None));
+        let called = call(Verb::Do, n("2").called(), After::None);
+        let alone = alone(Verb::Del, "2");
         let said = of("1", Of::Fixed(Fixed::Deleted));
-        let msgs = [said, call, alone];
+        let msgs = [said, Hint::Run(called).into(), Hint::Run(alone).into()];
         let row = |_: &Name| "9".to_owned();
-        let shown = |sel| String::from_utf8(render_all(&msgs, row, ":", sel));
+        let shown = |sel| {
+            String::from_utf8(render_all(
+                &msgs,
+                row,
+                &crate::errs::Lsty::TUI,
+                sel,
+            ))
+        };
         assert_eq!(shown(false).unwrap(), "9 deleted; use :do 9; use :del 9");
         assert_eq!(shown(true).unwrap(), "9 deleted; use :do");
         let status = [

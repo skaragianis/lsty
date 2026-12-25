@@ -1,35 +1,31 @@
 //! The error type and the code table.
 
 use std::{
-    collections::BTreeMap, fmt, io, num::NonZeroU32,
-    os::unix::ffi::OsStrExt as _, path::Path,
+    collections::BTreeMap, fmt, io, os::unix::ffi::OsStrExt as _, path::Path,
 };
 
 mod clause;
 #[cfg(any(test, feature = "fuzzing"))]
 pub mod fuzzing;
-mod id;
 mod quote;
 mod quote_table;
 mod said;
 mod words;
 
 pub use clause::{
-    Accepted, Access, Added, After, Back, Blocker, Clause, Count, Did, Fail,
-    Failed, File, Filter, First, Fixed, FoundBy, Hidden, Hint, Invalid,
-    Notice, Of, Op, Operator, Pass, Phrase, Piece, Refusal, Screen, Section,
-    SetIn, Shell, Shown, Skip, Status, Sys, Tasks, Token, Tui, Usage, Verb,
-    Waits, Way, Why, Words,
+    Accepted, Access, Added, After, Back, Blocker, ById, Call, Clause, Count,
+    Did, Fail, Failed, File, Filter, First, Fixed, FoundBy, Hidden, Hint,
+    Invalid, Notice, Of, Op, Operator, Pass, Phrase, Piece, Refusal, Role,
+    Screen, Section, SetIn, Shell, Shown, Skip, Status, Sys, TaskWords, Tasks,
+    Token, Tui, Usage, Verb, Waits, Way, Why, Words,
 };
-pub(crate) use id::ID_ALPHABET;
-pub use id::Id;
-pub use quote::{quote, shown};
-pub(crate) use said::LineRef;
-pub use said::{Msg, Name, Place, render_all};
+pub use quote::{quote, shell_word, shown};
+pub(crate) use said::{LineRef, Staged, StagedRow};
+pub use said::{Lsty, Msg, Name, Place, render_all};
 pub use words::{LIST_CHANGED, counted, pass_words};
 
-#[cfg(test)]
-mod id_tests;
+pub use crate::todotxt::{FoundId, Id, Nr};
+
 #[cfg(test)]
 mod quote_tests;
 
@@ -202,40 +198,6 @@ impl fmt::Display for Code {
     }
 }
 
-/// A task number: the 1-based physical line number in its file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Nr(NonZeroU32);
-
-impl Nr {
-    /// The NR of line `n`, or `None` for 0.
-    pub fn new(n: u32) -> Option<Self> {
-        NonZeroU32::new(n).map(Self)
-    }
-
-    /// The line number.
-    pub const fn get(self) -> u32 {
-        self.0.get()
-    }
-
-    /// The NR of the line at 0-based `index`, or `None` when it does not
-    /// fit.
-    pub fn from_index(index: usize) -> Option<Self> {
-        let n = u32::try_from(index).ok()?.checked_add(1)?;
-        Self::new(n)
-    }
-
-    /// The 0-based position of the line: its number minus one.
-    pub fn index(self) -> usize {
-        self.0.get() as usize - 1
-    }
-}
-
-impl fmt::Display for Nr {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
 /// The file a task lives in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Source {
@@ -295,7 +257,8 @@ pub struct Ref {
     pub nr: Nr,
     /// The file the task lives in.
     pub source: Source,
-    /// The task's `id:`, if it has one.
+    /// The task's `id:` when typing it finds that very task, as the list
+    /// was read; none otherwise, even when the error is about that id.
     pub id: Option<String>,
 }
 
@@ -379,7 +342,7 @@ impl Error {
         let said = said.into();
         Self(Box::new(Inner {
             code,
-            message: lossy(&said.cli()),
+            message: said.text(),
             said,
             hinted: None,
             multiline: false,
@@ -455,9 +418,11 @@ impl Error {
         &self.0.message
     }
 
-    /// The hint, if there is one, as the command line prints it.
-    pub fn hint(&self) -> Option<String> {
-        self.0.hinted.as_ref().map(|m| lossy(&m.cli()))
+    /// The hint, if there is one, with each command it gives started by
+    /// `lsty`.
+    pub fn hint(&self, lsty: &Lsty) -> Option<String> {
+        let hint = self.0.hinted.as_ref();
+        hint.map(|m| lossy(&m.render(Name::cli, lsty, false)))
     }
 
     /// The hint, if there is one, as data: the tasks and commands it names
@@ -676,7 +641,7 @@ mod tests {
             .with_field("started", Field::Str("2026-09-29T0900Z".to_owned()))
             .with_field("owner", Field::Str("agent2".to_owned()));
         assert_eq!(err.exit(), 3);
-        assert_eq!(err.hint().as_deref(), Some("use --takeover"));
+        assert_eq!(err.hint(&Lsty::CLI).as_deref(), Some("use --takeover"));
         assert_eq!(err.task(), Some(&task));
         let keys: Vec<_> = err.fields().map(|(k, _)| k).collect();
         assert_eq!(keys, ["owner", "started"]);
@@ -688,7 +653,7 @@ mod tests {
         let err = Error::new(Code::Io, Refusal::NoFreeId)
             .with_hint(first)
             .with_hint(Msg::default());
-        assert_eq!(err.hint(), None);
+        assert_eq!(err.hint(&Lsty::CLI), None);
     }
 
     #[test]
@@ -712,14 +677,5 @@ mod tests {
         for (bytes, want) in rows {
             assert_eq!(lossy(bytes), want, "{bytes:?}");
         }
-    }
-
-    #[test]
-    fn nr_is_never_zero() {
-        assert!(Nr::new(0).is_none());
-        assert_eq!(Nr::new(12).map(Nr::get), Some(12));
-        assert_eq!(Nr::from_index(0), Nr::new(1));
-        assert_eq!(Nr::from_index(11).map(Nr::index), Some(11));
-        assert_eq!(Nr::from_index(u32::MAX as usize), None);
     }
 }

@@ -30,7 +30,7 @@ exit 3 lsty prepend id:m,id:h 'x 2026-09-29' --no-config
 cmp stderr stamp
 cmp todo.txt before
 # nor when a task of it waits outside it, which do refuses
-exit 3 lsty prepend id:k3f9,id:m 'x 2026-09-29' --no-config
+exit 3 lsty prepend id:m,id:w 'x 2026-09-29' --no-config
 cmp stderr stamp
 cmp todo.txt before
 
@@ -46,6 +46,7 @@ Loop a id:la dep:lb
 Loop b id:lb dep:la
 Mine id:m started:2026-09-29T0800Z owner:agent1
 Held id:h started:2026-09-29T0800Z owner:agent2
+Wait id:w dep:parser started:2026-09-29T0800Z owner:agent1
 -- out --
 cc done: Chain c
 cb done: Chain b
@@ -62,21 +63,22 @@ Loop a id:la dep:lb
 Loop b id:lb dep:la
 Mine id:m started:2026-09-29T0800Z owner:agent1
 Held id:h started:2026-09-29T0800Z owner:agent2
+Wait id:w dep:parser started:2026-09-29T0800Z owner:agent1
 -- cycle --
 lsty: task la is blocked by 9 (Loop b) (dependency cycle)
-hint: use lsty do id:la id:lb --ignore-blocked
+hint: use lsty --no-config --human do id:la id:lb --ignore-blocked
 -- start --
 lsty: task la is blocked by id:lb (Loop b) (dependency cycle)
-hint: use lsty undep id:la on id:lb first
+hint: use lsty --no-config undep id:la on id:lb first
 -- chain --
 lsty: ca: a text edit can't change a stamp
-hint: use lsty do id:cb id:ca
+hint: use lsty --no-config --human do id:cb id:ca
 -- alone --
 lsty: task k3f9 is blocked by id:parser (Write parser)
-hint: finish what it waits for first, or use lsty do id:k3f9 --ignore-blocked
+hint: finish what it waits for first, or use lsty --no-config do id:k3f9 --ignore-blocked
 -- stamp --
 lsty: m: a text edit can't change a stamp
-hint: use lsty do id:m
+hint: use lsty --no-config do id:m
 -- want --
 {"version": 3, "file": "$WORK/todo.txt", "done_file": "$WORK/done.txt", "today": "2026-09-29",
- "error": {"code": "blocked", "exit": 3, "message": "task k3f9 is blocked by id:parser (Write parser)", "hint": "finish what it waits for first, or use lsty do id:k3f9 --ignore-blocked", "blockers": [{"nr": 1, "source": "todo", "id": "parser"}]}}
+ "error": {"code": "blocked", "exit": 3, "message": "task k3f9 is blocked by id:parser (Write parser)", "hint": "finish what it waits for first, or use lsty --no-config do id:k3f9 --ignore-blocked", "blockers": [{"nr": 1, "source": "todo", "id": "parser"}]}}

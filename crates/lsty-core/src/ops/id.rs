@@ -12,9 +12,11 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    errs::{Code, Error, Msg, Of, Refusal, Result, Source, lossy},
-    list::{Task, TaskId},
-    todotxt::{Id, Line, Stamp, anchored},
+    errs::{
+        Code, Error, Msg, Name, Of, Refusal, Result, Source, Staged, lossy,
+    },
+    list::{FoundId, Task, TaskId},
+    todotxt::{Id, Line, Stamp, anchored_line},
 };
 
 /// Gives each target an id: the one chosen, or else a random one. A
@@ -62,7 +64,7 @@ fn give_ids(
     targets: &[Target],
     chosen: Option<&Id>,
 ) -> Result<()> {
-    let mut taken = Taken::new(tx.edited_ids());
+    let mut taken = Taken::new([]);
     let targets: Vec<_> =
         targets.iter().map(|t| t.clone().archived()).collect();
     tx.each_edit(&targets, &env.actor, |tx, task| {
@@ -79,7 +81,7 @@ fn give_id(
 ) -> Result<()> {
     // An archived task is closed: its id is checked, or a twin's changed,
     // but one it lacks would be written into it.
-    let Some(have) = tx.id_bytes(task) else {
+    let Some(have) = tx.id_text(task) else {
         let found = tx.task(task).ok_or_else(gone)?;
         if found.source() == Source::Done {
             return Err(tx.closed(found));
@@ -92,26 +94,85 @@ fn give_id(
         tx.say(tx.name(task).of(Of::IsId(lossy(&have), true)));
         return Ok(());
     }
-    if chosen.is_some_and(|c| c.as_str().as_bytes() == have) {
+    let id = renewal(tx, env, task, Pick { chosen, taken })?;
+    replace_id(tx, task, &have, &id)
+}
+
+/// The id for a task that has none or whose id does not find it. A `dep:`
+/// finds the first line of an id, the todo file first. That line draws its
+/// new id from the old one, which a retry of a write stopped between the
+/// files draws again wherever the line has moved; any other line draws as
+/// one without an id does.
+fn renewal(
+    tx: &Tx,
+    env: &Env<'_>,
+    task: TaskId,
+    pick: Pick<'_>,
+) -> Result<NewId> {
+    let Pick { chosen, taken } = pick;
+    let have = tx.id_text(task);
+    if let (Some(have), Some(chosen)) = (&have, chosen)
+        && chosen.as_str().as_bytes() == have
+    {
         // The same id as the line has stages nothing for the rules to see.
-        tx.refuse_taken(task, &have)?;
+        tx.refuse_taken(task, have)?;
     }
-    // A `dep:` finds the first line of an id, the todo file first. That
-    // line draws its new id from the old one, which a retry of a write
-    // stopped between the files draws again wherever the line has moved;
-    // any other line draws as one without an id does.
-    let found = tx.snapshot().tasks_with_id(&have).next();
-    if found.is_none_or(|t| t.task_id() != task) {
-        let id = chosen_or_drawn(tx, env, chosen, taken)?;
-        let said = renew_id(tx, task, &have, &id)?;
+    match have {
+        Some(have) if leads(tx, task, &have) => {
+            chosen_or(env, chosen, || taken.draw_seeded(tx.snapshot(), &have))
+        }
+        _ => chosen_or_drawn(tx, env, chosen, taken),
+    }
+}
+
+/// How a new id is picked: the one chosen, if any, else drawn among the
+/// ids not yet `taken`.
+pub(super) struct Pick<'a> {
+    pub(super) chosen: Option<&'a Id>,
+    pub(super) taken: &'a mut Taken,
+}
+
+/// Gives `task` an id unless one finds it: a line whose id does not find
+/// it is renewed as `lsty id` renews it, and one without gets a new one.
+/// `pick.taken` holds the ids other lines of the call carry or were given.
+/// The id given, if any.
+pub(super) fn own_id(
+    tx: &mut Tx,
+    env: &Env<'_>,
+    task: TaskId,
+    pick: Pick<'_>,
+) -> Result<Option<Id>> {
+    let found = tx.task(task).ok_or_else(gone)?;
+    if tx.snapshot().found_text(found).is_some() {
+        return Ok(None);
+    }
+    let id = renewal(tx, env, task, pick)?;
+    put_id(tx, env, task, &id)?;
+    Ok(Some(id.id().clone()))
+}
+
+/// Whether a `dep:` on `have` waits for `task`.
+fn leads(tx: &Tx, task: TaskId, have: &[u8]) -> bool {
+    let first = tx.snapshot().first_with(have);
+    first.is_some_and(|t| t.task_id() == task)
+}
+
+/// Puts `id` in place of `have`, the id of `task`, one that does not find
+/// it, and says so; each `dep:` that found the task follows it.
+fn replace_id(
+    tx: &mut Tx,
+    task: TaskId,
+    have: &[u8],
+    id: &NewId,
+) -> Result<()> {
+    if !leads(tx, task, have) {
+        let said = renew_id(tx, task, have, id)?;
         tx.say(said);
         return Ok(());
     }
-    let draw = || taken.draw_seeded(tx.snapshot(), &have);
-    let id = chosen_or(env, chosen, draw)?;
     followers_first(tx, task)?;
-    let said = renew_id(tx, task, &have, &id)?;
-    tx.say_renamed(&have, id.id(), said);
+    let said = renew_id(tx, task, have, id)?;
+    tx.say_renamed(have, id.found(), said);
     Ok(())
 }
 
@@ -123,7 +184,7 @@ fn followers_first(tx: &mut Tx, task: TaskId) -> Result<()> {
     let snap = tx.snapshot();
     let found = snap.task(task).ok_or_else(gone)?;
     let other = found.source().pick(Source::Done, Source::Todo);
-    let waits = |t: &Task| t.waits().contains(&task);
+    let waits = |t: &Task| snap.waits(t).contains(&task);
     if !snap.in_source(other).iter().any(waits) {
         return Ok(());
     }
@@ -135,16 +196,20 @@ fn followers_first(tx: &mut Tx, task: TaskId) -> Result<()> {
 }
 
 /// Puts `id` in place of `was`, the id of the task, one that does not
-/// find it, and gives what to say.
+/// find it, and gives what to say: of the line, named without its id, as a
+/// message about the id names it.
 fn renew_id(tx: &mut Tx, task: TaskId, was: &[u8], id: &NewId) -> Result<Msg> {
     let line = tx.current(task).ok_or_else(gone)?;
     let at = first_of_key(&line, b"id").ok_or_else(gone)?;
     let token = format!("id:{}", id.id());
     let new = line.replace_token(at, token.as_bytes()).ok_or_else(gone)?;
-    tx.set(task, new.raw(), Path::Action);
-    Ok(tx
-        .name(task)
-        .of(Of::IsNowId(id.id().to_string(), lossy(was))))
+    tx.set_line_filed(task, new, Path::Action);
+    let line = Name {
+        id: None,
+        staged: Staged::No,
+        ..tx.name(task)
+    };
+    Ok(line.of(Of::IsNowId(id.id().to_string(), lossy(was))))
 }
 
 /// An id for a task that has none, and who worded it.
@@ -159,6 +224,12 @@ impl NewId {
     pub(super) const fn id(&self) -> &Id {
         let (Self::Chosen(id) | Self::Drawn(id)) = self;
         id
+    }
+
+    /// The id as one that finds its line: it is chosen or drawn where no
+    /// line has it.
+    pub(super) fn found(&self) -> FoundId {
+        FoundId::new(self.id().clone())
     }
 }
 
@@ -186,16 +257,23 @@ fn chosen_or(
     })
 }
 
-/// Appends `id:ID` to the task and says so: one that has an id is refused
-/// by the rules, since only `lsty id` puts one in place of another. A
-/// drawn id that leaves the text starting like a stamp puts today's
-/// creation date in front; a chosen one is refused there, as a tag is.
+/// Appends `id:ID` to the task and says so; puts it in place of an id
+/// that does not find the task, as `lsty id` does. One that has an id
+/// that finds it is refused by the rules: a task has one id. A
+/// drawn id that leaves the text starting like a stamp is put as
+/// `anchored_line` puts it; a chosen one is refused there, as a tag is.
 pub(super) fn put_id(
     tx: &mut Tx,
     env: &Env<'_>,
     task: TaskId,
     id: &NewId,
 ) -> Result<()> {
+    let found = tx.task(task).ok_or_else(gone)?;
+    if tx.snapshot().found_text(found).is_none()
+        && let Some(have) = tx.id_text(task)
+    {
+        return replace_id(tx, task, &have, id);
+    }
     let line = tx.current(task).ok_or_else(gone)?;
     let line = match id {
         NewId::Chosen(id) => {
@@ -203,32 +281,14 @@ pub(super) fn put_id(
         }
         NewId::Drawn(id) => with_drawn_id(&line, id, env.clock.today_stamp()),
     };
-    tx.set(task, line.raw(), Path::Action);
+    tx.set_line_filed(task, line, Path::Action);
     tx.say(tx.name(task).of(Of::IsId(id.id().to_string(), false)));
     Ok(())
 }
 
-/// `line` with the drawn `id` appended. A text that then starts like a
-/// stamp gets `today` as its creation date in front.
+/// `line` with the drawn `id` appended, as `anchored_line` settles it.
 pub(super) fn with_drawn_id(line: &Line, id: &Id, today: Stamp) -> Line {
-    let token = format!("id:{id}");
-    anchored(&line.parts(), today, |l| l.with_token(token.as_bytes()))
-}
-
-/// Refuses `chosen` for a task that has the id `have`, unless it is
-/// the same.
-pub(super) fn keep_chosen(
-    tx: &Tx,
-    task: TaskId,
-    have: &[u8],
-    chosen: Option<&Id>,
-) -> Result<()> {
-    match (tx.task(task), chosen) {
-        (Some(found), Some(c)) if c.as_str().as_bytes() != have => {
-            Err(tx.id_kept_error(found.line_ref(), have))
-        }
-        _ => Ok(()),
-    }
+    anchored_line(line, today, |l| l.with_token(format!("id:{id}").as_bytes()))
 }
 
 /// Refuses `chosen` for a task that has the id `have`, unless it is
@@ -240,8 +300,11 @@ pub(super) fn keep_id(
     have: &[u8],
     chosen: Option<&Id>,
 ) -> Result<bool> {
-    if tx.task(task).is_some_and(|found| tx.twinned(found)) {
-        return Ok(true);
+    match (tx.task(task), chosen) {
+        (Some(found), _) if tx.twinned(found) => Ok(true),
+        (Some(found), Some(c)) if c.as_str().as_bytes() != have => {
+            Err(tx.id_kept_error(found.line_ref(), have))
+        }
+        _ => Ok(false),
     }
-    keep_chosen(tx, task, have, chosen).map(|()| false)
 }

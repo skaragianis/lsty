@@ -10,12 +10,12 @@ use std::{
 
 use jiff::Timestamp;
 
-use super::ids::{self, Warned};
+use super::{FoundId, ids::Warned};
 use crate::{
     config::Config,
     dates::{Clock, format_elapsed},
     discover::Found,
-    errs::{LineRef, Msg, Name, Nr, Place, Ref, Source, lossy},
+    errs::{LineRef, Name, Nr, Place, Ref, Source, StagedRow},
     todotxt::{File, Line, Tags},
 };
 
@@ -52,28 +52,44 @@ pub enum Claim {
     Agent,
 }
 
+/// How the id of a task stands with the other lines that carry it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Twins {
+    /// No other line has the id, or the task has none.
+    #[default]
+    None,
+    /// Other lines have the id, and typing it finds this task (see
+    /// [`super::ids::finds`]).
+    Found,
+    /// Another line keeps the id from finding this task.
+    Hidden,
+}
+
 /// The position of a task in [`Snapshot::tasks`]. It is only meaningful
 /// for the snapshot that gave it out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TaskId {
-    index: usize,
+    index: u32,
     serial: u32,
 }
 
 impl TaskId {
-    pub(super) const fn new(index: usize, serial: u32) -> Self {
+    /// A list holds fewer than `u32::MAX` tasks: an index past that names
+    /// no task.
+    pub(super) fn new(index: usize, serial: u32) -> Self {
+        let index = u32::try_from(index).unwrap_or(u32::MAX);
         Self { index, serial }
     }
 
     /// A task id of no list, for a test of what only orders ids.
     #[cfg(test)]
-    pub(crate) const fn at(index: usize) -> Self {
+    pub(crate) fn at(index: usize) -> Self {
         Self::new(index, 0)
     }
 
     /// The index into [`Snapshot::tasks`].
     pub const fn index(self) -> usize {
-        self.index
+        self.index as usize
     }
 }
 
@@ -101,16 +117,16 @@ pub struct Task {
     pub(super) source: Source,
     pub(super) state: State,
     pub(super) claim: Claim,
-    /// The prerequisites, its blockers first: one allocation, and none
-    /// for a task without a `dep:`.
-    pub(super) links: Box<[TaskId]>,
-    /// How many of `links` are blockers.
-    pub(super) blockers: u32,
-    pub(super) dangling: Vec<Range<usize>>,
+    /// Where its links sit in [`Snapshot`]'s store of every task's.
+    pub(super) links: Linked,
+    /// Where the places of its `dep:` ids found in neither file sit in
+    /// [`Snapshot`]'s store of every task's.
+    pub(super) dangling: Range<u32>,
     pub(super) cycle: bool,
     pub(super) later: bool,
     pub(crate) overdue: bool,
     pub(super) stale: bool,
+    pub(super) twins: Twins,
     pub(super) key: TaskId,
     pub(super) id: Option<Range<usize>>,
     pub(super) started: Option<Timestamp>,
@@ -180,8 +196,8 @@ impl Task {
 
     /// Waiting on an open prerequisite or part of a cycle; a done task has
     /// neither.
-    pub fn blocked(&self) -> bool {
-        self.cycle || self.blockers > 0
+    pub const fn blocked(&self) -> bool {
+        self.cycle || self.links.blockers > 0
     }
 
     /// The state as a person reads it: `blocked` for a blocked task,
@@ -195,32 +211,23 @@ impl Task {
     }
 
     /// Whether a `dep:` names an id found in neither file.
-    pub(crate) fn has_dangling(&self) -> bool {
-        !self.dangling.is_empty()
+    pub(crate) const fn has_dangling(&self) -> bool {
+        self.dangling.start < self.dangling.end
     }
 
-    /// The open prerequisites, once each, in the order of the `dep:`
-    /// tokens. Empty for a done task.
-    pub fn blockers(&self) -> &[TaskId] {
-        let blockers = usize::try_from(self.blockers).unwrap_or_default();
-        self.links.get(..blockers).unwrap_or_default()
+    /// Whether another line of either file has the task's id.
+    pub(crate) fn shares_id(&self) -> bool {
+        self.twins != Twins::None
     }
 
-    /// The prerequisites, open or done: the blockers, then the rest, each
-    /// in the order of the `dep:` tokens.
-    pub(crate) fn waits(&self) -> &[TaskId] {
-        &self.links
+    /// Whether typing the task's id, when it has one, finds it.
+    pub(super) fn found(&self) -> bool {
+        self.twins != Twins::Hidden
     }
 
     /// Part of a dependency cycle.
     pub const fn cycle(&self) -> bool {
         self.cycle
-    }
-
-    /// Whether the task waits for a task outside `chosen`: it is in a
-    /// cycle, or has a prerequisite that `chosen` does not hold.
-    pub fn waits_outside(&self, chosen: &HashSet<TaskId>) -> bool {
-        self.cycle || self.blockers().iter().any(|b| !chosen.contains(b))
     }
 
     /// The `t:` value as `show` and the detail panel print it, with the
@@ -331,19 +338,40 @@ impl Params {
     }
 }
 
+/// Where a task's links sit in the store of every task's: its
+/// prerequisites, its blockers first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Linked {
+    pub(super) start: u32,
+    pub(super) waits: u32,
+    pub(super) blockers: u32,
+}
+
 /// Both files as read at one moment, with derived state.
 #[derive(Clone, Debug)]
 pub struct Snapshot {
     pub(super) serial: u32,
     pub(super) found: Found,
+    /// Before the files, so that it is dropped before them: to give back a
+    /// block this large, the allocator goes over every small one given back
+    /// before it.
+    pub(super) tasks: Vec<Task>,
     pub(super) todo: File,
     pub(super) done: File,
-    pub(super) tasks: Vec<Task>,
+    /// Every task's links, each task's in one run (see [`Linked`]).
+    pub(super) links: Vec<TaskId>,
+    /// The places in its line of every `dep:` id found in neither file.
+    pub(super) dangling: Vec<Range<usize>>,
     pub(super) todo_tasks: usize,
     pub(super) by_id: Vec<usize>,
     /// The values of second and later `id:` tags on a line, sorted.
     pub(super) extra_ids: Vec<Vec<u8>>,
     pub(super) warned: Vec<Warned>,
+}
+
+/// A position in a store of the snapshot, kept as `u32` in a task.
+fn index(n: u32) -> usize {
+    usize::try_from(n).unwrap_or(usize::MAX)
 }
 
 /// The line `line` falls back to; no task of a snapshot points at it.
@@ -380,12 +408,6 @@ impl Snapshot {
         &self.tasks
     }
 
-    /// Ids found in both files or on several lines of one.
-    #[cfg(test)]
-    pub(super) fn warnings(&self) -> impl ExactSizeIterator<Item = String> {
-        self.warned.iter().map(Warned::text)
-    }
-
     /// Takes the snapshot apart, so a rebuild can reuse the files.
     pub fn into_files(self) -> (Found, File, File) {
         (self.found, self.todo, self.done)
@@ -403,15 +425,49 @@ impl Snapshot {
         &'a self,
         task: &'a Task,
     ) -> impl Iterator<Item = &'a Task> {
-        task.blockers().iter().filter_map(|&id| self.task(id))
+        self.blockers(task).iter().filter_map(|&id| self.task(id))
+    }
+
+    /// The open prerequisites of `task`, once each, in the order of the
+    /// `dep:` tokens. Empty for a done task.
+    pub fn blockers(&self, task: &Task) -> &[TaskId] {
+        let Linked {
+            start, blockers, ..
+        } = task.links;
+        let from = index(start);
+        self.links
+            .get(from..from + index(blockers))
+            .unwrap_or_default()
+    }
+
+    /// The prerequisites of `task`, open or done: the blockers, then the
+    /// rest, each in the order of the `dep:` tokens.
+    pub(crate) fn waits(&self, task: &Task) -> &[TaskId] {
+        let start = index(task.links.start);
+        let all = start..start + index(task.links.waits);
+        self.links.get(all).unwrap_or_default()
+    }
+
+    /// Whether `task` waits for a task outside `chosen`: it is in a
+    /// cycle, or has a prerequisite that `chosen` does not hold.
+    pub fn waits_outside(
+        &self,
+        task: &Task,
+        chosen: &HashSet<TaskId>,
+    ) -> bool {
+        task.cycle || self.blockers(task).iter().any(|b| !chosen.contains(b))
     }
 
     /// The task on line `nr` of `source`; `None` for a blank or missing
     /// line.
     pub fn at(&self, source: Source, nr: Nr) -> Option<&Task> {
         let tasks = self.in_source(source);
-        let at = tasks.binary_search_by_key(&nr, |i| i.nr).ok()?;
-        tasks.get(at)
+        // Each task before it has a line, so it is at most at its line's
+        // place, and there in a file without blank lines.
+        let fits = tasks.get(nr.index()).filter(|t| t.nr == nr);
+        let before = tasks.get(..nr.index()).unwrap_or(tasks);
+        let at = || before.binary_search_by_key(&nr, |i| i.nr).ok();
+        fits.or_else(|| tasks.get(at()?))
     }
 
     /// The tasks of one file, in file order.
@@ -442,25 +498,22 @@ impl Snapshot {
     }
 
     /// The reference to `task` that errors carry: its place, and its `id:`
-    /// when it has one.
+    /// when typing it finds the task.
     pub fn ref_of(&self, task: &Task) -> Ref {
         Ref {
             nr: task.nr,
             source: task.source,
-            id: self.id_of(task).map(lossy),
+            id: self.found_id(task).map(FoundId::text),
         }
     }
 
     /// `task` as a message about the list read names it, for the command
     /// line as `typed`.
     pub fn name(&self, task: &Task, typed: String) -> Name {
-        let mut name = Name::new(
-            typed,
-            self.id_of(task),
-            task.source,
-            Some(Place::Read(task.nr)),
-        );
-        name.row = Some(task.line_ref());
+        let place = Some(Place::Read(task.nr));
+        let mut name =
+            Name::new(typed, task.source, place).by_found(self.found_id(task));
+        name.row = StagedRow::Row(task.line_ref());
         name
     }
 
@@ -469,56 +522,25 @@ impl Snapshot {
         self.line(task).tags()
     }
 
-    /// Whether `id:<id>` names the task on line `nr` of `source`, as
-    /// `by_id` finds it; an id no warning is about is on that line alone.
-    pub(crate) fn id_finds(&self, id: &[u8], source: Source, nr: Nr) -> bool {
-        let Some(task) = self.at(source, nr) else {
-            return false;
-        };
-        let warned = || !ids::warnings_for(&self.warned, &[id]).is_empty();
-        self.id_of(task) == Some(id)
-            && (!warned() || self.by_id(id).is_ok_and(|t| t.key == task.key))
-    }
-
-    /// The `id:` of `task`, if it has one.
-    pub fn id_of(&self, task: &Task) -> Option<&[u8]> {
-        self.line(task).raw().get(task.id.clone()?)
-    }
-
     /// The `dep:` ids of `task` that are found in neither file.
     pub fn dangling<'a>(
         &'a self,
         task: &'a Task,
     ) -> impl Iterator<Item = &'a [u8]> {
         let raw = self.line(task).raw();
-        task.dangling.iter().filter_map(|r| raw.get(r.clone()))
+        let places = index(task.dangling.start)..index(task.dangling.end);
+        let places = self.dangling.get(places).unwrap_or_default();
+        places.iter().filter_map(|r| raw.get(r.clone()))
     }
 
     /// Catches an id that belongs to another snapshot.
-    fn check(&self, id: TaskId) {
+    pub(super) fn check(&self, id: TaskId) {
         debug_assert_eq!(id.serial, self.serial, "task of another snapshot");
     }
 
     /// The id of the task at `index`, which must be in range.
     #[cfg(test)]
-    pub(super) const fn id_for(&self, index: usize) -> TaskId {
+    pub(super) fn id_for(&self, index: usize) -> TaskId {
         TaskId::new(index, self.serial)
-    }
-
-    pub(super) fn id_at(&self, index: usize) -> &[u8] {
-        self.tasks
-            .get(index)
-            .and_then(|task| self.id_of(task))
-            .unwrap_or_default()
-    }
-
-    /// The warnings about the ids that `tasks` carry, in warning order.
-    pub fn warnings_for<'a>(
-        &self,
-        tasks: impl IntoIterator<Item = &'a Task>,
-    ) -> Vec<Msg> {
-        let ids: Vec<&[u8]> =
-            tasks.into_iter().filter_map(|i| self.id_of(i)).collect();
-        ids::warnings_for(&self.warned, &ids)
     }
 }

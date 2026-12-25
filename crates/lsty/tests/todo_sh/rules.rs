@@ -202,6 +202,7 @@ const REFUSALS: &[Rule] = &[
     refused_bad_date_tag,
     refused_done_priority,
     refused_del_term,
+    refused_append_makes_tag,
     refused_id_change,
 ];
 
@@ -211,6 +212,7 @@ const SUCCESS: &[Rule] = &[nothing_to_do];
 /// Rules for a line of a target that differs.
 const LINES: &[LineRule] = &[
     done_mark_first,
+    typed_stamps_first,
     lowercase_priority,
     white_space_line,
     del_whole_words,
@@ -493,7 +495,19 @@ fn refused_done_priority(ctx: &Ctx<'_>) -> bool {
     let done = targets(ctx.cmd)
         .iter()
         .any(|nr| before_line(ctx, *nr).is_some_and(|l| l.starts_with("x ")));
-    changes && done && refused(ctx, " is done\nhint: use lsty reopen")
+    changes && done && refused(ctx, " is done\nhint: use lsty --human reopen")
+}
+
+/// lsty refuses an append that glues `:x` to the only word of a task, which
+/// then reads as a tag and leaves the task no text ("use lsty del"); todo.sh
+/// appends.
+fn refused_append_makes_tag(ctx: &Ctx<'_>) -> bool {
+    let Cmd::Append(nr, text) = ctx.cmd else {
+        return false;
+    };
+    text.starts_with(':')
+        && before_line(ctx, *nr).is_some_and(|l| plain_words(&l) == 1)
+        && refused(ctx, "would be empty")
 }
 
 /// lsty refuses to take the last word out of a task ("use del") and an
@@ -762,22 +776,24 @@ fn kept_id_cut(ctx: &Ctx<'_>, before: &str, mine: &str) -> Option<String> {
 }
 
 /// The done mark stays first in lsty: `prepend` goes after `x DATE `, and
-/// `replace` keeps the line done, with a date in front of the new text as
-/// its creation date; todo.sh puts the text in front, so the mark is no
-/// longer at the start and the task is no longer done.
+/// `replace` keeps the line done; a date in front of the new text is its
+/// creation date, or its completion date on a line without one. todo.sh
+/// puts the text in front, so the mark is no longer at the start and the
+/// task is no longer done.
 fn done_mark_first(ctx: &Ctx<'_>, line: &Line<'_>) -> bool {
     if !line.before.starts_with("x ") {
         return false;
     }
     let head = stamps(line.before);
+    let done = if date_at(line.before, 2) { 13 } else { 2 };
     let expected = match ctx.cmd {
         Cmd::Prepend(_, t) => {
-            format!("{}{t} {}", &line.before[..head], &line.before[head..])
+            let kept = if date_at(t, 0) { done } else { head };
+            format!("{}{t} {}", &line.before[..kept], &line.before[head..])
         }
         Cmd::Replace(_, t) => {
             let pri = if has_bracket_priority(t) { 4 } else { 0 };
             if date_at(t, pri) {
-                let done = if date_at(line.before, 2) { 13 } else { 2 };
                 format!("{}{}", &line.before[..done], &t[pri..])
             } else {
                 format!("{}{t}", &line.before[..head])
@@ -795,6 +811,48 @@ fn done_mark_first(ctx: &Ctx<'_>, line: &Line<'_>) -> bool {
         | Cmd::Deduplicate => return false,
     };
     ctx.lsty.ok && lsty_text(line.mine, &expected)
+}
+
+/// A priority or date in front of the text of `prepend` takes the place
+/// of the open task's own in lsty, a lowercase letter made a capital;
+/// todo.sh keeps its old ones in front of the text.
+fn typed_stamps_first(ctx: &Ctx<'_>, line: &Line<'_>) -> bool {
+    let Cmd::Prepend(_, t) = ctx.cmd else {
+        return false;
+    };
+    let (pri, date) = priority_date(t, u8::is_ascii_alphabetic);
+    let before = line.before;
+    let (old_pri, old_date) = priority_date(before, u8::is_ascii_uppercase);
+    let pick = |typed: &str, own: &str| {
+        if typed.is_empty() { own } else { typed }.to_ascii_uppercase()
+    };
+    let words =
+        format!("{} {}", &t[pri + date..], &before[old_pri + old_date..]);
+    let expected = format!(
+        "{}{}{}",
+        pick(&t[..pri], &before[..old_pri]),
+        pick(&t[pri..pri + date], &before[old_pri..old_pri + old_date]),
+        words.trim_matches(' ')
+    );
+    let kept = priority_and_date(before);
+    let rest = &before[kept.len()..];
+    !before.starts_with("x ")
+        && pri + date > 0
+        && ctx.lsty.ok
+        && lsty_text(line.mine, &expected)
+        && line.theirs == format!("{kept}{t} {rest}")
+}
+
+/// The lengths of the priority, its letter one `letter` takes, and of the
+/// date at the start of `line`.
+fn priority_date(line: &str, letter: fn(&u8) -> bool) -> (usize, usize) {
+    let own = line.as_bytes().get(1).is_some_and(letter);
+    let pri = if has_bracket_priority(line) && own {
+        4
+    } else {
+        0
+    };
+    (pri, if date_at(line, pri) { 11 } else { 0 })
 }
 
 /// The part of a line todo.sh reads as a priority and a date, which it
@@ -932,6 +990,26 @@ fn lsty_del(line: &str, term: &str) -> Option<String> {
     any.then(|| format!("{front}{lead}{body}"))
 }
 
+/// The number of words in the description of `line` that are no project,
+/// context or tag.
+fn plain_words(line: &str) -> usize {
+    let desc = line.get(stamps(line)..).unwrap_or_default();
+    desc.split_whitespace()
+        .filter(|w| !w.starts_with(['+', '@']) && !w.contains(':'))
+        .count()
+}
+
+/// Whether the description of `line` has a word: one that is no project,
+/// context or tag.
+fn has_word(line: &str) -> bool {
+    plain_words(line) > 0
+}
+
+/// Whether `after` has no plain word where `line` had one.
+fn lost_words(line: &str, after: &str) -> bool {
+    has_word(line) && !has_word(after)
+}
+
 /// The line lsty leaves after `del N TERM`: the line itself when the term
 /// is not a whole word of it, the reason when lsty refuses.
 fn lsty_line(line: &str, term: &str) -> Result<String, &'static str> {
@@ -942,6 +1020,8 @@ fn lsty_line(line: &str, term: &str) -> Result<String, &'static str> {
         Err("would be empty")
     } else if stamps(&l) > stamps(line) {
         Err("stamp-like word")
+    } else if lost_words(line, &l) {
+        Err("would be empty")
     } else {
         Ok(l)
     }
@@ -986,18 +1066,28 @@ fn append_before_id(ctx: &Ctx<'_>, line: &Line<'_>) -> bool {
 /// The model of lsty's `del N TERM` refuses what lsty refuses and keeps the
 /// rest as lsty writes it.
 pub(super) fn check_del_term() -> Result<(), String> {
-    type Row = (&'static str, &'static str, Option<&'static str>);
-    let rows: [Row; 6] = [
-        ("(A) A", "A", None),
-        ("a 2026-01-15 +a", "a", None),
-        ("pay repay +pay pay x", "pay", Some("repay +pay x")),
-        ("  pay a", "pay", Some("  a")),
-        ("(A) repay", "pay", Some("(A) repay")),
-        ("one two  pay  three", "pay", Some("one two three")),
+    type Row = (
+        &'static str,
+        &'static str,
+        Result<&'static str, &'static str>,
+    );
+    let rows: [Row; 8] = [
+        ("(A) A", "A", Err("would be empty")),
+        ("pay +a k:1", "pay", Err("would be empty")),
+        ("a 2026-01-15 +a", "a", Err("stamp-like word")),
+        (
+            "x 2025-12-31 clean 2026-09-29 due:2025-12-31",
+            "clean",
+            Err("stamp-like word"),
+        ),
+        ("pay repay +pay pay x", "pay", Ok("repay +pay x")),
+        ("  pay a", "pay", Ok("  a")),
+        ("(A) repay", "pay", Ok("(A) repay")),
+        ("one two  pay  three", "pay", Ok("one two three")),
     ];
     for (line, term, want) in rows {
-        let got = lsty_line(line, term).ok();
-        if got.as_deref() != want {
+        let got = lsty_line(line, term);
+        if got != want.map(str::to_owned) {
             return Err(format!(
                 "{line:?} minus {term:?}: {got:?}, not {want:?}"
             ));
