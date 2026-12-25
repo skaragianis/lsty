@@ -91,7 +91,7 @@ fn dependents_are_rows(files: &impl Fn(&[u8]) -> Files) {
     // the dependents held as left
     type Row<'a> = ([&'a [u8]; 3], Option<&'a Moved>, &'a [&'a [u8]]);
     let was = &b"B id:b\nH dep:b"[..];
-    let rows: [Row<'_>; 7] = [
+    let rows: [Row<'_>; 8] = [
         // each line holds its own
         (
             [
@@ -118,9 +118,11 @@ fn dependents_are_rows(files: &impl Fn(&[u8]) -> Files) {
             Some(&[None, None, Some(0)]),
             &[b"H"],
         ),
+        // a line with other words than were yanked is still its task's
+        ([was, b"H", b"C id:b"], None, &[b"H"]),
         // not an edit, a line the clipboard lacks, one that stays, or one
         // the write changed in more than its `dep:` tags
-        ([was, b"H", b"C id:b"], None, &[]),
+        ([was, b"H", b"C id:c"], None, &[]),
         ([was, b"B id:b\nH dep:b +r", b"B id:b"], None, &[]),
         ([was, b"B id:b\nH", b"B id:b"], None, &[]),
         ([was, b"H +r", b"B id:b"], Some(&[None, Some(0)]), &[]),
