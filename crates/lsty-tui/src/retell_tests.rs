@@ -138,7 +138,7 @@ const REPLACES: Step = Keys(":replace 1 New<CR>:replace 3 New<CR>");
 
 /// An undo or a redo that is refused for good drops its step: the key again
 /// takes the next one, and what only the step still held is the last yank.
-const REFUSED: [Row; 28] = [
+const REFUSED: [Row; 29] = [
     (
         LOOPED,
         &[UNDEP, LOOPED_NOW, Keys("u")],
@@ -288,6 +288,13 @@ const REFUSED: [Row; 28] = [
         "can't undo: line 1 → 1 → line 1 would be a dependency cycle; \
          yanked 1 task",
     ),
+    // a deleted task whose words stand only in its dependent, which the
+    // delete took the link off
+    (
+        "Old\nB id:b\nB dep:b\nE\n",
+        &[Keys("jdd"), Keys("ggyy"), Outside("Old\nNew\n"), Keys("u")],
+        "can't undo: the list changed — look again; yanked 1 task",
+    ),
     // but the tags its keys write are not
     (
         "A id:a\nB id:b\n",
@@ -306,11 +313,11 @@ const REFUSED: [Row; 28] = [
         &[CUTS, RETAKEN, Keys("uu")],
         "can't undo: the list changed — look again — id:c is now on 3",
     ),
-    // the text a redo would write again
+    // the text a redo would write again, only a space from the one it takes
     (
-        "A id:a\n",
+        "A b id:a\n",
         &[
-            Keys(":replace 1 New<CR>u"),
+            Keys(":replace 1 Ab<CR>u"),
             Outside("A z id:a\n"),
             Keys("<C-r>"),
         ],
