@@ -753,6 +753,7 @@ mod tests {
         ];
         for (bytes, want) in rows {
             assert_eq!(lossy(bytes), want, "{bytes:?}");
+            assert_eq!(text_of(bytes.to_vec()), want, "{bytes:?}");
         }
     }
 }
