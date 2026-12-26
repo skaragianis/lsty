@@ -162,7 +162,7 @@ const LINE_LOOP_LOST: &str = "can't undo: line 1 → 1 → line 1 would be a \
 
 /// An undo or a redo that is refused for good drops its step: the key again
 /// takes the next one, and what only the step still held is what `p` pastes.
-const REFUSED: [Row<'_>; 76] = [
+const REFUSED: [Row<'_>; 79] = [
     (
         LOOPED,
         &[UNDEP, LOOPED_NOW, Keys("u")],
@@ -749,6 +749,33 @@ const REFUSED: [Row<'_>; 76] = [
          dep:b not restored; 2 dependents of a changed since; \
          dep:a not restored",
     ),
+    // a link still there when the refused cuts are dropped comes back
+    (
+        "A id:a\nB id:b\nH dep:a\nK dep:b dep:a\n",
+        &[
+            Keys(":del 1<CR>"),
+            Outside("\nB id:b\nH z\nK dep:b\n"),
+            Keys(":del 1<CR>"),
+            Outside("\n\nH\nK z\n"),
+            Keys("uu"),
+            Keys("Gp"),
+        ],
+        "moved 2 tasks; relinked 1; a dependent of b changed since; \
+         dep:b not restored; a dependent of a changed since; \
+         dep:a not restored",
+    ),
+    (
+        "A id:a\nB id:b\nH dep:b dep:a\nx1 dep:b dep:a\nD\n",
+        &[
+            Keys(":del 2<CR>:del 1<CR>"),
+            Outside("\n\nH\nx1 dep:a\nD\n"),
+            Keys("uu"),
+            Keys("Gp"),
+        ],
+        "moved 2 tasks; relinked 1, 2; a dependent of a changed since; \
+         dep:a not restored; a dependent of b changed since; \
+         dep:b not restored",
+    ),
     (
         "A id:a\nB id:b\nC id:c\nH dep:c dep:a dep:b\nJ dep:c dep:b dep:a\n",
         &[
@@ -761,6 +788,19 @@ const REFUSED: [Row<'_>; 76] = [
          dep:b not restored; a dependent of a changed since; \
          dep:a not restored; 2 dependents of c changed since; \
          dep:c not restored",
+    ),
+    // one that another program put back and took off stays off
+    (
+        "A id:a\nH dep:a\nJ dep:a\n",
+        &[
+            Keys(":del 1<CR>Gdd"),
+            Outside("\nH dep:a\nJ dep:a\n"),
+            Keys("u"),
+            Outside("\nH dep:a\nJ\n"),
+            Keys("u"),
+            Keys("Gp"),
+        ],
+        "moved 1 task; 2 dependents of a changed since; dep:a not restored",
     ),
     // also where the line had no link between the cuts
     (
