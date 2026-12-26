@@ -338,17 +338,11 @@ impl Model {
         }
     }
 
-    /// Shows the lists the core read when it refused a write, as a reading of
-    /// the watch would be, before the next input reads the list; then names
-    /// the tasks of the refusal by their places in it.
+    /// Shows the lists read since the input wrote or was refused, as a
+    /// reading of the watch would be, before the next input reads the list;
+    /// then why its write stopped, in place of what one that ran says, or the
+    /// tasks of the refusal named by their places in the list, and the hint.
     pub(crate) fn show_read(&mut self) {
-        self.show_stop();
-        self.name_refusal();
-    }
-
-    /// Shows the lists read since the input wrote or was refused, then why
-    /// its write stopped, in place of what one that ran says.
-    pub(crate) fn show_stop(&mut self) {
         if let Some((snap, clock)) = self.live.read.take() {
             self.unseen = true;
             self.accept(snap, clock);
@@ -357,6 +351,7 @@ impl Model {
         if let Some(e) = self.live.halted.take() {
             self.fail(&e);
         }
+        self.name_refusal();
     }
 
     /// Lets go of the done line kept in sight of each task whose todo line

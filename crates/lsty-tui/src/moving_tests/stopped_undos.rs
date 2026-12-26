@@ -93,9 +93,9 @@ pub(super) const ROWS: &[StoppedCut] = &[
             Read,
             Keys(
                 "<Esc>ggVGd",
-                "todo.txt was written, done.txt was not; held; yanked 5 tasks \
-                 — the next write finishes it; did not finish the write that \
-                 stopped: done.txt changed since",
+                "todo.txt was written, done.txt was not; held — the next \
+                 write finishes it; yanked 5 tasks; did not finish the write \
+                 that stopped: done.txt changed since",
                 (1, 0),
             ),
             Copied(
