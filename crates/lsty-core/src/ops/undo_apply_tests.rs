@@ -3,7 +3,7 @@ use std::{collections::HashMap, fs};
 use super::{
     AddParams, Change, ChangeKind, ClaimOpts, DoOpts, Env, FileRecord,
     Outcome, PriPair, Target, Toggle, UndoRecord, add, archive, del, dep,
-    down, finish, parse_refs, pri, redo, reopen, replace, restore,
+    down, finish, id, parse_refs, pri, redo, reopen, replace, restore,
     test_util::{Dir, Order, folder, lines, shared},
     undep, undo, up,
 };
@@ -118,9 +118,44 @@ fn an_undo_writes_the_file_the_lines_return_to_first() {
     let mut restored =
         restore(&kept.env(), &target("done:1"), ClaimOpts::default())
             .expect("restore");
+    // a half move finished beside a task reopened in place
+    let half_kept =
+        folder("B id:b\nx 2026-09-29 C\n", Some("x 2026-09-29 B id:b\n"));
+    let mut reopened =
+        reopen(&half_kept.env(), &target("done:1,2"), ClaimOpts::default())
+            .expect("reopen");
+    // a redo: beside the next occurrence, over an older half, and of a
+    // delete and a new id in both files
+    let redone = |todo, done, run: Run| {
+        let mut dir = folder(todo, done);
+        dir.config.auto_archive = true;
+        let rec = run(&dir.env()).take_undo().expect("record");
+        let undone = undo(&dir.env(), &rec).expect("undo").take_undo();
+        (dir, undone)
+    };
+    let done: Run =
+        |env| finish(env, &target("1"), DoOpts::default()).expect("do");
+    let (weekly, next) = redone("A rec:1w due:2026-09-29\nB\n", None, done);
+    let (halved, half) = redone(
+        "A id:a started:2026-09-29T0800Z\nB\n",
+        Some("x 2026-09-29 A id:a\n"),
+        done,
+    );
+    let (cut, both) = redone("A\n", Some("x 2026-09-01 pri:B\n"), |env| {
+        del(env, &target("1,done:1"), ClaimOpts::default()).expect("del")
+    });
+    let (named, neither) =
+        redone("A id:a/b\n", Some("x 2026-09-01 B dep:a/b\n"), |env| {
+            id(env, &target("1"), None).expect("id")
+        });
     let rows = [
+        (&weekly, next, ["done.txt", "todo.txt"]),
+        (&halved, half, ["done.txt", "todo.txt"]),
+        (&cut, both, ["todo.txt", "done.txt"]),
+        (&named, neither, ["todo.txt", "done.txt"]),
         (&auto, outcome.take_undo(), ["todo.txt", "done.txt"]),
         (&kept, restored.take_undo(), ["done.txt", "todo.txt"]),
+        (&half_kept, reopened.take_undo(), ["done.txt", "todo.txt"]),
     ];
     for (dir, rec, want) in rows {
         let rec = rec.expect("record");
