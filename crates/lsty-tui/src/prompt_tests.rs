@@ -782,6 +782,12 @@ const COUNTED: &[Counted] = &[
         ":append 3 pri:B<CR><Esc>Vjgtpri:B<CR>",
         "1: a priority isn't set by tag \u{2014} use <Esc>, then :pri B",
     ),
+    // so too when the first of it has the tag
+    (
+        "A pri:B\nB\nC\n",
+        "Vjgtpri:B<CR>",
+        "2: a priority isn't set by tag \u{2014} use <Esc>, then :pri B",
+    ),
     // each place a hint is put up in: the keys that lead from it to where
     // its command runs as it is printed
     (

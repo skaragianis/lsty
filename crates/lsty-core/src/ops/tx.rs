@@ -20,7 +20,7 @@ use super::{
     reopen::reopens_empty,
     result::Passed,
     staged::{LineRef, Mark, Path, Row, StagedFile, scanned},
-    step::step_of,
+    step::{Called, step_of},
 };
 use crate::{
     dates::Date,
@@ -927,28 +927,24 @@ impl Tx {
         (refused, name): (&Task, Name),
         after: After,
     ) -> Hint {
-        let found = |t: &Target| self.task_of(t);
-        let inside = self.called.iter().any(|t| {
-            found(t).is_some_and(|f| f.task_id() == refused.task_id())
-        });
-        let call = inside.then(|| {
-            if matches!(after, After::Priority(_)) {
-                return vec![(name.clone().called(), refused)];
+        let alone = matches!(after, After::Priority(_));
+        let mut inside = false;
+        let mut call: Vec<Called<'_>> = Vec::with_capacity(self.called.len());
+        for target in &self.called {
+            if let Some(task) = self.task_of(target) {
+                inside |= task.task_id() == refused.task_id();
+                call.push((Some(target), task));
             }
-            let named = |t: &Target| {
-                let task = found(t)?;
-                Some((
-                    t.naming(self.snap.name(task, String::new())).called(),
-                    task,
-                ))
-            };
-            self.called.iter().filter_map(named).collect()
-        });
+            if alone && inside {
+                call = vec![(None, refused)];
+                break;
+            }
+        }
         step_of(
             (&self.snap, &self.keeps, (&self.actor, self.given)),
             (want, after),
             (name, refused),
-            call,
+            inside.then_some(call),
         )
     }
 }

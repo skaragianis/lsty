@@ -6,6 +6,7 @@ use std::{cell::OnceCell, collections::HashSet, mem, sync::Arc};
 use super::{
     env::Actor,
     holders::{Carried, slot},
+    moves::Keeps,
     refs::invalid_id,
     result::renewal,
     staged::{LineRef, Row},
@@ -18,11 +19,36 @@ use crate::{
         lossy,
     },
     list::{
-        FoundId, State, Task, TaskId, ambiguous, finds_among, no_task,
-        twin_error, twin_of,
+        FoundId, Snapshot, State, Task, TaskId, ambiguous, finds_among,
+        no_task, twin_error, twin_of,
     },
     todotxt::{Id, Line, Tags},
 };
+
+/// An id, a line that left its file with it, and those it leaves there.
+pub(super) type Leaving<'s> = (&'s [u8], &'s Task, Vec<&'s Task>);
+
+/// The first of the `moved` lines, each with whether its very half went with
+/// it, that `left` its file and leaves others with its id there: they could
+/// not be told apart from a move a crash left half done, and a retry would
+/// write over the moved one. Each id is asked once.
+pub(super) fn leaves_twin<'s>(
+    (snap, keeps): (&'s Snapshot, &Keeps),
+    moved: impl IntoIterator<Item = (&'s Task, bool)>,
+    left: impl Fn(&Task) -> bool,
+) -> Option<Leaving<'s>> {
+    let mut seen = HashSet::new();
+    moved.into_iter().find_map(|(task, half)| {
+        let id = snap.id_text(task).filter(|id| !seen.contains(id))?;
+        let whole = || half && keeps.is_whole(snap, task, false);
+        if !left(task) || whole() {
+            return None;
+        }
+        seen.insert(id);
+        let others: Vec<&Task> = snap.staying(task, id, &left).collect();
+        (!others.is_empty()).then_some((id, task, others))
+    })
+}
 
 impl Tx {
     /// Checks the ids of every line that moved or changed. Nothing is staged
@@ -36,24 +62,18 @@ impl Tx {
         Ok(())
     }
 
-    /// Checks each id of a moved task once, at the first that moved.
+    /// Refuses a move that leaves a twin (see [`leaves_twin`]).
     fn check_moved(&mut self) -> Result<()> {
-        let mut seen = HashSet::new();
         let crowded = mem::take(&mut self.crowded).into_iter();
         let task = |(id, half)| Some((self.snap.task(id)?, half));
-        for (moved, half) in crowded.filter_map(task) {
-            let Some(id) = self.snap.id_text(moved) else {
-                continue;
-            };
-            if seen.contains(id) || !self.has_left(moved) {
-                continue;
-            }
-            if !half || !self.keeps.is_whole(&self.snap, moved, false) {
-                seen.insert(id);
-                self.check_not_twinned(moved, id)?;
-            }
-        }
-        Ok(())
+        let moved = crowded.filter_map(task);
+        let asked = (&*self.snap, &self.keeps);
+        let twins = leaves_twin(asked, moved, |task| self.has_left(task));
+        twins.map_or(Ok(()), |(id, task, others)| {
+            let others: Vec<LineRef> =
+                others.into_iter().map(Task::line_ref).collect();
+            Err(self.twin_refusal(id, task, &others))
+        })
     }
 
     /// Whether the line of `task` is gone from its file.
@@ -88,22 +108,6 @@ impl Tx {
             return Err(invalid_id(&lossy(id)));
         }
         self.check_taken(at, id, Some(carried()))
-    }
-
-    /// Refuses a move that leaves a line with the id of the moved task in
-    /// the file it left: the two could not be told apart from a move a
-    /// crash left half done, and a retry would write over the moved one.
-    fn check_not_twinned(&self, task: &Task, id: &[u8]) -> Result<()> {
-        let file = self.file(task.source());
-        let others: Vec<LineRef> = self
-            .snap
-            .staying(task, id, |twin| self.has_left(twin))
-            .map(|twin| file.line_ref(twin.nr().index()))
-            .collect();
-        if others.is_empty() {
-            return Ok(());
-        }
-        Err(self.twin_refusal(id, task, &others))
     }
 
     /// The refusal of `id`, which `task` (the one the key or command acted

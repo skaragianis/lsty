@@ -28,6 +28,12 @@ impl Nr {
     }
 }
 
+impl From<Nr> for i64 {
+    fn from(nr: Nr) -> Self {
+        nr.0.get().into()
+    }
+}
+
 impl fmt::Display for Nr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)

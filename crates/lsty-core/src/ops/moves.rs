@@ -13,6 +13,7 @@ use std::{
 };
 
 use super::{
+    idrules::leaves_twin,
     reopen::kept,
     restore::half_of,
     staged::{LineRef, Path},
@@ -630,6 +631,33 @@ impl Halves {
         self.find(all, None, half_of)
     }
 
+    /// Pairs the task with its other half (see [`Tx::copy_in`]): the half,
+    /// and when more lines have the id, whether the half is its very bytes.
+    pub(super) fn take<'a>(
+        &mut self,
+        all: Sharers<'a>,
+        to: Option<Sent<'_>>,
+        proven: impl FnOnce(&mut Self, Sharers<'_>) -> Option<usize>,
+    ) -> (Option<&'a Task>, Option<bool>) {
+        let source = all.there(to);
+        let lines = all.todo.len() + all.done.len();
+        // With no line in `source`, no copy elsewhere is asked for.
+        if source.pick(all.todo, all.done).is_empty() {
+            return (None, (lines > 1).then_some(false));
+        }
+        let found = self.find(all, to, proven);
+        let copy = found.map(Task::task_id);
+        let tasks = all.snap.tasks().len();
+        self.paired.pair(all.task.task_id(), copy, tasks);
+        let crowded = (lines > 1 + usize::from(copy.is_some())).then(|| {
+            // The identical half of a move back may be no twin.
+            let same =
+                |copy: &Task| all.snap.line(copy).raw() == all.line.raw();
+            to.is_none() && found.is_some_and(same)
+        });
+        (found, crowded)
+    }
+
     /// The other half of the task (see [`Tx::copy_in`]).
     fn find<'a>(
         &mut self,
@@ -761,20 +789,9 @@ impl Tx {
         let task = snap.task(id)?;
         let key = snap.id_text(task)?;
         let all = Sharers::new(&snap, task, key);
-        let source = all.there(to);
-        let lines = all.todo.len() + all.done.len();
-        // With no line in `source`, no copy elsewhere is asked for.
-        if source.pick(all.todo, all.done).is_empty() {
-            self.crowded.extend((lines > 1).then_some((id, false)));
-            return None;
-        }
-        let found = self.halves.find(all, to, proven);
+        let (found, crowded) = self.halves.take(all, to, proven);
         let copy = found.map(Task::task_id);
-        self.halves.paired.pair(id, copy, snap.tasks().len());
-        if lines > 1 + usize::from(copy.is_some()) {
-            // The identical half of a move back may be no twin.
-            let same = |copy: &Task| snap.line(copy).raw() == all.line.raw();
-            let half = to.is_none() && found.is_some_and(same);
+        if let Some(half) = crowded {
             self.crowded.push((id, half));
             self.crowded.extend(copy.map(|copy| (copy, half)));
         }
@@ -987,6 +1004,125 @@ fn half_held(
         && !keeps.is_whole(snap, task, false)
 }
 
+/// What the hints of a command may read of the lines that share an id, to
+/// tell what a reopening leaves. Pairing a line reads it and every line of
+/// its id, word by word: each of the two takes its [`weight`] of the room
+/// and the pair [`LINE`] more. The first reopening that does not fit closes
+/// it for the command. Past it nothing is told: a hint is then to reopen the
+/// refused line alone, which may be refused too.
+const ROOM: usize = 1024;
+
+/// What a pair of lines read takes of the [`ROOM`] beside their weights.
+const LINE: usize = 16;
+
+/// What reading a line takes of the [`ROOM`]: its tokens, as words are
+/// compared one by one, and a little for its bytes.
+fn weight(line: &Line) -> usize {
+    line.tokens().len() + line.raw().len() / 64
+}
+
+/// What reopening the lines of a call leaves in the done file.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Reopened<'s> {
+    /// Nothing that refuses it.
+    Runs,
+    /// A line with the id of one that left: the first of them.
+    Twin(&'s Task),
+    /// The ids of the call are on more lines than the room has left.
+    NotKnown,
+}
+
+impl Keeps {
+    /// The lines with the id of `task`, and what judging it takes of the
+    /// room: a pair with each of them. `None` when that is more than it has
+    /// left past `held`.
+    fn price<'s>(
+        &self,
+        snap: &'s Snapshot,
+        task: &'s Task,
+        held: usize,
+    ) -> Option<(Sharers<'s>, usize)> {
+        let all = Sharers::new(snap, task, snap.id_text(task)?);
+        let left = ROOM.checked_sub(self.read.get() + held)?;
+        let own = LINE + weight(all.line);
+        let mut sum = 0;
+        for &i in all.todo.iter().chain(all.done) {
+            let (_, line) = snap.sharer(i)?;
+            sum += own + weight(line);
+            if sum > left {
+                return None;
+            }
+        }
+        Some((all, sum))
+    }
+
+    /// What judging `task` alone takes of the room, to hold back for it while
+    /// its call is judged: nothing when the room has not that much left.
+    pub(super) fn held_for(&self, snap: &Snapshot, task: &Task) -> usize {
+        self.price(snap, task, 0).map_or(0, |(_, price)| price)
+    }
+
+    /// Whether the room is closed: no line is priced for a hint any more.
+    #[inline]
+    pub(super) fn is_spent(&self) -> bool {
+        self.read.get() == ROOM
+    }
+}
+
+/// Whether reopening `task` may leave a line with its id in the done file:
+/// only where two lines or more there have it, as only a line that leaves a
+/// file leaves another in it.
+#[inline]
+pub(super) fn may_leave_twin(snap: &Snapshot, task: &Task) -> bool {
+    match task.source() {
+        Source::Done => task.id_beside(),
+        Source::Todo => {
+            snap.ring(task, true).next().is_some_and(Task::id_beside)
+        }
+    }
+}
+
+/// What reopening the tasks of `call`, one after the other, leaves in the
+/// done file (see [`leaves_twin`]): asked as the reopening asks it, by the
+/// pairing it pairs with, within what the room of `keeps` has left past
+/// `held`.
+#[cold]
+#[inline(never)]
+pub(super) fn reopens<'s>(
+    (snap, keeps): (&'s Snapshot, &Keeps),
+    call: impl Iterator<Item = &'s Task>,
+    held: usize,
+) -> Reopened<'s> {
+    let all = snap.tasks().len();
+    let mut halves = Halves::default();
+    let mut called = TaskSet::default();
+    let mut moved = Vec::new();
+    for task in call.filter(|task| may_leave_twin(snap, task)) {
+        let id = task.task_id();
+        // once a task, and the half it was paired with is the same task
+        let again = !called.insert(id, all) || halves.paired.contains(id);
+        if again || !may_have_half(task, None) {
+            continue;
+        }
+        let Some((sharers, price)) = keeps.price(snap, task, held) else {
+            keeps.read.set(ROOM - held);
+            return Reopened::NotKnown;
+        };
+        keeps.read.set(keeps.read.get() + price);
+        let (copy, crowded) = halves.take(sharers, None, half_of);
+        let pair = [Some(task), copy].into_iter().flatten();
+        moved.extend(pair.filter_map(|task| Some((task, crowded?))));
+    }
+    let left = |task: &Task| {
+        let id = task.task_id();
+        task.source() == Source::Done
+            && (called.contains(id) || halves.paired.contains(id))
+    };
+    let twins = leaves_twin((snap, keeps), moved, left);
+    let first = twins.and_then(|(_, _, others)| others.first().copied());
+    first.map_or(Reopened::Runs, Reopened::Twin)
+}
+
 /// Which lines are the halves of a stopped move that is whole, as one command
 /// asks it: of the lines of an id for the first who ask, of every line at
 /// once when more do.
@@ -994,6 +1130,8 @@ fn half_held(
 pub struct Keeps {
     walked: Cell<usize>,
     whole: OnceCell<TaskSet>,
+    /// What its hints have read of the [`ROOM`].
+    read: Cell<usize>,
 }
 
 impl Keeps {
@@ -1009,7 +1147,8 @@ impl Keeps {
     /// Whether a line of the other file holds the very bytes of `task`, one
     /// of three lines or more with its id, and every other is a record of
     /// another day than these two (see [`Line::of_other_day`]): no twin. When
-    /// `more` of the id are asked next, this walk counts before it is made.
+    /// `more` of the id are asked next, only its first lines are walked: they
+    /// tell of an id whose records are of one day.
     pub(super) fn is_whole(
         &self,
         snap: &Snapshot,
@@ -1021,18 +1160,24 @@ impl Keeps {
         }
         let lines = snap.id_text(task).map(|id| snap.with_id(id));
         let lines = lines.unwrap_or_default();
-        let before = self.walked.get();
-        self.walked.set(before + lines.len());
-        let walked = if more { self.walked.get() } else { before };
-        if walked > snap.tasks().len() / 8 {
+        let (before, most) = (self.walked.get(), snap.tasks().len() / 8);
+        let room = match before > most {
+            true => 0,
+            false if more => lines.len().min(3),
+            false => lines.len(),
+        };
+        let day = snap.line(task).day();
+        let mut left = lines.iter().take(room);
+        let of_day = left.by_ref().filter_map(|&i| snap.sharer(i));
+        let mut of_day = of_day.filter(|(_, line)| !line.of_other_day(day));
+        let two = of_day.next().zip(of_day.next());
+        let third = of_day.next().is_some();
+        self.walked.set(before + room - left.len());
+        if !third && room < lines.len() {
             let whole = self.whole.get_or_init(|| whole_moves(snap));
             return whole.contains(task.task_id());
         }
-        let day = snap.line(task).day();
-        let lines = lines.iter().filter_map(|&i| snap.sharer(i));
-        let mut of_day = lines.filter(|(_, line)| !line.of_other_day(day));
-        let two = of_day.next().zip(of_day.next());
-        of_day.next().is_none() && two.is_some_and(|(a, b)| is_move([a, b]))
+        !third && two.is_some_and(|(a, b)| is_move([a, b]))
     }
 }
 

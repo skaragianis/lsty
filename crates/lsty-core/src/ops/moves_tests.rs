@@ -8,7 +8,7 @@ use super::{
     landing::{list_changed, same},
     lands, next_start, parse_refs, reopen, report, restore,
     run::{self, run},
-    test_util::{Dir, Order, folder, lines, parts, said},
+    test_util::{Dir, Order, folder, follow, lines, parts, said},
     tx::{Tx, gone},
 };
 use crate::{
@@ -143,17 +143,6 @@ fn check_refused(
     assert_eq!(read_done(dir).as_deref(), case.done, "{name}: done");
 }
 
-/// Runs `hint`, `use lsty id REF --expect 'TEXT' to give one a new id`.
-fn follow(env: &Env<'_>, hint: &str) {
-    let args = hint.strip_prefix("use lsty id ");
-    let args = args.and_then(|h| h.strip_suffix(" to give one a new id"));
-    let (at, text) =
-        args.and_then(|a| a.split_once(" --expect '")).expect(hint);
-    let mut targets = parse_refs(at).expect(hint);
-    targets[0].set_expect(text.strip_suffix('\'').expect(hint), false);
-    id(env, &targets, None).expect(hint);
-}
-
 fn check(case: &Case) {
     let mut dir = folder(case.todo, case.done);
     dir.config.auto_archive = case.auto;
@@ -165,7 +154,7 @@ fn check(case: &Case) {
         if case.msgs.is_empty() {
             return;
         }
-        follow(&env, want.2);
+        assert!(follow(&env, want.2), "{name}: hint");
     }
     let out = repeat(&env, case.op, case.refs, case.times);
     assert_eq!(dir.plain_todo(), case.want_todo, "{name}: todo");

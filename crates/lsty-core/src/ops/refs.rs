@@ -262,13 +262,12 @@ impl Target {
     }
 
     /// `name` as this reference calls it.
-    pub(super) fn naming(&self, name: Name) -> Name {
-        let typed = self.reference();
-        Name {
-            // also a line found again for a task that was named by its id
-            by_id: typed.starts_with("id:"),
-            ..name.typed(typed)
-        }
+    #[inline]
+    pub(super) fn naming(&self, mut name: Name) -> Name {
+        name.typed = self.reference();
+        // also a line found again for a task that was named by its id
+        name.by_id = name.typed.starts_with("id:");
+        name
     }
 
     /// The reference as written, or as it would be written for the key:
@@ -279,7 +278,7 @@ impl Target {
         }
         match &self.key {
             Key::Id(id) => format!("id:{id}"),
-            Key::Line { source, nr, .. } => source.numbered(nr),
+            Key::Line { source, nr, .. } => source.numbered(*nr),
         }
     }
 }
