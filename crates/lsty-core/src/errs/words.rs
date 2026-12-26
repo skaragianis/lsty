@@ -644,7 +644,10 @@ fn hinted<'a>(w: W<'a>, keys: Before, hint: &'a Hint) -> W<'a> {
 /// The words of `call`: its command, the tasks it names, their guards and
 /// the words after.
 fn ran<'a>(w: W<'a>, call: &'a Call) -> W<'a> {
-    let w = call.names().iter().fold(w.t(call.verb().name()), W::n);
+    let mut w = w.t(call.verb().name());
+    // with room for the words after them, for which it would double
+    w.0.reserve(call.names().len() + 8);
+    w.0.extend(call.names().iter().map(Part::Name));
     let w = call.guards().iter().fold(w, |w, g| w.t(format!(" {g}")));
     let w = options(w, call.given());
     match call.after() {
