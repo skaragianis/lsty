@@ -957,7 +957,7 @@ fn left_beside(
     let mut leaving = snap.ring(task, false).filter(|line| leaves(line));
     let more = leaving.clone().nth(1).is_some();
     let whole = |line| keeps.is_whole(snap, line, more);
-    if task.id_across() && leaving.all(whole) {
+    if leaving.all(whole) {
         return Some(false);
     }
     let mut there = snap.ring(task, true).filter(|line| leaves(line));
