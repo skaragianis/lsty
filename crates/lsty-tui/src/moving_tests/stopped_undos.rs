@@ -58,30 +58,8 @@ pub(super) const ROWS: &[StoppedCut] = &[
             "x 2026-09-01 Other\n",
         ],
     ),
-    // A delete that ends it is the last yank, with that line after it.
-    (
-        TEXT,
-        &[
-            Keys("jVjjd", "3 tasks changed", (1, 0)),
-            Hold(Some(&Held("done.txt"))),
-            Keys("<Esc>u", UNDO_HELD, (0, 1)),
-            Hold(None),
-            WriteDone("x 2026-09-01 Other\n"),
-            Keys(
-                "<Esc>ggdd",
-                "did not finish the write that stopped: done.txt changed \
-                 since; 1 deleted; yanked 2 tasks",
-                (1, 0),
-            ),
-            Copied("Old\nx 2026-09-01 pri:B"),
-            Keys("p", "pasted 2 tasks (1 task moved)", (2, 0)),
-        ],
-        [
-            "\nAlpha id:a\nOld\n(B) 2026-09-29 id:t001\nBeta dep:a\n",
-            "x 2026-09-01 Other\n",
-        ],
-    ),
-    // One of a task that undo gave back, whose dependent stays in the list.
+    // A delete that ends it is the last yank, with that line after it; one
+    // of its tasks that undo gave back, and its dependent stays in the list.
     (
         TEXT,
         &[
