@@ -3,7 +3,7 @@
 //! take them from it.
 
 use std::{
-    cell::OnceCell,
+    cell::{LazyCell, OnceCell},
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
 };
 
@@ -473,20 +473,38 @@ impl Yank {
 
     /// Takes in the lines that only `rec`, a step now dropped, still holds:
     /// those its undo would have put back that `here`, the list, lacks,
-    /// unless a line it wrote has their words; of a write that stopped and
-    /// was given up, those the stop left in neither file. Tells whether
-    /// there are any.
+    /// unless a line it itself wrote has their words; of a write that
+    /// stopped and was given up, those the stop left in neither file. Tells
+    /// whether there are any.
     fn take_in(&mut self, rec: &UndoRecord, here: &HashSet<&[u8]>) -> bool {
-        let mut only: Vec<(Source, &[u8])> = match rec.unwritten {
-            Some(file) => rec.lost(file).collect(),
-            None => unmatched(rec),
+        let gone = |(_, raw): &(Source, &[u8])| {
+            !trim(raw).is_empty() && !here.contains(raw)
         };
-        only.retain(|(_, raw)| !trim(raw).is_empty() && !here.contains(raw));
+        let mut only: Vec<_> = if let Some(file) = rec.unwritten {
+            rec.lost(file).filter(gone).collect()
+        } else {
+            // a cut wrote none: the words of its lines are then not read
+            let wrote = LazyCell::new(|| words_wrote(rec));
+            let had = rec.own().map(|(file, c)| (file, &c.before[..]));
+            had.filter(gone)
+                .filter(|(_, raw)| {
+                    wrote.is_empty() || !wrote.contains(&words_of(raw))
+                })
+                .collect()
+        };
         let any = !only.is_empty();
-        for line in &mut self.lines {
-            line.lost |= only.iter().any(|(_, raw)| *line.raw == **raw);
+        // the texts the yank has, and whether `rec` lost each
+        let mut has: HashMap<&[u8], bool> =
+            self.lines.iter().map(|l| (&l.raw[..], false)).collect();
+        only.retain(|(_, raw)| {
+            let lost = has.get_mut(raw);
+            lost.map(|lost| *lost = true).is_none()
+        });
+        let lost: Vec<_> =
+            self.lines.iter().map(|l| has[&l.raw[..]]).collect();
+        for (line, lost) in self.lines.iter_mut().zip(lost) {
+            line.lost |= lost;
         }
-        only.retain(|(_, raw)| self.lines.iter().all(|l| *l.raw != **raw));
         self.lines
             .extend(only.into_iter().map(|(file, raw)| YankLine {
                 raw: raw.into(),
@@ -703,17 +721,12 @@ fn todo_changes(record: &UndoRecord) -> &[Change] {
     todo.map_or(&[], |f| &f.changes)
 }
 
-/// The lines `rec` itself took out or changed, each with its file, whose
-/// words no line it wrote has; a blank one has none.
-fn unmatched(rec: &UndoRecord) -> Vec<(Source, &[u8])> {
-    let wrote = rec.files.iter().flat_map(|f| &f.changes);
-    let stand: HashSet<_> = wrote
-        .filter(|c| !trim(&c.after).is_empty())
-        .map(|c| words_of(&c.after))
-        .collect();
-    rec.own()
-        .map(|(file, c)| (file, &c.before[..]))
-        .filter(|(_, raw)| !stand.contains(&words_of(raw)))
+/// The words of each line `rec` itself wrote; a blank one has none.
+fn words_wrote(rec: &UndoRecord) -> HashSet<Vec<u8>> {
+    let wrote = rec.own().map(|(_, c)| &c.after[..]);
+    wrote
+        .filter(|raw| !trim(raw).is_empty())
+        .map(words_of)
         .collect()
 }
 
@@ -722,15 +735,19 @@ fn id_of(raw: &[u8]) -> Option<Vec<u8>> {
     Line::parse(raw).tags().id.map(<[u8]>::to_vec)
 }
 
-/// The person's own text of the line `raw`: all but the tags that lsty
-/// writes or acts on. A `file:` is the person's.
+/// The person's own text of the line `raw`, a space after each word: all but
+/// the tags that lsty writes or acts on. A `file:` is the person's.
 fn words_of(raw: &[u8]) -> Vec<u8> {
     let line = Line::parse(raw);
     let own = |key: &[u8]| {
         key == b"file" || key != b"wontdo" && !is_structural(key, true)
     };
-    let words = line.tokens().filter(|t| t.kind != Kind::Tag || own(t.key));
-    words.map(|t| t.text).collect::<Vec<_>>().join(&b' ')
+    let mut words = Vec::with_capacity(raw.len() + 1);
+    for t in line.tokens().filter(|t| t.kind != Kind::Tag || own(t.key)) {
+        words.extend_from_slice(t.text);
+        words.push(b' ');
+    }
+    words
 }
 
 /// Whether the line `raw` may wait for a task. Most writes touch no line
@@ -826,7 +843,10 @@ impl Model {
             return Vec::new();
         }
         if !cut {
+            // what was just taken in is known to be gone
+            let new = yank.lines.split_off(had);
             yank.keep_lost(&here);
+            yank.lines.extend(new);
         }
         let raws: Vec<_> = yank.lines.iter().map(|l| &l.raw[..]).collect();
         let (text, n) = (raws.join(&b'\n'), raws.len());

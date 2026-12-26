@@ -679,8 +679,8 @@ pub(super) const LINKED: &[Stops] = &[
             "x 2026-09-01 Other\n",
         ],
     ),
-    // A redo stops where the write it does again does: before the todo file,
-    // so each task it archives is in a file.
+    // The redo of an archive stops before the todo file, as the archive does:
+    // each task is in a file.
     (
         "Old\nWater rec:1w due:2026-09-29\nC\n",
         &[
