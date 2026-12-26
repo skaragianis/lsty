@@ -646,6 +646,19 @@ impl Remap {
         }
     }
 
+    /// Maps the lines each file of `record` had to those it left.
+    pub(crate) fn written(record: &UndoRecord) -> Self {
+        Self {
+            files: [Source::Todo, Source::Done].map(|source| {
+                let mut files = record.files.iter();
+                files.find(|f| f.source == source).map_or_else(
+                    || FileMap::plain(Vec::new(), 0),
+                    FileMap::written,
+                )
+            }),
+        }
+    }
+
     /// Maps the lines of `old` to those of `new` by the `plain` map of
     /// each file an outside edit changed ([`Landing::read`]); `None` for
     /// a file it left alone.
