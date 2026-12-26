@@ -74,7 +74,8 @@ fn own_step(
     (want, after): (Verb, After),
     by: (&Actor, Given),
 ) -> Result<Verb, Stop> {
-    let empties = reopens_empty(snap.line(task));
+    // an id, which others share, stays on the line
+    let empties = !task.shares_id() && reopens_empty(snap.line(task));
     match (is_closed(snap, task, want, empties), empties) {
         (true, true) => Ok(Verb::Del),
         (true, false) => Ok(Verb::Reopen),

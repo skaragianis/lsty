@@ -953,7 +953,9 @@ fn left_beside(
     leaves: impl Fn(&Task) -> bool,
 ) -> Option<bool> {
     let mut leaving = snap.ring(task, false).filter(|line| leaves(line));
-    if task.id_across() && leaving.all(|line| keeps.is_whole(snap, line)) {
+    let more = leaving.clone().nth(1).is_some();
+    let whole = |line| keeps.is_whole(snap, line, more);
+    if task.id_across() && leaving.all(whole) {
         return Some(false);
     }
     let mut there = snap.ring(task, true).filter(|line| leaves(line));
@@ -980,7 +982,7 @@ fn half_held(
     let stays = |line: &Task| !leaves(line) && Some(line) != half;
     half.is_some()
         && snap.ring(task, true).any(stays)
-        && !keeps.is_whole(snap, task)
+        && !keeps.is_whole(snap, task, false)
 }
 
 /// Which lines are the halves of a stopped move that is whole, as one command
@@ -999,21 +1001,31 @@ impl Keeps {
     pub(super) fn held(&self, snap: &Snapshot, task: &Task) -> bool {
         task.source() == Source::Done
             && task.id_beside()
-            && !(task.id_across() && self.is_whole(snap, task))
+            && !(task.id_across() && self.is_whole(snap, task, false))
     }
 
     /// Whether a line of the other file holds the very bytes of `task`, one
     /// of three lines or more with its id, and every other is a record of
-    /// another day than these two (see [`Line::of_other_day`]): no twin.
-    pub(super) fn is_whole(&self, snap: &Snapshot, task: &Task) -> bool {
-        let walked = self.walked.get();
-        if walked > snap.tasks().len() / 8 {
-            let whole = self.whole.get_or_init(|| whole_moves(snap));
+    /// another day than these two (see [`Line::of_other_day`]): no twin. When
+    /// `more` of the id are asked next, this walk counts before it is made.
+    pub(super) fn is_whole(
+        &self,
+        snap: &Snapshot,
+        task: &Task,
+        more: bool,
+    ) -> bool {
+        if let Some(whole) = self.whole.get() {
             return whole.contains(task.task_id());
         }
         let lines = snap.id_text(task).map(|id| snap.with_id(id));
         let lines = lines.unwrap_or_default();
-        self.walked.set(walked + lines.len());
+        let before = self.walked.get();
+        self.walked.set(before + lines.len());
+        let walked = if more { self.walked.get() } else { before };
+        if walked > snap.tasks().len() / 8 {
+            let whole = self.whole.get_or_init(|| whole_moves(snap));
+            return whole.contains(task.task_id());
+        }
         let day = snap.line(task).day();
         let lines = lines.iter().filter_map(|&i| snap.sharer(i));
         let mut of_day = lines.filter(|(_, line)| !line.of_other_day(day));
@@ -1032,6 +1044,7 @@ fn whole_moves(snap: &Snapshot) -> TaskSet {
         }
         let lines = snap.run_at(todo.start..done.end);
         days.clear();
+        days.reserve(lines.len());
         days.extend(lines.iter().map_while(|&i| {
             let (task, line) = snap.sharer(i)?;
             line.is_done().then(|| (line.completed_day(), (task, line)))
