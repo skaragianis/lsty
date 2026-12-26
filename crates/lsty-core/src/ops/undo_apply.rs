@@ -64,14 +64,14 @@ pub fn lands(rec: &UndoRecord, snap: &Snapshot) -> bool {
 impl UndoRecord {
     /// Whether `file`, one of its files, no longer stands in `now` as
     /// [`FileRecord::stale`] asks. A write that stopped may have been given
-    /// up, so it stands only where every line is as it left it.
+    /// up, so it stands only where every line is as it was to leave it.
     fn stale(
         &self,
         file: &FileRecord,
         now: &[Line],
         kept: Option<&[Option<usize>]>,
     ) -> bool {
-        (self.stopped && kept.is_some()) || file.stale(now, kept)
+        (self.unwritten.is_some() && kept.is_some()) || file.stale(now, kept)
     }
 }
 
@@ -182,7 +182,7 @@ fn apply(env: &Env<'_>, rec: &UndoRecord, way: Way) -> Result<Outcome> {
             }
         }
         tx.own = Some(own);
-        tx.dest = Some(returned_to(tx));
+        tx.dest = Some(rec.undone_first());
         if let Some(id) = tx.retaken(&plans) {
             return Err(refused().with_hint(tx.held_by(&id)));
         }
@@ -327,19 +327,6 @@ fn moved_from(tx: &Tx, plans: &mut [Plan<'_>]) {
 
 /// A line's bytes, shared with the list it was read in.
 type Bytes = Arc<[u8]>;
-
-/// The file that lines were put back into: the first with a line that
-/// was empty and is not any more. The todo file when there is none.
-fn returned_to(tx: &Tx) -> Source {
-    [Source::Todo, Source::Done]
-        .into_iter()
-        .find(|&source| {
-            tx.file(source).rows().iter().any(|row| {
-                row.orig.is_empty() && !row.raw.is_empty() && !row.removed
-            })
-        })
-        .unwrap_or(Source::Todo)
-}
 
 /// The revert of one file of a record.
 struct Plan<'a> {

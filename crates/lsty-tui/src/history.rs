@@ -176,7 +176,7 @@ impl History {
     /// was not finished has lines in no file.
     pub(crate) fn record(&mut self, step: Option<Step>) {
         self.dropped
-            .extend(self.redo.drain(..).filter(|s| s.rec.stopped));
+            .extend(self.redo.drain(..).filter(|s| s.rec.unwritten.is_some()));
         self.undo.extend(step);
     }
 

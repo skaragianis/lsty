@@ -5,7 +5,7 @@ use rustix::io::Errno;
 use super::{
     Actor, AddParams, ClaimOpts, DoOpts, Env, LIST_CHANGED, NextParams,
     Outcome, Toggle, add, archive, archive_named, del, finish, id,
-    landing::list_changed,
+    landing::{list_changed, same},
     lands, next_start, parse_refs, reopen, report, restore,
     run::{self, run},
     test_util::{Dir, Order, folder, lines, parts, said},
@@ -1982,14 +1982,20 @@ fn says_the_next_write_finishes(row: &CrashRow, err: &Error) {
 }
 
 /// `done`, what stands of the write that stopped, is given once a file was
-/// renamed; its undo lands only where the lists are as it leaves them.
+/// renamed, with the list not renamed; its undo lands only where the lists
+/// are as it leaves them.
 fn leaves_its_step(env: &Env<'_>, row: &CrashRow, done: Option<Outcome>) {
     let renamed = row.at != Crash::BeforeFirst;
     assert_eq!(done.is_some(), renamed, "{}", row.name);
-    if let Some(rec) = done.and_then(|mut done| done.take_undo()) {
+    if let Some(mut rec) = done.and_then(|mut done| done.take_undo()) {
         let whole = matches!(row.at, Crash::AfterSecond);
         let now = env.load().unwrap();
         assert_eq!(lands(&rec, &now), whole, "{}", row.name);
+        let mut files = rec.files.iter();
+        let left = files.find(|f| !same(f.post(), &now.file(f.source).lines));
+        assert_eq!(rec.unwritten, left.map(|f| f.source), "{}", row.name);
+        // No reading so far is the first to show it whole.
+        assert!(!rec.seen(&now), "{}", row.name);
     }
 }
 

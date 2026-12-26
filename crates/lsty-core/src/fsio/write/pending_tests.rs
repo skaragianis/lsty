@@ -149,7 +149,7 @@ const STOPS: [Stop; 10] = [
 
 /// What the error of a write of `paths` that stopped after `renamed` of
 /// them says: which were written, as a field too, and that the next write
-/// finishes it, only when some and not all were. It wrote when any was.
+/// finishes it, only when some and not all were.
 fn stop_says(halted: &Halted, paths: &[PathBuf], renamed: usize) {
     let err = &halted.error;
     let names = |ps: &[PathBuf]| -> Vec<String> {
@@ -165,7 +165,7 @@ fn stop_says(halted: &Halted, paths: &[PathBuf], renamed: usize) {
     let hint = err.hint(&Lsty::CLI);
     let want = some.then_some("the next write finishes it");
     assert_eq!(hint.as_deref(), want, "{err}");
-    assert_eq!(halted.wrote, renamed > 0, "{err}");
+    assert_eq!(halted.renamed, renamed, "{err}");
 }
 
 /// A one-file write has no record, and a stop at a call it does not make
@@ -865,7 +865,7 @@ fn a_non_file_at_the_record_name_refuses_the_write() {
         let halted = write_new(&paths, &OsHooks).unwrap_err();
         let said = halted.error.to_string();
         let named = said.contains(&lossy_path(&record));
-        assert!(named && !halted.wrote, "{name}: {said}");
+        assert!(named && halted.renamed == 0, "{name}: {said}");
         assert_eq!(texts(&paths), ["old", "old"], "{name}");
         let left = (temps(&d), temps(&d.join("sub")));
         assert_eq!(left, (vec![pending_file(&d)], vec![]), "{name}");

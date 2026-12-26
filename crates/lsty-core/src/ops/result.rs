@@ -204,10 +204,11 @@ impl Outcome {
         self.undo.take()
     }
 
-    /// The outcome of a write that stopped.
-    pub(super) fn stopped(mut self) -> Self {
+    /// The outcome of a write that stopped before it replaced the file
+    /// `unwritten`, if it left one.
+    pub(super) fn stopped(mut self, unwritten: Option<Source>) -> Self {
         if let Some(rec) = &mut self.undo {
-            rec.stopped = true;
+            rec.unwritten = unwritten;
         }
         self
     }
@@ -459,7 +460,7 @@ impl Tx {
         UndoRecord {
             action: action.to_owned(),
             files,
-            stopped: false,
+            unwritten: None,
         }
     }
 }

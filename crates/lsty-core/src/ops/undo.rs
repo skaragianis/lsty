@@ -24,21 +24,77 @@ pub struct UndoRecord {
     /// The files the operation wrote, in the order it wrote them, then a
     /// file it wrote a line over in without changing its bytes.
     pub files: Vec<FileRecord>,
-    /// Whether the write stopped and no reading showed yet that its files
-    /// hold it ([`UndoRecord::seen`]): one given up left lines of it
-    /// unwritten, which nothing in the files tells.
-    pub stopped: bool,
+    /// The file the write stopped before it replaced, until a reading shows
+    /// the write whole ([`UndoRecord::seen`]): it held none of the plan, and
+    /// never will when the write is given up.
+    pub unwritten: Option<Source>,
 }
 
 impl UndoRecord {
-    /// Notes that the files were read as `snap`: the write is whole when
-    /// they hold every line as it left them.
-    pub fn seen(&mut self, snap: &Snapshot) {
-        self.stopped = self.stopped
-            && !self
-                .files
-                .iter()
+    /// Notes that the files were read as `snap`, and tells whether that is
+    /// the first reading to show the write whole after it stopped: they hold
+    /// every line as it was to leave them.
+    pub fn seen(&mut self, snap: &Snapshot) -> bool {
+        let whole = self.unwritten.is_some()
+            && (self.files.iter())
                 .all(|f| same(&f.post, &snap.file(f.source).lines));
+        if whole {
+            self.unwritten = None;
+        }
+        whole
+    }
+
+    /// The lines that the write, stopped before it replaced the file
+    /// `unwritten`, left in neither file, each with the file it was in or
+    /// was to go to: those it took out of a file it replaced, and those it
+    /// did not get to put in the other.
+    pub fn lost(
+        &self,
+        unwritten: Source,
+    ) -> impl Iterator<Item = (Source, &[u8])> {
+        let sides = self.own().map(move |(source, c)| {
+            let (before, after) = (&c.before[..], &c.after[..]);
+            if source == unwritten {
+                (source, after, before)
+            } else {
+                (source, before, after)
+            }
+        });
+        sides
+            .filter(|(.., stands)| Line::is_blank_text(stands))
+            .map(|(source, lost, _)| (source, lost))
+    }
+
+    /// The operation's own changes, each with its file: all that say what it
+    /// put in, took out or lost. A side effect was made of a task they keep.
+    pub fn own(&self) -> impl Iterator<Item = (Source, &Change)> {
+        let changes = self
+            .files
+            .iter()
+            .flat_map(|f| f.changes.iter().map(|c| (f.source, c)));
+        changes.filter(|(_, c)| c.own)
+    }
+
+    /// The file its undo writes first: the one own lines go back to, whether
+    /// or not they leave the other, so that a stop between the files leaves
+    /// each of them in one; the todo file when they go to neither or both.
+    pub(super) fn undone_first(&self) -> Source {
+        if self.files.len() < 2 {
+            return Source::Todo;
+        }
+        let blank = Line::is_blank_text;
+        // it emptied a line of `to`, or filled one of the other file
+        let back_to = |to| {
+            self.own().any(|(source, c)| {
+                let (was, is) = (blank(&c.before), blank(&c.after));
+                was != is && is == (source == to)
+            })
+        };
+        if back_to(Source::Done) && !back_to(Source::Todo) {
+            Source::Done
+        } else {
+            Source::Todo
+        }
     }
 }
 
