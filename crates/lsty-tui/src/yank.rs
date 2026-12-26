@@ -814,15 +814,21 @@ impl Model {
     }
 
     /// Yanks the lines only a step the input dropped still held, with those
-    /// of the last yank that an earlier drop put there and no paste took.
-    pub(crate) fn yank_dropped(&mut self) -> Vec<Cmd> {
+    /// of the last yank that an earlier drop put there and no paste took; or,
+    /// when the input `cut` the last yank, after all of its lines.
+    pub(crate) fn yank_dropped(&mut self, cut: bool) -> Vec<Cmd> {
         let dropped = std::mem::take(&mut self.hist.dropped);
         if dropped.is_empty() {
             return Vec::new();
         }
         let files = [self.snap.todo(), self.snap.done()];
-        let here: HashSet<&[u8]> =
+        let mut here: HashSet<&[u8]> =
             files.iter().flat_map(|f| &f.lines).map(Line::raw).collect();
+        if cut && let Some(step) = self.hist.undo.last() {
+            // The lines it took or changed were in the files, not lost.
+            let changes = step.rec.files.iter().flat_map(|f| &f.changes);
+            here.extend(changes.map(|c| &c.before[..]));
+        }
         let mut yank = self.clip.clone().unwrap_or_default();
         let had = yank.lines.len();
         let took = dropped.iter().filter(|s| yank.take_in(&s.rec, &here));
@@ -834,7 +840,9 @@ impl Model {
             self.clip = Some(yank);
             return Vec::new();
         }
-        yank.keep_lost(&here);
+        if !cut {
+            yank.keep_lost(&here);
+        }
         let raws: Vec<_> = yank.lines.iter().map(|l| &l.raw[..]).collect();
         let (text, n) = (raws.join(&b'\n'), raws.len());
         yank.text.clone_from(&text);
@@ -854,7 +862,7 @@ impl Model {
     }
 
     /// `delete`: yanks the tasks it deletes, once the delete is written, if
-    /// only in part.
+    /// only in part, then the lines only a step it dropped still held.
     pub(crate) fn delete_tasks(&mut self, count: usize) -> Vec<Cmd> {
         if dim(decide(Action::Delete, self, &self.summary(count))) {
             self.act(Action::Delete, count);
@@ -866,7 +874,12 @@ impl Model {
         if self.act(Action::Delete, count) {
             // What the copy says comes after why a delete stopped.
             self.show_stop();
-            return self.copy_out(text);
+            let cmds = self.yank_dropped(true);
+            return if cmds.is_empty() {
+                self.copy_out(text)
+            } else {
+                cmds
+            };
         }
         self.clip = was;
         Vec::new()
