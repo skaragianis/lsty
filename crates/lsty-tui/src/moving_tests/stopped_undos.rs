@@ -3,7 +3,7 @@
 
 use super::{
     DONE_LIST,
-    Do::{Hold, Keys, Write, WriteDone},
+    Do::{Copied, Hold, Keys, Read, Write, WriteDone},
     Held, StoppedCut, TEXT,
 };
 
@@ -56,6 +56,86 @@ pub(super) const ROWS: &[StoppedCut] = &[
         [
             "Old started:2026-09-29T0900Z\nAlpha id:a\nBeta dep:a\n",
             "x 2026-09-01 Other\n",
+        ],
+    ),
+    // A delete that ends it is the last yank, with that line after it.
+    (
+        TEXT,
+        &[
+            Keys("jVjjd", "3 tasks changed", (1, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("<Esc>u", UNDO_HELD, (0, 1)),
+            Hold(None),
+            WriteDone("x 2026-09-01 Other\n"),
+            Keys(
+                "<Esc>ggdd",
+                "did not finish the write that stopped: done.txt changed \
+                 since; 1 deleted; yanked 2 tasks",
+                (1, 0),
+            ),
+            Copied("Old\nx 2026-09-01 pri:B"),
+            Keys("p", "pasted 2 tasks (1 task moved)", (2, 0)),
+        ],
+        [
+            "\nAlpha id:a\nOld\n(B) 2026-09-29 id:t001\nBeta dep:a\n",
+            "x 2026-09-01 Other\n",
+        ],
+    ),
+    // One of a task that undo gave back, whose dependent stays in the list.
+    (
+        TEXT,
+        &[
+            Keys("jVjjd", "3 tasks changed", (1, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("<Esc>u", UNDO_HELD, (0, 1)),
+            Hold(None),
+            WriteDone("x 2026-09-01 Other\n"),
+            Keys(
+                "<Esc>gg2dd",
+                "did not finish the write that stopped: done.txt changed \
+                 since; 1 deleted; 2 deleted; unblocked 1; yanked 3 tasks",
+                (1, 0),
+            ),
+            Copied("Old\nAlpha id:a\nx 2026-09-01 pri:B"),
+            Keys("p", "pasted 3 tasks (2 tasks moved); relinked 1", (2, 0)),
+        ],
+        [
+            "\n\nBeta dep:a\nOld\nAlpha id:a\n(B) 2026-09-29 id:t001\n",
+            "x 2026-09-01 Other\n",
+        ],
+    ),
+    // One that stops too says why, then what it yanked.
+    (
+        TEXT,
+        &[
+            Keys("jVjjd", "3 tasks changed", (1, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("<Esc>u", UNDO_HELD, (0, 1)),
+            WriteDone("x 2026-09-01 pri:C\n"),
+            Read,
+            Keys(
+                "<Esc>ggVGd",
+                "todo.txt was written, done.txt was not; held; yanked 5 tasks \
+                 — the next write finishes it; did not finish the write that \
+                 stopped: done.txt changed since",
+                (1, 0),
+            ),
+            Copied(
+                "Old\nAlpha id:a\nBeta dep:a\nx 2026-09-01 pri:C\nx \
+                 2026-09-01 pri:B",
+            ),
+            Hold(None),
+            Keys(
+                "p",
+                "finished the write that stopped: done.txt; pasted 5 tasks \
+                 (3 tasks moved)",
+                (2, 0),
+            ),
+        ],
+        [
+            "\n\n\nOld\nAlpha id:a\nBeta dep:a\n(C) 2026-09-29 id:t001\n\
+             (B) 2026-09-29 id:t002\n",
+            "\n",
         ],
     ),
     // Below the undo of another step too.
@@ -128,16 +208,17 @@ pub(super) const ROWS: &[StoppedCut] = &[
         ],
     ),
     // A task whose line neither file holds, as it was or as it was to be,
-    // is yanked once.
+    // is yanked once, though an older step deleted one just like it.
     (
-        "Old\nx 2026-09-01 Gone\n",
+        "Old\nx 2026-09-01 Gone\nx 2026-09-01 Gone\n",
         &[
+            Keys(":del 3<CR>", "3 deleted", (1, 0)),
             Hold(Some(&Held("todo.txt"))),
             Keys(
                 ":archive<CR>",
                 "done.txt was written, todo.txt was not; held — the next \
                  write finishes it",
-                (1, 0),
+                (2, 0),
             ),
             Hold(None),
             Write("Old\n"),
@@ -147,7 +228,7 @@ pub(super) const ROWS: &[StoppedCut] = &[
                 "can't undo: the list changed — look again; yanked 1 task; \
                  did not finish the write that stopped: done.txt, todo.txt \
                  changed since",
-                (0, 0),
+                (1, 0),
             ),
         ],
         ["Old\n", "x 2026-09-01 Other\n"],

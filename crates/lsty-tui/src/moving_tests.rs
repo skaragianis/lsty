@@ -1,6 +1,7 @@
 use std::{fs, io, path::Path, time::SystemTime};
 
 use lsty_core::{
+    clip::Pasteboard,
     config::{Config, Filter, Hidden},
     errs::{self, Source},
     fsio::Hooks,
@@ -1396,9 +1397,13 @@ enum Do {
     Keys(&'static str, &'static str, (usize, usize)),
     /// Keys refused for that folder, which write nothing.
     Blocked(&'static str, (usize, usize)),
+    /// The clipboard holds this.
+    Copied(&'static str),
 }
 
-use Do::{Blocked, Folder, Hold, Keys, NoBoard, Read, Write, WriteDone};
+use Do::{
+    Blocked, Copied, Folder, Hold, Keys, NoBoard, Read, Write, WriteDone,
+};
 
 /// The todo file, what happens, and the todo and the done file then.
 type Stops = (&'static str, &'static [Do], [&'static str; 2]);
@@ -1892,6 +1897,10 @@ fn play(model: &mut Model, board: &Board, script: &[Do], row: &str) {
                 assert_eq!(held, *steps, "{name}");
             }
             NoBoard => board.fail_writes("no clipboard"),
+            Copied(text) => {
+                let held = board.read().unwrap_or_default();
+                assert_eq!(String::from_utf8_lossy(&held), *text, "{row}");
+            }
             Keys(typed, said, steps) => {
                 board.take(&keys(model, typed));
                 let name = format!("{row}: {typed}");
