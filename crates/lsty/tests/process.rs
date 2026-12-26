@@ -1,5 +1,9 @@
 //! Process tests of the mutation commands: real `lsty` processes at once
 //! on one list.
+#![expect(
+    clippy::disallowed_methods,
+    reason = "tests read the output of lsty as they print it"
+)]
 
 use std::{
     collections::BTreeMap,

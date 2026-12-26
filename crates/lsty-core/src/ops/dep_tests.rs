@@ -4,13 +4,14 @@ use super::{
     test_util::{
         Counted, Sequence, counted, folder, grows_linearly, parts, said,
     },
-    undep,
+    undep, untag,
 };
 use crate::{
     errs::{Code, Error, Field, Id, Msg, Name, Place, Source, lossy},
     todotxt::Line,
 };
 
+mod loop_rows;
 mod many_links;
 
 const PLAIN: ClaimOpts = ClaimOpts { takeover: false };
@@ -33,7 +34,11 @@ enum Call {
     Prepend(&'static str, &'static str),
     /// Targets, chosen id.
     Id(&'static str, Option<&'static str>),
+    /// Any other write.
+    Run(Write),
 }
+
+type Write = fn(&Env<'_>) -> Result<Outcome, Error>;
 
 /// What a call that succeeds gives; a field left at its default is not
 /// checked.
@@ -166,6 +171,21 @@ const fn cycle(message: &'static str, path: &'static [u32]) -> Want {
     })
 }
 
+/// A loop a link of which the todo file held, which `hint` cuts.
+const fn cut(
+    message: &'static str,
+    path: &'static [u32],
+    hint: &'static str,
+) -> Want {
+    Want::Refused(Refused {
+        code: Code::Cycle,
+        message: Some(message),
+        path: Some(path),
+        hint: Some(hint),
+        ..REFUSED
+    })
+}
+
 /// A loop through the task the write would add at line `added`.
 const fn cycle_added(
     message: &'static str,
@@ -219,6 +239,27 @@ const ONE_FILE_AT_A_TIME: Want = Want::Refused(Refused {
     ..REFUSED
 });
 
+/// The refusal of a write to task 1, on a cycle with task 2.
+const HELD: Want = cut(
+    "1 → 2 → 1 is a dependency cycle",
+    &[1, 2, 1],
+    "use lsty undep 1 on 2 first",
+);
+
+/// The refusal of an id that makes the wait of task 2 for it close a loop.
+const CLOSED: Want = cut(
+    "1 → 2 → 1 would be a dependency cycle",
+    &[1, 2, 1],
+    "use lsty undep 1 on 2 first",
+);
+
+/// The refusal of a write that makes the wait of task 3 lead to task 2.
+const TWIN: Want = cut(
+    "2 → 3 → 2 would be a dependency cycle",
+    &[2, 3, 2],
+    "use lsty undep 2 on 3 first",
+);
+
 const DEP_ROWS: &[Case] = &[
     Case {
         name: "dep gives the prerequisite an id",
@@ -269,7 +310,7 @@ const DEP_ROWS: &[Case] = &[
         steps: &[
             step(
                 Call::Dep("1", "2,3", None),
-                cycle("1 → 2 → 1 would be a dependency cycle", &[1, 2, 1]),
+                cycle("1 → 2 → 1 is a dependency cycle", &[1, 2, 1]),
             ),
             step(
                 Call::Dep("1", "3,2", None),
@@ -319,7 +360,7 @@ const DEP_ROWS: &[Case] = &[
         done: None,
         steps: &[step(
             Call::Dep("1", "1", None),
-            cycle("1 → 1 would be a dependency cycle", &[1, 1]),
+            cycle("1 → 1 is a dependency cycle", &[1, 1]),
         )],
     },
     Case {
@@ -344,7 +385,7 @@ const DEP_ROWS: &[Case] = &[
             // that leads to it, said before the twin
             step(
                 Call::Dep("5,2", "1,4", None),
-                cycle("2 → 1 → 2 would be a dependency cycle", &[2, 1, 2]),
+                cycle("2 → 1 → 2 is a dependency cycle", &[2, 1, 2]),
             ),
         ],
     },
@@ -403,7 +444,7 @@ const DEP_ROWS: &[Case] = &[
         done: None,
         steps: &[step(
             Call::Dep("6,1,2", "5,4,3", None),
-            cycle("1 → 3 → 1 would be a dependency cycle", &[1, 3, 1]),
+            cycle("1 → 3 → 1 is a dependency cycle", &[1, 3, 1]),
         )],
     },
     Case {
@@ -459,7 +500,7 @@ const DEP_ROWS: &[Case] = &[
         done: None,
         steps: &[step(
             Call::Dep("1,2,3", "5,6", None),
-            cycle("2 → 5 → 2 would be a dependency cycle", &[2, 5, 2]),
+            cycle("2 → 5 → 2 is a dependency cycle", &[2, 5, 2]),
         )],
     },
     Case {
@@ -471,7 +512,7 @@ const DEP_ROWS: &[Case] = &[
         done: None,
         steps: &[step(
             Call::Dep("1,2,3", "5,6", None),
-            cycle("2 → 5 → 2 would be a dependency cycle", &[2, 5, 2]),
+            cycle("2 → 5 → 2 is a dependency cycle", &[2, 5, 2]),
         )],
     },
     Case {
@@ -482,7 +523,7 @@ const DEP_ROWS: &[Case] = &[
         done: None,
         steps: &[step(
             Call::Dep("1,2,3", "4,5,6", None),
-            cycle("2 → 4 → 2 would be a dependency cycle", &[2, 4, 2]),
+            cycle("2 → 4 → 2 is a dependency cycle", &[2, 4, 2]),
         )],
     },
     Case {
@@ -495,7 +536,7 @@ const DEP_ROWS: &[Case] = &[
         done: None,
         steps: &[step(
             Call::Dep("1,2,3", "4,5,6,7", None),
-            cycle("2 → 4 → 2 would be a dependency cycle", &[2, 4, 2]),
+            cycle("2 → 4 → 2 is a dependency cycle", &[2, 4, 2]),
         )],
     },
     Case {
@@ -506,7 +547,7 @@ const DEP_ROWS: &[Case] = &[
         done: None,
         steps: &[step(
             Call::Dep("1,2", "3,4,5", None),
-            cycle("1 → 3 → 1 would be a dependency cycle", &[1, 3, 1]),
+            cycle("1 → 3 → 1 is a dependency cycle", &[1, 3, 1]),
         )],
     },
     Case {
@@ -788,20 +829,14 @@ const DEP_ROWS: &[Case] = &[
             // a dep it holds on the cycle is refused as the cycle
             step(
                 Call::Dep("1", "2", None),
-                cycle("1 → 2 → 1 would be a dependency cycle", &[1, 2, 1]),
+                cycle("1 → 2 → 1 is a dependency cycle", &[1, 2, 1]),
             ),
             // beside a new dep that closes none
             step(
                 Call::Dep("1", "3,2", None),
-                cycle("1 → 2 → 1 would be a dependency cycle", &[1, 2, 1]),
+                cycle("1 → 2 → 1 is a dependency cycle", &[1, 2, 1]),
             ),
-            step(
-                Call::Dep("1", "3", None),
-                said_ok(
-                    "A id:a dep:b dep:c\nB id:b dep:a\nC id:c\n",
-                    &["1 now waits for 3"],
-                ),
-            ),
+            step(Call::Dep("1", "3", None), HELD),
         ],
     },
     Case {
@@ -883,46 +918,25 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
-        name: "an id a dep: named already brings in a loop: it is said",
+        name: "an id a dep: named already brings in a loop: it is refused",
         todo: "A dep:b\nB id:b dep:parser\n",
         done: None,
-        steps: &[step(
-            Call::Replace("1", "A dep:b id:parser"),
-            said_ok(
-                "A dep:b id:parser\nB id:b dep:parser\n",
-                &[
-                    "1 A dep:b id:parser",
-                    "2 → 1 → 2 is now a dependency cycle",
-                ],
-            ),
-        )],
+        steps: &[
+            step(Call::Replace("1", "A dep:b id:parser"), CLOSED),
+            step(Call::Append("1", "id:parser"), CLOSED),
+        ],
     },
     Case {
-        name: "an id lsty id puts in place that a dep: named: said",
+        name: "an id lsty id puts in place that a dep: named: refused",
         todo: "A id:old/key dep:b\nB id:b dep:new\n",
         done: None,
-        steps: &[step(
-            Call::Id("1", Some("new")),
-            said_ok(
-                "A id:new dep:b\nB id:b dep:new\n",
-                &[
-                    "1 is now id:new (was id:old/key)",
-                    "2 → 1 → 2 is now a dependency cycle",
-                ],
-            ),
-        )],
+        steps: &[step(Call::Id("1", Some("new")), CLOSED)],
     },
     Case {
-        name: "an id lsty id gives that a dep: named: said",
+        name: "an id lsty id gives that a dep: named: refused",
         todo: "A dep:b\nB id:b dep:new\n",
         done: None,
-        steps: &[step(
-            Call::Id("1", Some("new")),
-            said_ok(
-                "A dep:b id:new\nB id:b dep:new\n",
-                &["1 is id:new", "2 → 1 → 2 is now a dependency cycle"],
-            ),
-        )],
+        steps: &[step(Call::Id("1", Some("new")), CLOSED)],
     },
     // A task made to wait for itself is refused, whatever writes the id.
     Case {
@@ -1157,16 +1171,16 @@ const DEL_ROWS: &[Case] = &[
         steps: &[step(Call::Del("1", PLAIN), ok(""))],
     },
     Case {
-        name: "del cascades, keeping a tab, and a retry by id finds nothing",
-        todo: "A id:a\nB dep:a\tb\nC dep:a dep:x\n(A)\tdep:a W\n",
+        name: "del cascades, keeping white space, and a retry by id finds nothing",
+        todo: "A id:a\nB dep:a\tb\nC dep:a dep:x\n(A)\tdep:a W\n\u{3000} dep:a\n",
         done: None,
         steps: &[
             step(
                 Call::Del("1", PLAIN),
                 said_beside(
-                    &[2, 3, 4],
-                    "\nB\tb\nC dep:x\n(A)\tW\n",
-                    &["1 deleted; unblocked 2, 3, 4"],
+                    &[2, 3, 4, 5],
+                    "\nB\tb\nC dep:x\n(A)\tW\n\u{3000}\n",
+                    &["1 deleted; unblocked 2, 3, 4, 5"],
                 ),
             ),
             step(Call::Del("id:a", PLAIN), refused(Code::NoTask)),
@@ -1201,18 +1215,17 @@ const DEL_ROWS: &[Case] = &[
         ],
     },
     Case {
-        name: "del keeps dependents when the id survives, and says a loop \
-               its move to a done twin closes",
+        name: "a first twin is not taken off its id when a loop its \
+               dependent's move to the other closes",
         todo: "A id:a\nx 2026-09-28 A2 id:a dep:b\nB dep:a id:b\n",
         done: None,
-        steps: &[step(
-            Call::Del("1", PLAIN),
-            said_beside(
-                &[],
-                "\nx 2026-09-28 A2 id:a dep:b\nB dep:a id:b\n",
-                &["1 deleted", "3 → 2 → 3 is now a dependency cycle"],
+        steps: &[
+            step(Call::Del("1", PLAIN), TWIN),
+            step(
+                Call::Run(|e| untag(e, &parse_refs("1")?, &["id:a".into()])),
+                TWIN,
             ),
-        )],
+        ],
     },
     Case {
         name: "del keeps dependents when the done file has the id",
@@ -1588,6 +1601,7 @@ fn call(env: &Env<'_>, what: Call) -> Result<Outcome, Error> {
         ),
         Call::Prepend(targets, text) => prepend(env, &refs(targets)?, text),
         Call::Id(targets, chosen) => id(env, &refs(targets)?, chosen),
+        Call::Run(write) => write(env),
     }
 }
 
@@ -1736,7 +1750,8 @@ fn run_case(case: &Case) {
 
 #[test]
 fn dep_rows() {
-    DEP_ROWS.iter().chain(many_links::DEP).for_each(run_case);
+    let rows = DEP_ROWS.iter().chain(many_links::DEP);
+    rows.chain(loop_rows::ROWS).for_each(run_case);
 }
 
 #[test]
@@ -1796,7 +1811,7 @@ const SOUGHT_ROWS: &[Sought] = &[
         "T# dep:a started:2026-09-29T0800Z owner:agent2",
         |env, n| {
             let tags = ["owner:agent2".to_owned()];
-            super::untag(env, &parse_refs(&waiting(n))?, &tags)
+            untag(env, &parse_refs(&waiting(n))?, &tags)
         },
         |n| format!("{} stopped: waits for 1 (was claimed by agent2)", n + 1),
     ),

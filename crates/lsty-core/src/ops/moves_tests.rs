@@ -5,15 +5,15 @@ use rustix::io::Errno;
 use super::{
     Actor, AddParams, ClaimOpts, DoOpts, Env, LIST_CHANGED, NextParams,
     Outcome, Toggle, add, archive, archive_named, del, finish, id,
-    landing::list_changed,
-    next_start, parse_refs, reopen, report, restore,
+    landing::{list_changed, same},
+    lands, next_start, parse_refs, reopen, report, restore,
     run::{self, run},
     test_util::{Dir, Order, folder, lines, parts, said},
     tx::{Tx, gone},
 };
 use crate::{
     discover::Found,
-    errs::{self, Code, Field, Lsty, Msg, Result, Source},
+    errs::{self, Code, Error, Field, Lsty, Msg, Result, Source},
     fsio::{self, Hooks},
     list::SortField,
     lock::{Mode, tests::held_lock},
@@ -21,6 +21,7 @@ use crate::{
 };
 
 mod copy_rows;
+mod loop_rows;
 mod settled_elsewhere;
 
 const B: &str = "x 2026-09-28 B";
@@ -856,28 +857,6 @@ const RESTORE_ROWS: &[Case] = &[
         ..BASE
     },
     Case {
-        name: "restore of a prerequisite stops what waits for it",
-        todo: "B dep:a started:2026-09-29T0800Z\n",
-        done: Some("x 2026-09-28 A id:a\n"),
-        refs: "done:1",
-        want_todo: "B dep:a\nA id:a\n",
-        want_done: Some("\n"),
-        msgs: &["done:1 reopened as 2", "1 stopped: waits for 2"],
-        op: Op::Restore(false),
-        ..BASE
-    },
-    Case {
-        name: "restore of a started task that waits stops it",
-        todo: "A id:a\n",
-        done: Some("x 2026-09-28 B dep:a started:2026-09-29T0800Z\n"),
-        refs: "done:1",
-        want_todo: "A id:a\nB dep:a\n",
-        want_done: Some("\n"),
-        msgs: &["done:1 reopened as 2", "2 stopped: waits for 1"],
-        op: Op::Restore(false),
-        ..BASE
-    },
-    Case {
         name: "restore again",
         todo: "A\n",
         done: Some("x 2026-09-01 Z\nx 2026-09-28 2026-09-20 Fix pri:B\n"),
@@ -1135,7 +1114,11 @@ const RESTORE_ROWS: &[Case] = &[
 
 #[test]
 fn restore_rows() {
-    for case in RESTORE_ROWS.iter().chain(copy_rows::RESTORE) {
+    for case in RESTORE_ROWS
+        .iter()
+        .chain(copy_rows::RESTORE)
+        .chain(loop_rows::ROWS)
+    {
         check(case);
     }
     // The line a restore gives, of whatever day, is the half that a later
@@ -1985,7 +1968,7 @@ fn quiet_retry(row: &CrashRow, out: &Outcome) {
 
 /// The hint is there when the crash left some files written and some not:
 /// the retry of the row finishes them.
-fn says_the_next_write_finishes(row: &CrashRow, err: &errs::Error) {
+fn says_the_next_write_finishes(row: &CrashRow, err: &Error) {
     let renamed = match row.at {
         Crash::BeforeFirst => 0,
         Crash::AfterFirst => 1,
@@ -1998,6 +1981,24 @@ fn says_the_next_write_finishes(row: &CrashRow, err: &errs::Error) {
     assert_eq!(hint.as_deref(), want, "{}: hint", row.name);
 }
 
+/// `done`, what stands of the write that stopped, is given once a file was
+/// renamed, with the list not renamed; its undo lands only where the lists
+/// are as it leaves them.
+fn leaves_its_step(env: &Env<'_>, row: &CrashRow, done: Option<Outcome>) {
+    let renamed = row.at != Crash::BeforeFirst;
+    assert_eq!(done.is_some(), renamed, "{}", row.name);
+    if let Some(mut rec) = done.and_then(|mut done| done.take_undo()) {
+        let whole = matches!(row.at, Crash::AfterSecond);
+        let now = env.load().unwrap();
+        assert_eq!(lands(&rec, &now), whole, "{}", row.name);
+        let mut files = rec.files.iter();
+        let left = files.find(|f| !same(f.post(), &now.file(f.source).lines));
+        assert_eq!(rec.unwritten, left.map(|f| f.source), "{}", row.name);
+        // No reading so far is the first to show it whole.
+        assert!(!rec.seen(&now), "{}", row.name);
+    }
+}
+
 #[test]
 fn a_crash_after_a_rename_then_a_retry() {
     for row in CRASH_ROWS {
@@ -2006,9 +2007,13 @@ fn a_crash_after_a_rename_then_a_retry() {
         let mut env = dir.env();
         env.actor = Actor::named(row.agent).unwrap();
         env.hooks = &hooks;
+        let stopped = Cell::new(None);
+        env.stopped = Some(&stopped);
         let err = apply(&env, row.op, row.refs).unwrap_err();
         assert!(fsio::is_crash(&err), "{}: {err}", row.name);
         says_the_next_write_finishes(row, &err);
+        leaves_its_step(&env, row, stopped.take());
+        env.stopped = None;
         expect_files(&dir, row.after, row.name);
         env.hooks = &fsio::OsHooks;
         // A dry run takes no part in it.

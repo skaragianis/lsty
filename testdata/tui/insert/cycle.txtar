@@ -5,23 +5,44 @@ type ␣dep:a
 keys <CR>
 frame a-frame
 file todo.txt a-file
+# a task on a loop made by hand takes no field write
+keys <C-g> j a
+type ␣more
+keys <CR>
+frame loop-frame
+file todo.txt a-file
 -- config.toml --
 show_sidebar = false
 show_detail = false
 -- todo.txt --
 A id:a dep:b
 B id:b
+C id:c dep:d
+D id:d dep:c
 -- a-frame --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1 ⧗ A dep:b                                                                                   a │
-│  2 ⧗ B dep:a                                                                                   b │
-│                                                                                                  │
-│                                                                                                  │
+│  2 B dep:a id:b                                                                                  │
+│  1 ⧗ C dep:d                                                                                   c │
+│  2 ⧗ D dep:c                                                                                   d │
 │                                                                                                  │
 │                                                                                                  │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  2 B dep:a id:b; 2 → 1 → 2 is now a dependency cycle  n new  x done     2|2  9.9.9
+ I  2 → 1 → 2 would be a dependency cycle  sort(manual)  <CR> commit                2|4│8|12  9.9.9
 -- a-file --
 A id:a dep:b
-B dep:a id:b
+B id:b
+C id:c dep:d
+D id:d dep:c
+-- loop-frame --
+┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
+│  2 ⧗ A dep:b                                                                                   a │
+│  1   B                                                                                         b │
+│  3 C id:c dep:d more                                                                             │
+│  1 ⧗ D dep:c                                                                                   d │
+│                                                                                                  │
+│                                                                                                  │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+ I  3 → 4 → 3 is a dependency cycle — use :undep 3 on 4 first  sort(manual)        3|4│18|17  9.9.9

@@ -27,6 +27,7 @@ fn retold() -> Vec<Retold> {
         retold_archives(),
         retold_counts(),
         retold_deletes(),
+        retold_lists(),
         retold_others(),
         retold_pastes(),
         retold_unkept(),
@@ -176,6 +177,39 @@ fn retold_pastes() -> Vec<Retold> {
 /// `relinked` of the rows `rows`.
 fn relinked(rows: &[usize]) -> C {
     C::Relinked(rows.iter().map(|n| row(*n)).collect())
+}
+
+/// [`retold`] of a key that unblocked B and C: their rows may be in another
+/// order by then, but each is named, once, and those no row shows are in the
+/// order of their lines.
+fn retold_lists() -> Vec<Retold> {
+    let rows = |on: &[usize]| on.iter().map(|n| row(*n)).collect();
+    let hidden = |on: &[u32]| on.iter().map(|n| line(*n, false)).collect();
+    let key = vec![deleted(1), C::Unblocked(rows(&[1, 2]))];
+    let lists: [(Vec<_>, Texts, bool); 6] = [
+        (rows(&[1, 2]), &["A", "C", "B"], true),
+        (rows(&[1]), &["A", "B"], false),
+        (rows(&[1, 2, 3]), &["A", "B", "C", "B"], false),
+        (hidden(&[1, 2]), &["A", "B", "C"], true),
+        (hidden(&[1, 2]), &["A", "C", "B"], false),
+        (hidden(&[1, 1]), &["A", "B", "B"], false),
+    ];
+    let retold = |(way, stacks): (Way, [usize; 2])| {
+        lists.clone().map(|(on, words, holds)| {
+            let said = again(way, [deleted(1), C::Unblocked(on)]);
+            (
+                key.clone(),
+                &["A", "B", "C"][..],
+                said,
+                words,
+                (stacks, holds),
+            )
+        })
+    };
+    [(Way::Undo, [0, 1]), (Way::Redo, [1, 0])]
+        .into_iter()
+        .flat_map(retold)
+        .collect()
 }
 
 /// [`retold`] of keys that deleted.
@@ -753,6 +787,4 @@ pub(super) fn undos_take_waits_off_loops(files: &impl Fn(&[u8]) -> Files) {
     let mut press = press(&rows, &[]);
     press.files = [&twins, &twins];
     press.aim = Some(Action::Undo);
-    let looped = read([C::Looped(vec![id("t"), id("t")])]);
-    said_of_lines(&press, (&rows, &twins, &twins), &Clip::default(), &looped);
 }

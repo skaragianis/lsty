@@ -5,7 +5,10 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-use super::staged::{ChangeKind, StagedFile};
+use super::{
+    landing::same,
+    staged::{ChangeKind, StagedFile},
+};
 use crate::{
     errs::{Nr, Source},
     lineid,
@@ -21,6 +24,78 @@ pub struct UndoRecord {
     /// The files the operation wrote, in the order it wrote them, then a
     /// file it wrote a line over in without changing its bytes.
     pub files: Vec<FileRecord>,
+    /// The file the write stopped before it replaced, until a reading shows
+    /// the write whole ([`UndoRecord::seen`]): it held none of the plan, and
+    /// never will when the write is given up.
+    pub unwritten: Option<Source>,
+}
+
+impl UndoRecord {
+    /// Notes that the files were read as `snap`, and tells whether that is
+    /// the first reading to show the write whole after it stopped: they hold
+    /// every line as it was to leave them.
+    pub fn seen(&mut self, snap: &Snapshot) -> bool {
+        let whole = self.unwritten.is_some()
+            && (self.files.iter())
+                .all(|f| same(&f.post, &snap.file(f.source).lines));
+        if whole {
+            self.unwritten = None;
+        }
+        whole
+    }
+
+    /// The lines that the write, stopped before it replaced the file
+    /// `unwritten`, left in neither file, each with the file it was in or
+    /// was to go to: those it took out of a file it replaced, and those it
+    /// did not get to put in the other.
+    pub fn lost(
+        &self,
+        unwritten: Source,
+    ) -> impl Iterator<Item = (Source, &[u8])> {
+        let sides = self.own().map(move |(source, c)| {
+            let (before, after) = (&c.before[..], &c.after[..]);
+            if source == unwritten {
+                (source, after, before)
+            } else {
+                (source, before, after)
+            }
+        });
+        sides
+            .filter(|(.., stands)| Line::is_blank_text(stands))
+            .map(|(source, lost, _)| (source, lost))
+    }
+
+    /// The operation's own changes, each with its file: all that say what it
+    /// put in, took out or lost. A side effect was made of a task they keep.
+    pub fn own(&self) -> impl Iterator<Item = (Source, &Change)> {
+        let changes = self
+            .files
+            .iter()
+            .flat_map(|f| f.changes.iter().map(|c| (f.source, c)));
+        changes.filter(|(_, c)| c.own)
+    }
+
+    /// The file its undo writes first: the one own lines go back to, whether
+    /// or not they leave the other, so that a stop between the files leaves
+    /// each of them in one; the todo file when they go to neither or both.
+    pub(super) fn undone_first(&self) -> Source {
+        if self.files.len() < 2 {
+            return Source::Todo;
+        }
+        let blank = Line::is_blank_text;
+        // it emptied a line of `to`, or filled one of the other file
+        let back_to = |to| {
+            self.own().any(|(source, c)| {
+                let (was, is) = (blank(&c.before), blank(&c.after));
+                was != is && is == (source == to)
+            })
+        };
+        if back_to(Source::Done) && !back_to(Source::Todo) {
+            Source::Done
+        } else {
+            Source::Todo
+        }
+    }
 }
 
 /// The id the undo of `c`, a change of the file `source`, gives back to
@@ -115,8 +190,8 @@ impl FileRecord {
     /// is known by number, so they only slow the diff and take
     /// partners from twins. The diff runs once per record.
     #[must_use]
-    pub fn diff_pre_to_post(&self) -> Vec<Option<usize>> {
-        let diff = self.diff.get_or_init(|| {
+    pub(super) fn diff_pre_to_post(&self) -> &[Option<Nr>] {
+        self.diff.get_or_init(|| {
             let pre =
                 unstaged(&self.pre, self.changes.iter().map(|c| c.nr_before));
             let post =
@@ -127,8 +202,7 @@ impl FileRecord {
                 map[i] = to.and_then(|j| Nr::from_index(post.at[j]));
             }
             map
-        });
-        diff.iter().map(|to| to.map(Nr::index)).collect()
+        })
     }
 }
 
@@ -170,6 +244,10 @@ pub struct Change {
     /// `Changed` line whose text stays, which must still stand for an
     /// undo or redo.
     pub over: bool,
+    /// For a line a move brought from the other file that names a `dep:`,
+    /// the line it was there before the write: an undo or redo gives the
+    /// line it puts back there the task this one is then.
+    pub from: Option<Nr>,
 }
 
 fn shared_lines(file: &File) -> Vec<Arc<[u8]>> {
@@ -209,6 +287,13 @@ impl StagedFile {
                 own: own.binary_search(&i).is_ok(),
                 // only a line written over is changed with its bytes
                 over: kind == ChangeKind::Changed && row.as_read(),
+                // a move is from the other file; only a line that waits
+                // can bring a loop back
+                from: row
+                    .origin
+                    .and_then(|o| before.task(o))
+                    .filter(|t| t.names_deps())
+                    .map(Task::nr),
             };
             let read = row.task.and_then(|t| before.task(t));
             let back = read.and_then(|read| {

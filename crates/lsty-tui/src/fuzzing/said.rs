@@ -4,11 +4,10 @@
 use std::mem::replace;
 
 use lsty_core::{
-    config::Hidden,
     errs::{
         self, Added, After, Back as Whose, Clause as C, Fixed, Hint, Notice,
-        Of as O, Phrase, Role, Screen, Shown, Source, TaskWords, Verb, Waits,
-        Way, Words, lossy,
+        Of as O, Phrase, Role, Screen, Show, Shown, Source, TaskWords, Unseen,
+        Verb, Waits, Way, Words, lossy,
     },
     ops::Pass,
     todotxt::Line,
@@ -110,11 +109,6 @@ impl Name {
                 panic!("{shown:?} names no task")
             }
         }
-    }
-
-    /// The first task `names` name.
-    fn first(names: &[errs::Name]) -> Option<Self> {
-        names.first().map(Self::of)
     }
 
     /// The tasks `names` name that a message says where tasks are
@@ -267,13 +261,12 @@ pub(super) enum Left {
     /// and the step; or ` of todo.txt` (the file 0, or 1 for done.txt),
     /// which only tells.
     Bare(Option<usize>),
-    /// `, none shown`: the switch that shows them, or none for `gc`; or,
-    /// when `true`, `, the line it acted on is not shown`.
-    Hidden(Option<Hidden>, bool),
-    /// `, also on line 2, none shown`: the other lines, and the switch that
-    /// shows them, or none for `gc`; `true` for the line acted on not shown
-    /// beside a row.
-    Unshown(Vec<Name>, Option<Hidden>, bool),
+    /// `, none shown`: the step that shows them; or, when `true`, `, the
+    /// line it acted on is not shown`.
+    Hidden(Show, bool),
+    /// `, also on line 2, none shown`: the other lines, and the step that
+    /// shows them; `true` for the line acted on not shown beside a row.
+    Unshown(Vec<Name>, Show, bool),
 }
 
 impl Twins {
@@ -323,11 +316,11 @@ impl Twins {
                 self.step = Some(Name::shown(at));
                 left
             }
-            (Screen::Hidden(switch, other), Left::Bare(None), None) => {
-                Left::Hidden(*switch, *other)
+            (Screen::Hidden(show, unseen), Left::Bare(None), None) => {
+                Left::Hidden(show.clone(), *unseen == Unseen::Acted)
             }
-            (Screen::Hidden(switch, other), Left::Named(names), None) => {
-                Left::Unshown(names, *switch, *other)
+            (Screen::Hidden(show, unseen), Left::Named(names), None) => {
+                Left::Unshown(names, show.clone(), *unseen == Unseen::Acted)
             }
             (_, left, _) => {
                 panic!(
@@ -348,7 +341,28 @@ pub(super) struct Blocked {
     pub(super) then: Option<Then>,
 }
 
-/// The hint after a blocked task.
+/// A loop a refusal says: its path, whether it was `there` before the key,
+/// and the hint after.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Cycle {
+    pub(super) path: Vec<Name>,
+    pub(super) there: bool,
+    /// The hint after it, once read.
+    pub(super) then: Option<Then>,
+}
+
+impl Cycle {
+    fn of(path: &[errs::Name], there: bool) -> Self {
+        let path = Name::list(path);
+        Self {
+            path,
+            there,
+            then: None,
+        }
+    }
+}
+
+/// The hint after a blocked task or a loop.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Then {
     /// Finish what it waits for first, or (`Some`) repeat the do with
@@ -359,8 +373,10 @@ pub(super) enum Then {
     Do(Vec<Name>),
     /// Take the `dep:` of the task off each of the others first.
     Undep(Name, Vec<Name>),
-    /// Write it without `started:`.
-    Unstarted,
+    /// Give the task, whose `id:` is on another line too, a new one.
+    NewId(Name),
+    /// Show a task the command would name, after so many `<Esc>`.
+    Step(usize),
 }
 
 impl Blocked {
@@ -396,9 +412,7 @@ impl Then {
             Hint::Undep(task, on) => {
                 Some(Self::Undep(Name::of(task), Name::list(on)))
             }
-            Hint::Words(Words::Unstarted) => Some(Self::Unstarted),
-            Hint::OwnBlocked(_)
-            | Hint::StartFirst(_)
+            Hint::StartFirst(_)
             | Hint::NewId(..)
             | Hint::RenewId(..)
             | Hint::ById(_)
@@ -463,10 +477,7 @@ pub(super) enum Kind {
     Moved(Move),
     /// `1 → 2 → 1 would be a dependency cycle`: the tasks of the path, the
     /// first again at the end.
-    Cycle(Vec<Name>),
-    /// `2 → 1 → 2 is now a dependency cycle`: a loop the key brought in,
-    /// the tasks of its path.
-    Loop(Vec<Name>),
+    Cycle(Cycle),
     /// `is blocked by` and what follows.
     Blocked(Blocked),
     /// `4 reopened`.
@@ -668,10 +679,7 @@ impl Kind {
             | Self::Yours
             | Self::Back(_)
             | Self::Reopened => By::Claim,
-            Self::Waits(..)
-            | Self::Blocked(_)
-            | Self::Cycle(_)
-            | Self::Loop(_) => By::Waits,
+            Self::Waits(..) | Self::Blocked(_) | Self::Cycle(_) => By::Waits,
             Self::Twins(_)
             | Self::NowOn(..)
             | Self::Renew(_)
@@ -747,7 +755,6 @@ impl Kind {
             | Self::Twins(_)
             | Self::Moved(_)
             | Self::Cycle(_)
-            | Self::Loop(_)
             | Self::Blocked(_)
             | Self::Reopened
             | Self::Deleted
@@ -835,7 +842,8 @@ impl Kind {
             Self::Echo(Echo::Tag {
                 tag: Tagged::Taken(_),
                 ..
-            }) => Said::Kept,
+            })
+            | Self::Cycle(_) => Said::Kept,
             Self::Told
             | Self::Unwritten(_)
             | Self::Over(_)
@@ -851,7 +859,6 @@ impl Kind {
             | Self::Unselectable(_)
             | Self::Emptied
             | Self::Twins(_)
-            | Self::Cycle(_)
             | Self::Blocked(_)
             | Self::Echo(
                 Echo::Passed { .. }
@@ -883,7 +890,6 @@ impl Kind {
             | Self::Unrestored(_)
             | Self::Gone(..)
             | Self::ChangedSince(..)
-            | Self::Loop(_)
             | Self::Series(..)
             | Self::Edited(_) => Said::Changed,
         }
@@ -899,8 +905,7 @@ impl Kind {
         let mut key = self.clone();
         if let Self::Names(_, names)
         | Self::Followed(names, _)
-        | Self::Waits(names, _)
-        | Self::Loop(names) = &mut key
+        | Self::Waits(names, _) = &mut key
         {
             names.clear();
         } else if let Self::Finished(n) = &mut key {
@@ -987,6 +992,8 @@ pub(super) struct Clause {
 pub(super) enum Hinted {
     Run(Verb, Vec<Name>, After),
     Words(Words),
+    /// Show the task a command would name, after so many `<Esc>`.
+    Step(usize),
 }
 
 impl Clause {
@@ -1142,8 +1149,10 @@ fn read((c, role): (&C, Role), selected: bool, out: &mut Vec<Clause>) {
         C::Unblocked(names) => {
             (None, Kind::Names(Of::Dependents, Name::list(names)))
         }
-        C::Looped(path) => (Name::first(path), Kind::Loop(Name::list(path))),
-        C::Cycle(path) => (Name::first(path), Kind::Cycle(Name::list(path))),
+        C::Cycle(path, there) => (
+            path.first().map(Name::of),
+            Kind::Cycle(Cycle::of(path, *there)),
+        ),
         C::Blocked(name, by, cycle) => {
             (Some(Name::of(name)), Kind::Blocked(Blocked::of(by, *cycle)))
         }
@@ -1244,11 +1253,35 @@ fn on_screen(screen: &Screen, out: &mut [Clause]) -> Option<Kind> {
         Screen::Archived(at) => Kind::Closed(at.clone(), Shut::Archived),
         Screen::NoId(at) => Kind::Closed(at.clone(), Shut::NoId),
         Screen::IdFindsNone(at) => Kind::Closed(at.clone(), Shut::IdFindsNone),
+        // in place of a command, so a hint of the clause before it, where
+        // that one names its task by a line
+        Screen::Hidden(show, Unseen::Lone) => {
+            match out.last_mut() {
+                Some(Clause {
+                    kind:
+                        Kind::Blocked(Blocked { then, .. })
+                        | Kind::Cycle(Cycle { then, .. }),
+                    ..
+                }) => *then = Some(Then::Step(show.esc())),
+                Some(c) if matches!(c.name, Some(Name::Line(_))) => {
+                    c.hint = Some(Hinted::Step(show.esc()));
+                }
+                _ => {}
+            }
+            return None;
+        }
         Screen::NewId(_) | Screen::Hidden(..) => {
-            let Some(Kind::Twins(twins)) = last(out) else {
-                panic!("{screen:?} after {:?}", out.last());
-            };
-            twins.then(screen);
+            match (last(out), screen) {
+                (Some(Kind::Twins(twins)), _) => twins.then(screen),
+                (
+                    Some(
+                        Kind::Blocked(Blocked { then, .. })
+                        | Kind::Cycle(Cycle { then, .. }),
+                    ),
+                    Screen::NewId(at),
+                ) => *then = Some(Then::NewId(Name::shown(at))),
+                (kind, _) => panic!("{screen:?} after {kind:?}"),
+            }
             return None;
         }
         Screen::RenewId(at) => Kind::Renew(Name::shown(at)),
@@ -1276,7 +1309,10 @@ fn tail((hint, role): (&Hint, Role), out: &mut Vec<Clause>, selected: bool) {
         return out.push(Clause::new(None, kind, role));
     }
     match last(out) {
-        Some(Kind::Blocked(b)) => b.then = Some(Then::of(hint, selected)),
+        Some(
+            Kind::Blocked(Blocked { then, .. })
+            | Kind::Cycle(Cycle { then, .. }),
+        ) => *then = Some(Then::of(hint, selected)),
         Some(Kind::Twins(t)) => {
             panic!("unknown twin refusal: {t:?}, then {hint:?}")
         }
@@ -1298,7 +1334,6 @@ fn hinted(hint: &Hint, out: &mut [Clause], selected: bool) {
         Hint::Words(words) => Hinted::Words(*words),
         Hint::Undep(..)
         | Hint::Blocked(_)
-        | Hint::OwnBlocked(_)
         | Hint::StartFirst(_)
         | Hint::NewId(..)
         | Hint::RenewId(..)

@@ -72,10 +72,9 @@ fn names_at(c: &Clause, undo: bool) -> Vec<(&Name, At)> {
 }
 
 /// Whether a clause of `kind` is checked by its own arm alone, and by no
-/// reading of the places it names: `claims_held` checks a note of a claim,
-/// `loop_in` one of a loop.
+/// reading of the places it names: `claims_held` checks a note of a claim.
 pub(super) fn checked_alone(kind: &Kind) -> bool {
-    matches!(kind, Kind::Claim { .. } | Kind::Loop(_))
+    matches!(kind, Kind::Claim { .. })
 }
 
 /// The list the first task of a clause of `kind` is a row of, in an undo or
@@ -110,11 +109,10 @@ fn listed(kind: &Kind, side: impl Fn(At) -> At) -> Option<Named<'_>> {
     Some((m.named().into_iter().collect(), list))
 }
 
-/// Fails when a list of dependents names a task twice.
+/// Fails when a list of dependents names a task twice by its row, or is not
+/// in the order of the rows, the tasks no row shows after them.
 fn dependents(names: &[Name]) {
-    let rows: Vec<_> = names.iter().filter_map(Name::row).collect();
-    let mut once = rows.clone();
-    once.sort_unstable();
-    once.dedup();
-    assert_eq!(once.len(), rows.len(), "{names:?} names a task twice");
+    let rows = names.iter().map(|n| n.row().unwrap_or(usize::MAX));
+    let rises = rows.is_sorted_by(|a, b| a < b || *a == usize::MAX && a == b);
+    assert!(rises, "{names:?} is not in the order of the rows");
 }

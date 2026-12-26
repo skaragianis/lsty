@@ -204,7 +204,12 @@ pub(crate) fn label(
             Action::ToggleComplete,
             Answer::Refused(Refusal::Closed | Refusal::Emptied),
         ) => "reopen",
-        (_, _, Answer::Resolved(Command::Stop)) => "stop",
+        (
+            _,
+            _,
+            Answer::Resolved(Command::Stop)
+            | Answer::CoreRefuses(Command::Stop),
+        ) => "stop",
         _ => action.hint(),
     })
 }

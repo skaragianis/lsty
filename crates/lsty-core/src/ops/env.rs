@@ -5,6 +5,7 @@ use std::{cell::Cell, sync::Arc, time::Duration};
 use super::{
     ids::{IdSource, OsIds},
     refs::Target,
+    result::Outcome,
 };
 use crate::{
     config::Config,
@@ -101,6 +102,10 @@ pub enum Unmarked {
     PassOver,
 }
 
+/// The todo and done files as a write staged them.
+#[cfg(feature = "fuzzing")]
+pub(crate) type Staged = [Vec<u8>; 2];
+
 /// Everything an operation reads from outside the list: the files, the
 /// configuration, the clock and how to wait for the lock.
 #[derive(Clone)]
@@ -144,6 +149,14 @@ pub struct Env<'a> {
     /// Where a refusal leaves the lists it read under the lock, so that
     /// the caller can show them and name its tasks by them.
     pub read_back: Option<&'a Cell<Option<Snapshot>>>,
+    /// Where a refusal leaves the todo and done files as its write staged
+    /// them when it refused, for a check to read the refusal against.
+    #[cfg(feature = "fuzzing")]
+    pub would_back: Option<&'a Cell<Option<Staged>>>,
+    /// Where a write that failed after it replaced a file leaves all it
+    /// did: the next write finishes what it did not get to, or only a sync
+    /// failed.
+    pub stopped: Option<&'a Cell<Option<Outcome>>>,
 }
 
 impl<'a> Env<'a> {
@@ -192,6 +205,9 @@ impl<'a> Env<'a> {
             dry: false,
             unmarked: Unmarked::Complete,
             read_back: None,
+            #[cfg(feature = "fuzzing")]
+            would_back: None,
+            stopped: None,
         }
     }
 }

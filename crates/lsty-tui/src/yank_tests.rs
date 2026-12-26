@@ -767,6 +767,31 @@ const COUNTED_EDITS: &[Counted] = &[
             ),
         ],
     ),
+    // by the rows of a sort, which are not in the order of the file
+    (
+        "A id:a\n(C) B dep:a\n(A) C dep:a\n",
+        "sdd",
+        &[
+            (
+                "",
+                "Gp",
+                (
+                    &[],
+                    "\n(C) B dep:a\n(A) C dep:a\nA id:a\n",
+                    "moved 1 task; relinked 1, 2",
+                ),
+            ),
+            (
+                "",
+                ":append 1,2 +x<CR>Gp",
+                (
+                    &[],
+                    "\n(C) B +x\n(A) C +x\nA id:a\n",
+                    "moved 1 task; 1, 2 changed since; dep:a not restored",
+                ),
+            ),
+        ],
+    ),
     (
         "A id:a\nP id:p\nB dep:a\nC dep:a\nD dep:p\nE\n",
         "Vjd",
@@ -864,6 +889,39 @@ const COUNTED_EDITS: &[Counted] = &[
                 ),
             ),
         ],
+    ),
+    // the redo of the key that gave the link back closes a loop another
+    // program wrote: it goes, and what the cut left off does not
+    (
+        "2026-09-29 A id:a\nH id:h dep:a\nE\n",
+        "dd",
+        &[(
+            "GoA id:a<CR><Esc>:append 1 dep:a<CR>u",
+            "<C-r>:del 3<CR>Gp",
+            (
+                &[("\nH id:h\nE\nA id:a dep:h\n", None)],
+                "\nH id:h dep:a\nE\n\n2026-09-29 A id:a\n",
+                "moved 1 task; relinked 1",
+            ),
+        )],
+    ),
+    // cut again and lost by an outside edit: a redo of the later cut finds
+    // the line for that cut, not for the one it took the link from
+    (
+        "2026-09-29 A id:a\nB dep:a\nE\n",
+        "dd",
+        &[(
+            "GoA id:a<CR><Esc>:append 1 dep:a<CR>:del 3<CR>u\n",
+            "<C-r>Gp",
+            (
+                &[
+                    ("\nZ\nE\n2026-09-29 A id:a\n", None),
+                    ("\nB dep:a\nE\n2026-09-29 A id:a\n", None),
+                ],
+                "\nB dep:a\nE\n\n2026-09-29 A id:a\n",
+                "moved 1 task; relinked 1",
+            ),
+        )],
     ),
     // an undone cut gives no words to the next
     (

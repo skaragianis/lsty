@@ -24,6 +24,8 @@ use crate::{
 };
 
 mod after_a_copy;
+mod in_rows;
+mod loops;
 
 /// The tasks, in the order of the rows. The first stays in the list, since
 /// the second waits for it; the last three are archived, the last of them
@@ -331,7 +333,7 @@ fn watched(
     (todo, done): (&str, &str),
     board: &Board,
 ) -> (TempDir, Model, Rc<Cell<usize>>) {
-    let dir = bound(todo, "[insert]\ncancel = [\"<C-x>\"]\n");
+    let dir = bound(todo, loops::BOUND);
     write(&dir, "done.txt", done);
     let opened = Rc::new(Cell::new(0));
     let runs = Rc::clone(&opened);
@@ -772,8 +774,8 @@ fn a_refused_key_says_what_it_always_said() {
     // on a cycle, where nothing it waits for can be finished first
     const LOOP: &str = "A id:a dep:b\nB id:b dep:a\n";
     const START: &str = "A started:2026-09-29T0900Z<CR>";
-    const UNDEP: &str = "task 1 is blocked by 2 (B) (dependency cycle) — use :undep 1 on 2 first";
-    const UNSTARTED: &str = "task 1 is blocked by 2 (B) (dependency cycle) — write it without started:";
+    const ON_IT: &str =
+        "1 → 2 → 1 is a dependency cycle — use :undep 1 on 2 first";
     const DEL: &str = "1 is done — use :del 1";
     let one = ["a", "i", "I", "cc", "gO", "J", "K"];
     let one = one.map(|key| ("", OLD, "", key, ONE, true));
@@ -798,8 +800,7 @@ fn a_refused_key_says_what_it_always_said() {
         (TODO, "", "", "gx", "no link on this task", false),
         (TODO, OLD, "gtk:v<CR>j", ".", ONE, true),
         (WAITS, "", "jvj", "x", BLOCKED, true),
-        (LOOP, "", "", "t", UNDEP, true),
-        (LOOP, "", "", START, UNSTARTED, true),
+        (LOOP, "", "", START, ON_IT, true),
         // a done row reopening would empty is deleted, over a selection too
         ("x pri:A\n", "", "", ":pri 1 A<CR>", DEL, true),
         ("x pri:A\nB\n", "", "Vj", ":pri A<CR>", DEL, true),
@@ -878,13 +879,12 @@ fn a_message_names_tasks_by_their_place() {
             "2 now waits for 1; 2 stopped: waits for 1 \
              (was claimed by agent2)",
         ),
-        // typing a cycle is not lost, and the started task on it stops
+        // a cycle typed is refused, and stops no task
         (
             "A id:a dep:b\nB id:b started:2026-09-29T0800Z\n",
             "",
             "ja dep:a<CR>",
-            "2 B id:b dep:a; 2 stopped: waits for 1; 2 → 1 → 2 is now a \
-             dependency cycle",
+            "2 → 1 → 2 would be a dependency cycle",
         ),
         // a move names the task by the row it left, and says nothing of
         // its claim

@@ -5,7 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use lsty_core::{
     config::Config,
     dates::Date,
-    errs::{Clause as C, Nr, Screen, Shown as Place, Source},
+    errs::{Clause as C, Screen, Show, Shown as Place, Source, Unseen},
 };
 
 use super::*;
@@ -51,8 +51,12 @@ type Shown = (Lines, Lines, Option<Command>);
 /// and copied in done.txt, which it passes over; with the command each key
 /// runs, none for a `:` command; then line 0 alone pressed and hidden,
 /// beside a row that is not a twin, then beside a twin; then line 3 alone
-/// pressed, beside the row of line 0, its first twin.
-const SHOWN: [Shown; 17] = [
+/// pressed, beside the row of line 0, its first twin; line 7 of done.txt
+/// alone; then the todo line and the done copy of `m` pressed, the key
+/// running `reopen`, and a `:` command over the done copy of `m` and a todo
+/// line of another id; then the first done copy of `m`, above the two others
+/// in a sort that draws the last of them first.
+const SHOWN: [Shown; 22] = [
     (&[(0, 0)], &[(0, 0), (0, 2), (0, 3)], None),
     (&[(0, 0)], &[(0, 0)], None),
     (&[], &[(0, 0), (0, 2), (0, 3)], None),
@@ -70,6 +74,15 @@ const SHOWN: [Shown; 17] = [
     (&[(0, 0)], &[(0, 2)], None),
     (&[(0, 21)], &[(0, 22)], None),
     (&[(0, 3)], &[(0, 0)], None),
+    (&[(0, 11), (1, 0)], &[(0, 11), (0, 12), (1, 0)], None),
+    (&[], &[(1, 7)], None),
+    (
+        &[(0, 11), (1, 0)],
+        &[(0, 11), (0, 12), (1, 0)],
+        Some(Command::Reopen),
+    ),
+    (&[(0, 1), (1, 0)], &[(0, 11), (0, 12), (1, 0)], None),
+    (&[(1, 0)], &[(1, 0), (1, 5), (1, 4)], None),
 ];
 
 /// Every switch off.
@@ -104,19 +117,19 @@ enum At {
 
 /// What a refusal says after the lines it names: nothing, the step that
 /// gives the row, or the line of the done file, a new id, what shows the
-/// others (`gc` or a switch), or the file of its lines.
+/// others (`gc` or switches), or the file of its lines.
 #[derive(Clone, Copy, Debug)]
 enum After {
     Bare,
     NewId(usize),
-    NewDone(u32),
+    NewIdDone(u32),
     Gc,
-    Switch(Hidden),
-    Acted(Option<Hidden>),
+    Switch(&'static [Hidden]),
+    Acted(&'static [Hidden]),
     Of(Source),
 }
 
-use After::{Acted, Bare, Gc, NewDone, NewId, Of, Switch};
+use After::{Acted, Bare, Gc, NewId, NewIdDone, Of, Switch};
 
 use self::At::{D, L, R};
 
@@ -132,16 +145,20 @@ fn said((id, lines, also, after): Twins<'_>) -> Message {
         D(n) => typed::line(n, true),
     };
     let twins = C::Twins(id.into(), lines, also.iter().map(at).collect());
+    let hidden = |switches: &[Hidden], unseen| {
+        let show = Show::new(0, false, Vec::from(switches));
+        Some(C::Screen(Screen::Hidden(show, unseen)))
+    };
     let then = match after {
         Bare => None,
         NewId(n) => Some(C::Screen(Screen::NewId(Place::Row(n)))),
-        NewDone(n) => {
-            let line = Place::Done(Nr::new(n).unwrap());
-            Some(C::Screen(Screen::NewId(line)))
-        }
-        Gc => Some(C::Screen(Screen::Hidden(None, false))),
-        Switch(what) => Some(C::Screen(Screen::Hidden(Some(what), false))),
-        Acted(what) => Some(C::Screen(Screen::Hidden(what, true))),
+        NewIdDone(n) => Some(C::Screen(Screen::NewId(Place::unrowed(
+            Source::Done,
+            lsty_core::todotxt::Nr::new(n).unwrap(),
+        )))),
+        Gc => hidden(&[], Unseen::All),
+        Switch(what) => hidden(what, Unseen::All),
+        Acted(what) => hidden(what, Unseen::Acted),
         Of(source) => {
             let file = typed::file(source);
             return typed::read([C::IdOnLinesOf(id.into(), lines, file)]);
@@ -151,7 +168,7 @@ fn said((id, lines, also, after): Twins<'_>) -> Message {
 }
 
 #[rustfmt::skip]
-const CASES: [Case; 74] = [
+const CASES: [Case; 87] = [
     // line 0 acted on (`:dep 4 on 1`, or a move of it): only its new id
     // clears the refusal
     (0, OFF, "b", 3, &[R(2), R(3)], NewId(2), false),
@@ -182,44 +199,47 @@ const CASES: [Case; 74] = [
     (3, OFF, "b", 3, &[], Gc, true),
     (3, OFF, "b", 2, &[], Gc, false),
     (1, OFF, "b", 3, &[], Gc, false),
-    (3, OFF, "b", 3, &[], Switch(Hidden::Done), false),
-    (3, OFF, "e", 2, &[], Switch(Hidden::Done), true),
-    (3, OFF, "e", 2, &[], Switch(Hidden::Later), false),
+    (3, OFF, "b", 3, &[], Switch(&[Hidden::Done]), false),
+    (3, OFF, "e", 2, &[], Switch(&[Hidden::Done]), true),
+    (3, OFF, "e", 2, &[], Switch(&[Hidden::Later]), false),
     (3, OFF, "e", 2, &[], Gc, false),
     (3, &[], "e", 2, &[], Gc, true),
-    (3, OFF, "l", 2, &[], Switch(Hidden::Later), true),
-    (3, OFF, "k", 2, &[], Switch(Hidden::Blocked), true),
-    (4, OFF, "m", 2, &[], Switch(Hidden::Done), true),
+    (3, OFF, "l", 2, &[], Switch(&[Hidden::Later]), true),
+    (3, OFF, "k", 2, &[], Switch(&[Hidden::Blocked]), true),
+    (4, OFF, "m", 2, &[], Switch(&[Hidden::Done]), true),
     (4, OFF, "m", 2, &[], Gc, false),
-    (3, OFF, "p", 2, &[], Switch(Hidden::Later), true),
+    (3, OFF, "p", 2, &[], Switch(&[Hidden::Later]), true),
     (3, OFF, "s", 2, &[], Gc, true),
-    (3, OFF, "s", 2, &[], Switch(Hidden::Blocked), false),
+    (3, OFF, "s", 2, &[], Switch(&[Hidden::Blocked]), false),
     (3, OFF, "w", 2, &[], Gc, true),
-    (3, OFF, "y", 2, &[], Switch(Hidden::Later), false),
-    (3, &[Hidden::Later, Hidden::Blocked, Hidden::Archive], "y", 2, &[], Switch(Hidden::Later), true),
+    (3, OFF, "y", 2, &[], Switch(&[Hidden::Later]), false),
+    (3, OFF, "y", 2, &[], Switch(&[Hidden::Done, Hidden::Later]), true),
+    (3, &[Hidden::Later, Hidden::Blocked, Hidden::Archive], "y", 2, &[], Switch(&[Hidden::Later]), true),
     (3, &[], "y", 2, &[], Gc, true),
-    (3, OFF, "j", 2, &[], Switch(Hidden::Later), true),
-    (3, OFF, "j", 2, &[], Switch(Hidden::Blocked), false),
+    (3, OFF, "j", 2, &[], Switch(&[Hidden::Later, Hidden::Blocked]), true),
+    (3, OFF, "j", 2, &[], Switch(&[Hidden::Later]), false),
+    (3, OFF, "j", 2, &[], Switch(&[Hidden::Blocked]), false),
     (3, OFF, "h", 2, &[], Gc, true),
-    (3, OFF, "h", 2, &[], Switch(Hidden::Blocked), false),
+    (3, OFF, "h", 2, &[], Switch(&[Hidden::Blocked]), false),
     // the other lines named, none a row, and what shows the first
     (13, OFF, "b", 3, &[L(3), L(4)], Gc, true),
-    (13, OFF, "b", 3, &[L(3), L(4)], Switch(Hidden::Done), false),
+    (13, OFF, "b", 3, &[L(3), L(4)], Switch(&[Hidden::Done]), false),
     (13, OFF, "b", 3, &[L(3)], Gc, false),
     // the line acted on is no row, another twin is: it is the one hidden
-    (14, OFF, "b", 3, &[R(1), L(4)], Acted(None), true),
+    (14, OFF, "b", 3, &[R(1), L(4)], Acted(&[]), true),
     (14, OFF, "b", 3, &[R(1), L(4)], Gc, false),
     // it is the line pressed, not the first twin, that is hidden
-    (16, OFF, "b", 3, &[R(1), L(3)], Acted(None), true),
+    (16, OFF, "b", 3, &[R(1), L(3)], Acted(&[]), true),
     (16, OFF, "b", 3, &[R(1), L(3)], Gc, false),
-    (10, OFF, "b", 3, &[], Acted(None), true),
+    (10, OFF, "b", 3, &[], Acted(&[]), false),
     (10, OFF, "b", 3, &[], Gc, false),
     // and when the line acted on is a row, nothing is none shown
     (1, OFF, "b", 3, &[L(3), L(4)], Gc, false),
-    (9, OFF, "j", 2, &[L(22)], Switch(Hidden::Later), false),
-    (15, OFF, "j", 2, &[R(1)], Acted(Some(Hidden::Later)), true),
-    (15, OFF, "j", 2, &[R(1)], Acted(Some(Hidden::Blocked)), false),
-    (15, OFF, "j", 2, &[R(1)], Switch(Hidden::Later), false),
+    (9, OFF, "j", 2, &[L(22)], Switch(&[Hidden::Later]), false),
+    (15, OFF, "j", 2, &[R(1)], Acted(&[Hidden::Later, Hidden::Blocked]), true),
+    (15, OFF, "j", 2, &[R(1)], Acted(&[Hidden::Later]), false),
+    (15, OFF, "j", 2, &[R(1)], Acted(&[Hidden::Blocked]), false),
+    (15, OFF, "j", 2, &[R(1)], Switch(&[Hidden::Later]), false),
     (9, OFF, "j", 2, &[L(22)], Gc, false),
     (3, OFF, "m", 2, &[], Bare, true),
     (3, OFF, "m", 3, &[], Bare, false),
@@ -231,11 +251,30 @@ const CASES: [Case; 74] = [
     (5, OFF, "m", 5, &[R(1), R(2), D(5), D(6)], NewId(3), true),
     (5, OFF, "m", 5, &[R(1), R(2), D(5), D(6)], NewId(1), false),
     // a move of line done:1, whose copy is on 12: the first twin named
-    (5, OFF, "m", 3, &[D(5), D(6)], NewDone(5), true),
-    (5, OFF, "m", 3, &[D(5), D(6)], NewDone(6), false),
+    (5, OFF, "m", 3, &[D(5), D(6)], NewIdDone(5), true),
+    (5, OFF, "m", 3, &[D(5), D(6)], NewIdDone(6), false),
+    // the first by its line, wherever a sort draws it
+    (21, OFF, "m", 3, &[R(2), R(3)], NewId(3), true),
+    (21, OFF, "m", 3, &[R(2), R(3)], NewId(2), false),
     // line done:8 has no copy: only its own new id
     (7, OFF, "u", 2, &[R(1)], NewId(1), false),
     (7, OFF, "u", 2, &[R(1)], NewId(2), true),
+    // a done twin pressed beside the one that leaves todo.txt is passed over
+    (17, OFF, "m", 2, &[R(2)], NewId(1), true),
+    (17, OFF, "m", 3, &[R(1), R(2)], NewId(3), false),
+    // a `:` command's step is the done copy it passes over: the twin in
+    // todo.txt that refused the move goes unnamed
+    (17, OFF, "m", 3, &[D(5), D(6)], NewId(3), false),
+    // and when it acted on no line of the id in todo.txt, those twins are
+    // not its to name: the done copies alone refuse the move
+    (5, OFF, "m", 3, &[D(5), D(6)], NewId(3), true),
+    // only a `:` command judges the done copy by todo.txt too, and only
+    // by the lines of the id it acted on there
+    (19, OFF, "m", 3, &[D(5), D(6)], NewId(3), true),
+    (20, OFF, "m", 3, &[D(5), D(6)], NewId(3), true),
+    // a line of done.txt is named by its line, so the first always is
+    (18, OFF, "u", 2, &[], NewIdDone(7), true),
+    (18, OFF, "u", 2, &[], NewId(1), false),
     // `x` moves the open twin only: the done one it passes over stays
     (11, OFF, "e", 2, &[R(1)], NewId(2), true),
     (11, OFF, "e", 2, &[R(2)], NewId(1), false),
@@ -265,6 +304,7 @@ fn passes(
     let run = || {
         let press = Press {
             said,
+            escapes: 0,
             was: &rows,
             listed: before,
             closed: None,
@@ -273,7 +313,7 @@ fn passes(
             seen,
             aim: None,
             runs,
-            colon: false,
+            colon: runs.is_none(),
             ranged: None,
             today: Date::parse("2026-09-30").unwrap(),
             name: &name,
@@ -281,6 +321,9 @@ fn passes(
             moved: [&[]; 2],
             pairs: &[],
             onto: &[],
+            typed: false,
+            draft: None,
+            staged: None,
         };
         held(&press, &rows, Shows::new(&config));
         if dep {

@@ -382,7 +382,8 @@ fn through(
     let mut out = rec.changes.iter().filter(taken).collect::<Vec<_>>();
     out.sort_by_key(|c| c.nr_before);
     for (i, to) in rec.pre_to_post().into_iter().enumerate() {
-        let was = to.and_then(|p| lines.post.get(p).copied().flatten());
+        let was =
+            to.and_then(|p| lines.post.get(p.index()).copied().flatten());
         let Some(was) = was.and_then(Nr::from_index) else {
             continue;
         };

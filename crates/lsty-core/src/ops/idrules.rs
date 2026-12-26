@@ -8,6 +8,7 @@ use super::{
     holders::{Carried, slot},
     moves::Days,
     refs::invalid_id,
+    result::renewal,
     staged::{LineRef, Row},
     tx::{Tx, gone},
 };
@@ -18,8 +19,8 @@ use crate::{
         lossy,
     },
     list::{
-        FoundId, State, Task, TaskId, ambiguous, expect_arg, finds_among,
-        no_task, twin_error, twin_of,
+        FoundId, State, Task, TaskId, ambiguous, finds_among, no_task,
+        twin_error, twin_of,
     },
     todotxt::{Id, Line, Tags},
 };
@@ -342,7 +343,7 @@ impl Tx {
             return Ok(Some(found));
         }
         let name = self.snap.name(task, task.handle());
-        let hint = Hint::RenewId(name, expect_arg(&self.snap, task));
+        let hint = renewal(&self.snap, task, name);
         let text = lossy(id);
         let said: Fail = Invalid::NotAnId(text.clone()).into();
         let err = Error::invalid_named(said, &text, &[Accepted::Id.words()])

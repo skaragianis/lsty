@@ -1,161 +1,84 @@
-//! The cycle check of the rule layer: a `dep:` that puts its task on a
-//! loop of tasks, open or done, is refused; a loop a write brings in all
-//! the same (typing kept, a reopen, an undo, an id moved) is said.
+//! The loop check of the rule layer: a write that would leave a task it
+//! wrote on a loop, or name one on a loop by its id, is refused.
 
-use std::{
-    borrow::Borrow,
-    cell::OnceCell,
-    collections::HashSet,
-    hash::{Hash, Hasher},
-};
+use std::cell::LazyCell;
 
 use super::{
     env::Env,
-    lifecycle::for_actor,
-    staged::{LineRef, Row},
+    lifecycle::{for_actor, undep_step},
+    run::Rules,
+    staged::{LineRef, Path, Row},
     tx::Tx,
 };
 use crate::{
-    errs::{Clause, Code, Error, Field, Name, Ref, Result},
+    errs::{Clause, Code, Error, Field, Hint, Name, Ref, Result, Source},
     list::{Loops, Snapshot, Task, TaskId},
-    todotxt::{FEW, Line, compared, scan},
+    todotxt::{FEW, Line, scan},
 };
 
-/// Tasks that are asked about again and again: scanned when few, held in
-/// a set built at the first ask when many.
-pub(super) struct Among<'a, T> {
-    ids: &'a [T],
-    set: OnceCell<HashSet<T>>,
-}
-
-impl<'a, T: Copy + Eq + Hash> Among<'a, T> {
-    pub(super) fn new(ids: &'a [T]) -> Self {
-        compared(1);
-        Self {
-            ids,
-            set: OnceCell::new(),
-        }
-    }
-
-    pub(super) fn has<Q>(&self, id: &Q) -> bool
-    where
-        T: Borrow<Q>,
-        Q: Eq + Hash + ?Sized,
-    {
-        if self.ids.len() <= FEW {
-            compared(self.ids.len());
-            return self.ids.iter().any(|have| have.borrow() == id);
-        }
-        let set = self.set.get_or_init(|| self.ids.iter().copied().collect());
-        set.contains(id)
-    }
-}
-
-/// A task of the list a write leaves as the write read it: whether it
-/// was open, and the tasks it waited for, asked about link by link.
-struct Read<'a> {
-    open: bool,
-    waited: Among<'a, TaskId>,
-}
-
 impl Tx {
-    /// Refuses every new `dep:` that closes a loop.
-    pub(super) fn check_cycles(&mut self, env: &Env<'_>) -> Result<()> {
+    /// Refuses a write that leaves a task it wrote on a loop, or that makes
+    /// an id name a task on one.
+    pub(super) fn check_loops(
+        &mut self,
+        env: &Env<'_>,
+        rules: Rules,
+    ) -> Result<()> {
         let after = self.snapshot_after(env);
-        match self.dep_loop(&after) {
-            Some(path) => {
-                Err(self.cycle_error(&after, &path, env.actor.is_human()))
-            }
-            None => Ok(()),
+        let Some(path) = self.left_on(&after) else {
+            return Ok(());
+        };
+        let human = env.actor.is_human();
+        let err = self.cycle_error(&after, &path, human);
+        Err(match self.link_to_cut(&after, &path, rules) {
+            Some(link) => err.with_hint(self.way_out(link, human)),
+            None => err,
+        })
+    }
+
+    /// The loop the write is refused for: the first a row it wrote is on
+    /// ([`Look::own`]), or the first twin that an id it took off a row, or
+    /// moved with one, names now and did not before. A list without links
+    /// costs next to nothing.
+    fn left_on(&self, after: &Snapshot) -> Option<Vec<TaskId>> {
+        if !after.has_links() {
+            return None;
         }
+        let loops = after.loops(Snapshot::waits);
+        let look = Look {
+            tx: self,
+            after,
+            loops,
+        };
+        // the positions are filled once a row asks for one
+        let task_at = LazyCell::new(|| self.task_after(after));
+        let mut rows = self.rows_where(|row| row.moved || row.changed());
+        rows.find_map(|(at, row)| look.row(row, task_at(at)))
     }
 
-    /// Says each loop the write brings in, once per new link: from each
-    /// task to one it now is blocked by and was not (a `dep:` typed, a
-    /// reopen, an undo), around open tasks; else, to one it now waits for
-    /// and did not (a `dep:` on a done task, an id that moved to its twin),
-    /// around tasks open or done. Each is the shortest such loop; a loop
-    /// already said is not said again.
-    pub(super) fn say_cycles_back(&mut self, env: &Env<'_>) {
-        let after = self.snapshot_after(env);
-        // Only a task that waits can lead a new link.
-        let tasks = after.tasks().iter();
-        let tasks = tasks.filter(|t| !after.waits(t).is_empty());
-        let kinds = [
-            after.loops(Snapshot::blockers),
-            after.loops(Snapshot::waits),
-        ];
-        let mut loops = Vec::new();
-        for t in tasks {
-            let read = self.read_as(t);
-            let read = Read {
-                open: read.is_some_and(Task::is_open),
-                waited: Among::new(
-                    read.map_or(&[][..], |r| self.snap.waits(r)),
-                ),
-            };
-            let back = |&p: &TaskId| self.new_loop(&kinds, (t, &read), p);
-            loops.extend(after.waits(t).iter().filter_map(back));
-        }
-        // The task the write changed leads its loop.
-        let row = |t: TaskId| after.task(t).and_then(|t| self.row_of(t));
-        loops.sort_by_key(|path| !row(path[0]).is_some_and(Row::changed));
-        // The first loop is held apart: the one loop most writes say needs
-        // no table.
-        let (mut first, mut said) = (None, HashSet::new());
-        for path in &loops {
-            let ring = Ring::of(path);
-            let new = match &first {
-                None => {
-                    first = Some(ring);
-                    true
-                }
-                Some(once) => *once != ring && said.insert(ring),
-            };
-            if !new {
-                continue;
-            }
-            let tasks = path.iter().filter_map(|&t| after.task(t));
-            let human = env.actor.is_human();
-            let name =
-                |t| for_actor(&after, t, self.name_written(&after, t), human);
-            let around = tasks.map(name);
-            self.say(Clause::Looped(around.collect()));
-        }
+    /// Whether `task`, as read, was on a loop, through tasks open or done.
+    fn was_on_loop(&self, task: &Task) -> bool {
+        let waits = self.snap.waits(task).iter().copied();
+        let loops = self.snap.loops(Snapshot::waits);
+        loops.through(task.task_id(), waits).is_some()
     }
 
-    /// The loop back to `task` through its link to `pre`, when the link is
-    /// new: one of open tasks when `pre` is a new blocker, else one through
-    /// tasks open or done when it is a new wait. A link blocks when both
-    /// its tasks are open; `read` is the task as the write read it.
-    fn new_loop(
-        &self,
-        [open, all]: &[Loops<'_>; 2],
-        (task, read): (&Task, &Read<'_>),
-        pre: TaskId,
-    ) -> Option<Vec<TaskId>> {
-        let after = open.snap;
-        let is_open =
-            |snap: &Snapshot, t| snap.task(t).is_some_and(Task::is_open);
-        // `pre` as the write read it, when the task waited for it then
-        let had = self.was_of(after, pre).filter(|p| read.waited.has(p));
-        let was_blocker =
-            had.is_some_and(|p| read.open && is_open(&self.snap, p));
-        let walk =
-            |kind: &Loops<'_>| kind.through(task.task_id(), [pre].into_iter());
-        let blocker = task.is_open() && is_open(after, pre) && !was_blocker;
-        let found = blocker.then(|| walk(open)).flatten();
-        found.or_else(|| had.is_none().then(|| walk(all))?)
+    /// The task `task` of the list the write leaves as the write read it, in
+    /// place or before a move, when its id named it then.
+    fn led(&self, task: &Task) -> Option<&Task> {
+        let row = self.row_of(task)?;
+        [row.task, row.origin].into_iter().flatten().find_map(|t| {
+            let read = self.snap.task(t)?;
+            let first = self.snap.first_with(self.snap.id_text(read)?)?;
+            (first.task_id() == t).then_some(read)
+        })
     }
 
-    /// The task `pre` of the list the write leaves, as the write read it.
-    fn was_of(&self, after: &Snapshot, pre: TaskId) -> Option<TaskId> {
-        after.task(pre).and_then(|p| self.row_of(p)?.was())
-    }
-
-    /// The task `task` of the list the write leaves, as the write read it.
+    /// The task `task` of the list the write leaves, as the write read it: in
+    /// place, also when a move was finished onto it, else before its move.
     fn read_as(&self, task: &Task) -> Option<&Task> {
-        self.snap.task(self.row_of(task)?.was()?)
+        let row = self.row_of(task)?;
+        self.snap.task(row.task.or(row.origin)?)
     }
 
     /// The row of the task `task` of the list the write leaves.
@@ -178,96 +101,18 @@ impl Tx {
             return Vec::new();
         }
         let was = row.was().and_then(|t| self.line(t));
-        let mut had: Vec<&[u8]> = was.map_or_default(|l| l.deps().collect());
-        // many: sorted in place, so that nothing is held beside them
-        let many = had.len() > FEW;
-        if many {
-            had.sort_unstable();
+        // most writes leave them as they were: nothing is collected
+        if was.is_some_and(|l| l.deps().eq(now.deps())) {
+            return Vec::new();
         }
-        let has = |id| {
-            if many {
-                had.binary_search(&id).is_ok()
-            } else {
-                scan(had.iter().copied(), id)
-            }
-        };
-        deps.filter(|&id| !has(id)).collect()
-    }
-
-    /// The first loop a new link closes: the row's task, then the tasks
-    /// around back to it, open or done. A link is new when the task did
-    /// not have it when read, and made by a `dep:` the row gained or, for a
-    /// task that now waits for itself, by any edit (an `id:` its own
-    /// `dep:` names). A `dep:` that follows its task to a new id is the
-    /// same link.
-    fn dep_loop(&self, after: &Snapshot) -> Option<Vec<TaskId>> {
-        let loops = after.loops(Snapshot::waits);
-        // A line emptied links nothing, and is not parsed to see so.
-        let mut linking = self.edited_rows().filter(|(_, row)| !row.is_gone());
-        linking.find_map(|(at, row)| {
-            let now = row.line();
-            let added = self.new_deps(row, &now);
-            if added.is_empty() && !names_itself(&now) {
-                return None;
-            }
-            let id = *self.tasks_after(after, [at]).first()?;
-            let task = after.task(id)?;
-            if added.len() <= FEW {
-                loops.through(id, self.few_new(after, task, &added))
-            } else {
-                loops.through(
-                    id,
-                    self.many_new(after, task, &added).into_iter(),
-                )
-            }
-        })
-    }
-
-    /// The links of `task` that are new, and named by the few `added` or
-    /// to itself, compared one by one as `through` asks.
-    fn few_new<'s>(
-        &'s self,
-        after: &'s Snapshot,
-        task: &'s Task,
-        added: &'s [&'s [u8]],
-    ) -> impl Iterator<Item = TaskId> + 's {
-        let (id, read) = (task.task_id(), self.read_as(task));
-        let named =
-            move |p| id_named(after, p, |n| scan(added.iter().copied(), n));
-        let waited = move |q| {
-            let waits = read.map_or(&[][..], |t| self.snap.waits(t));
-            scan(waits.iter().copied(), q)
-        };
-        let new = move |&p: &TaskId| {
-            let was = self.was_of(after, p);
-            (p == id || named(p)) && !was.is_some_and(waited)
-        };
-        after.waits(task).iter().copied().filter(new)
-    }
-
-    /// The same with many `added`: sets, dropped on return.
-    fn many_new(
-        &self,
-        after: &Snapshot,
-        task: &Task,
-        added: &[&[u8]],
-    ) -> Vec<TaskId> {
-        let id = task.task_id();
-        let set: HashSet<&[u8]> = added.iter().copied().collect();
-        let waits = self.read_as(task).map(|t| self.snap.waits(t));
-        let waited = waits.map(Among::new);
-        let new = |&p: &TaskId| {
-            let was = self.was_of(after, p);
-            let had = |q| waited.as_ref().is_some_and(|w| w.has(&q));
-            (p == id || id_named(after, p, |n| set.contains(n)))
-                && !was.is_some_and(had)
-        };
-        after.waits(task).iter().copied().filter(new).collect()
+        let had = among(was.map_or_default(|l| l.deps().collect()));
+        deps.filter(|&id| !had(id)).collect()
     }
 
     /// The refusal: each task named, for the `human` or the agent, by its
     /// line as read and the id it was read with, or, one the write would
-    /// add, by the line it would have.
+    /// add, by the line it would have. The loop is there, or the write would
+    /// close it.
     pub(super) fn cycle_error(
         &self,
         after: &Snapshot,
@@ -275,13 +120,63 @@ impl Tx {
         human: bool,
     ) -> Error {
         let tasks = path.iter().filter_map(|id| after.task(*id));
+        let there = path.windows(2).all(|l| self.held(after, l).is_some())
+            && tasks.clone().all(|task| self.led(task).is_some());
         let (names, refs): (Vec<_>, Vec<_>) =
             tasks.map(|task| self.name_read(after, task, human)).unzip();
-        let mut err = Error::new(Code::Cycle, Clause::Cycle(names));
+        let mut err = Error::new(Code::Cycle, Clause::Cycle(names, there));
         if let Some(first) = refs.first() {
             err = err.with_task(first.clone());
         }
         err.with_field("path", Field::Refs(refs))
+    }
+
+    /// The link `link` of the list the write leaves as the write read it: its
+    /// first task, and the one it waited for then by the id of the second,
+    /// which may be a twin that the second takes over from.
+    fn held(
+        &self,
+        after: &Snapshot,
+        link: &[TaskId],
+    ) -> Option<(&Task, &Task)> {
+        let from = self.read_as(after.task(*link.first()?)?)?;
+        let id = after.id_text(after.task(*link.get(1)?)?)?;
+        let to = self.snap.first_with(id)?;
+        let waits = self.snap.waits(from).contains(&to.task_id());
+        waits.then_some((from, to))
+    }
+
+    /// The first link of the loop `path` that the todo file holds and a step
+    /// can cut.
+    fn link_to_cut(
+        &self,
+        after: &Snapshot,
+        path: &[TaskId],
+        rules: Rules,
+    ) -> Option<(&Task, &Task)> {
+        let links = path.windows(2).map(|l| self.held(after, l));
+        let in_todo = |l: &(&Task, &Task)| l.0.source() == Source::Todo;
+        match rules {
+            // a loop the write's own `dep:` closes has no step but to leave
+            // it out
+            Rules::Apply => links.map_while(|l| l).find(in_todo),
+            Rules::Paste => links.flatten().find(in_todo),
+            // the step it refuses is dropped
+            Rules::Skip => None,
+        }
+    }
+
+    /// The step that opens a loop: its link cut, with each other that leads
+    /// its task back to itself.
+    fn way_out(&self, (from, to): (&Task, &Task), human: bool) -> Hint {
+        let mut on: Vec<TaskId> =
+            self.snap.blockers_back(from.task_id()).collect();
+        if !on.contains(&to.task_id()) {
+            on.push(to.task_id());
+        }
+        let on = on.into_iter().filter_map(|t| self.snap.task(t));
+        let name = self.snap.name(from, from.handle());
+        undep_step(&self.snap, (from, name), on, human)
     }
 
     /// The task `task` of the list the write leaves as a refusal names it
@@ -329,50 +224,90 @@ impl Tx {
     }
 }
 
-/// A loop without its first task again at its end, read from its least
-/// task: equal, and hashed alike, for each of its rotations. A shortest
-/// loop passes each task once, so two loops over the same links are equal.
-struct Ring<'a>(&'a [TaskId], &'a [TaskId]);
-
-impl<'a> Ring<'a> {
-    fn of(path: &'a [TaskId]) -> Self {
-        let ring = path.split_last().map_or(path, |(_, ring)| ring);
-        let least = ring.iter().enumerate().min_by_key(|&(_, t)| t);
-        let (back, front) = ring.split_at(least.map_or(0, |(at, _)| at));
-        Ring(front, back)
+/// Whether an id is one of `ids`: many are sorted in place, so that nothing
+/// is held beside them.
+fn among(mut ids: Vec<&[u8]>) -> impl Fn(&[u8]) -> bool + '_ {
+    let many = ids.len() > FEW;
+    if many {
+        ids.sort_unstable();
     }
-
-    fn tasks(&self) -> impl Iterator<Item = &TaskId> {
-        self.0.iter().chain(self.1)
+    move |id| {
+        if many {
+            ids.binary_search(&id).is_ok()
+        } else {
+            scan(ids.iter().copied(), id)
+        }
     }
 }
 
-impl PartialEq for Ring<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        self.tasks().eq(other.tasks())
+/// The loops of the list `after` a write leaves, asked about row by row.
+struct Look<'a> {
+    tx: &'a Tx,
+    after: &'a Snapshot,
+    loops: Loops<'a>,
+}
+
+impl Look<'_> {
+    /// The loop the write is refused for by `row`, which is the task `now`.
+    fn row(&self, row: &Row, now: Option<&Task>) -> Option<Vec<TaskId>> {
+        let (tx, after) = (self.tx, self.after);
+        let read = row.was().and_then(|t| tx.snap.task(t));
+        let had = read.and_then(|t| tx.snap.id_text(t));
+        let named = now.and_then(|t| after.id_text(t)) != had;
+        let own = now.and_then(|t| self.own((row, read), t, named));
+        own.or_else(|| {
+            read.filter(|t| (named || row.moved) && t.shares_id())?;
+            // the twin its id names now
+            let twin = after.first_with(had?)?;
+            tx.led(twin).is_none().then(|| self.any(twin))?
+        })
     }
-}
 
-impl Eq for Ring<'_> {}
-
-impl Hash for Ring<'_> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.tasks().for_each(|t| t.hash(state));
+    /// The shortest loop `task` is on, through tasks open or done.
+    fn any(&self, task: &Task) -> Option<Vec<TaskId>> {
+        let waits = self.after.waits(task);
+        if waits.is_empty() {
+            return None;
+        }
+        self.loops.through(task.task_id(), waits.iter().copied())
     }
-}
 
-/// Whether the id of the task `p` of `after` is one `named` accepts.
-fn id_named(
-    after: &Snapshot,
-    p: TaskId,
-    named: impl Fn(&[u8]) -> bool,
-) -> bool {
-    let id = after.task(p).and_then(|p| after.id_text(p));
-    id.is_some_and(named)
-}
-
-/// Whether `line` has a `dep:` on its own id.
-fn names_itself(line: &Line) -> bool {
-    let id = line.tokens().find(|t| t.is_tag(b"id"));
-    id.is_some_and(|id| line.deps().any(|dep| dep == id.value))
+    /// The loop the write leaves `task` on, which is `row` now and was
+    /// `read`, when the write is of it: any loop for an id (`named`) or a
+    /// `dep:` the action itself gave it, else one of open tasks, which the
+    /// list shows. One a rule wrote counts when it was on none before.
+    fn own(
+        &self,
+        (row, read): (&Row, Option<&Task>),
+        task: &Task,
+        named: bool,
+    ) -> Option<Vec<TaskId>> {
+        let (tx, after) = (self.tx, self.after);
+        if after.waits(task).is_empty() {
+            return None;
+        }
+        if row.path < Path::Action {
+            let found = self.any(task);
+            let was = |_: &_| tx.led(task).is_some_and(|t| tx.was_on_loop(t));
+            return found.filter(|path| !was(path));
+        }
+        // a text put back as it was read is no write
+        if read.is_some_and(|t| *tx.snap.line(t).raw() == *row.raw) {
+            return None;
+        }
+        if named || task.cycle() {
+            return self.any(task);
+        }
+        let added = tx.new_deps(row, after.line(task));
+        if added.is_empty() {
+            return None;
+        }
+        let added = among(added);
+        let gained = |&p: &TaskId| {
+            let id = after.task(p).and_then(|p| after.id_text(p));
+            id.is_some_and(&added)
+        };
+        let new = after.waits(task).iter().copied().filter(gained);
+        self.loops.through(task.task_id(), new)
+    }
 }

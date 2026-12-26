@@ -20,6 +20,9 @@ use crate::{
 /// Where the text of a staged line comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Path {
+    /// The line read, or what a rule made of it: a `dep:` that follows its
+    /// id or is cut with it, an id lsty renews.
+    Rule,
     /// One of lsty's own actions; its text is not checked for stamps.
     Action,
     /// Stamps a person typed as stamps (`prepend`, `replace`): each may
@@ -121,7 +124,7 @@ impl Row {
             orig: line.shared(),
             raw: line.shared(),
             eol: line.eol,
-            path: Path::Action,
+            path: Path::Rule,
             anchor: None,
             handle: None,
             id_typed: false,
@@ -181,7 +184,7 @@ impl Row {
     /// removed, blank or not on the text path (its text is as read until
     /// something sets it).
     pub(super) fn edited_line(&self) -> Option<Arc<Line>> {
-        let unedited = self.path == Path::Action
+        let unedited = self.path <= Path::Action
             || self.removed
             || Line::is_blank_text(&self.raw);
         (!unedited).then(|| self.line())
@@ -754,7 +757,7 @@ impl StagedFile {
         as_read || self.reopen.is_some_and(|r| self.order.last() == Some(&r))
     }
 
-    fn build(&self) -> Vec<u8> {
+    pub(super) fn build(&self) -> Vec<u8> {
         let mut out = if self.bom { BOM.to_vec() } else { Vec::new() };
         let keeps_open_end = self.keeps_open_end();
         for (at, &i) in self.order.iter().enumerate() {

@@ -99,6 +99,47 @@ pub(crate) enum StagedRow {
     Added(Box<Arc<[u8]>>),
 }
 
+/// Some names of a clause, and what their order says.
+enum Names<'a> {
+    /// A name alone, or one of a call, in the order the person typed.
+    One(&'a mut Name),
+    /// Tasks in no order of their own.
+    Set(&'a mut [Name]),
+    /// The same, each with its words.
+    Blockers(&'a mut [super::Blocker]),
+    /// Each waits for the next.
+    Path(&'a mut [Name]),
+}
+
+/// Puts `set` in the order of its rows: those with none after them, in
+/// the order they had.
+fn in_rows<T>(set: &mut [T], name: impl Fn(&T) -> &Name) {
+    let row = |t: &T| match name(t).shown {
+        Some(Shown::Row(row)) => u32::try_from(row).unwrap_or(u32::MAX),
+        _ => u32::MAX,
+    };
+    if set.is_sorted_by_key(row) {
+        return;
+    }
+    // A row and the index of its task in one number, which sorts in fewer
+    // steps than a pair of them.
+    let of = |(i, t): (u64, &T)| (u64::from(row(t)) << 32) | i;
+    let mut order: Vec<u64> = (0..).zip(&*set).map(of).collect();
+    order.sort_unstable();
+    let index = |packed: u64| {
+        usize::try_from(packed & u64::from(u32::MAX)).unwrap_or(usize::MAX)
+    };
+    for to in 0..order.len() {
+        // A task from before `to` went where its own place was filled from.
+        let mut from = order[to];
+        while index(from) < to {
+            from = order[index(from)];
+        }
+        order[to] = from;
+        set.swap(to, index(from));
+    }
+}
+
 impl Name {
     /// Writes how the command line names the task.
     pub fn cli(&self, out: &mut Vec<u8>) {
@@ -274,6 +315,10 @@ pub(crate) enum Part<'a> {
     Text(Cow<'a, [u8]>),
     /// A task.
     Name(&'a Name),
+    /// Tasks, set apart by commas.
+    Names(&'a [Name]),
+    /// The same, each with its words.
+    Blockers(&'a [super::Blocker]),
     /// How a command a message names starts: the program, then the
     /// options of the call that choose its list and its actor.
     Lsty,
@@ -322,9 +367,31 @@ impl Part<'_> {
         match self {
             Self::Text(text) => append(out, text),
             Self::Name(n) => n.say(out, name, selected)?,
+            Self::Names(names) => {
+                for (i, n) in names.iter().enumerate() {
+                    apart(out, i);
+                    n.say(out, name, selected)?;
+                }
+            }
+            Self::Blockers(names) => {
+                for (i, super::Blocker(n, text)) in names.iter().enumerate() {
+                    apart(out, i);
+                    n.say(out, name, selected)?;
+                    out.extend_from_slice(b" (");
+                    out.extend_from_slice(text.as_ref());
+                    out.push(b')');
+                }
+            }
             Self::Lsty => append(out, (**lsty).borrow().bytes().into()),
         }
         Some(())
+    }
+}
+
+/// Sets the `i`th of some tasks apart from the one before it.
+fn apart(out: &mut Vec<u8>, i: usize) {
+    if i > 0 {
+        out.extend_from_slice(b", ");
     }
 }
 
@@ -360,6 +427,26 @@ impl Msg {
     /// Gives each name to `each`, in the order the message says them.
     pub fn each_name<'a>(&'a mut self, each: &mut impl FnMut(&'a mut Name)) {
         self.0.iter_mut().for_each(|clause| clause.each_name(each));
+    }
+
+    /// Names each task by `name`, for a list on screen, and puts each list
+    /// of tasks in the order of its rows, those no row shows after them.
+    pub fn show(&mut self, mut name: impl FnMut(&mut Name)) {
+        let mut each = |part: Names<'_>| match part {
+            Names::One(one) => name(one),
+            Names::Path(path) => path.iter_mut().for_each(&mut name),
+            Names::Set(set) => {
+                set.iter_mut().for_each(&mut name);
+                in_rows(set, |n| n);
+            }
+            Names::Blockers(set) => {
+                for b in &mut *set {
+                    name(&mut b.0);
+                }
+                in_rows(set, |b| &b.0);
+            }
+        };
+        self.0.iter_mut().for_each(|c| c.each_part(&mut each));
     }
 
     /// The first task the message names.
@@ -573,31 +660,48 @@ impl Clause {
 
     /// Gives each name of the clause to `each`, in the order it says them.
     fn each_name<'a>(&'a mut self, each: &mut impl FnMut(&'a mut Name)) {
+        self.each_part(&mut |part| match part {
+            Names::One(name) => each(name),
+            Names::Set(names) | Names::Path(names) => {
+                names.iter_mut().for_each(&mut *each);
+            }
+            Names::Blockers(set) => {
+                for b in set {
+                    each(&mut b.0);
+                }
+            }
+        });
+    }
+
+    /// Gives the names of the clause to `each`, in the order it says them,
+    /// each list of them whole.
+    fn each_part<'a>(&'a mut self, each: &mut impl FnMut(Names<'a>)) {
         match self {
             Self::Of(name, of) => {
-                each(name);
-                of.each_name(each);
+                each(Names::One(name));
+                of.each_part(each);
             }
             Self::Moved { first, second, .. } => {
-                each(first);
-                second.iter_mut().for_each(each);
+                each(Names::One(first));
+                second.iter_mut().map(Names::One).for_each(each);
             }
-            Self::Archived(_, name) => name.iter_mut().for_each(each),
+            Self::Archived(_, name) => {
+                name.iter_mut().map(Names::One).for_each(each);
+            }
             Self::IdTaken(_, name)
             | Self::Mismatch(name, ..)
-            | Self::FinishedMove(name, _) => each(name),
+            | Self::FinishedMove(name, _) => each(Names::One(name)),
             Self::Relinked(names)
             | Self::ChangedSince(names)
             | Self::Unblocked(names)
             | Self::Followed(names, _)
-            | Self::Looped(names)
-            | Self::Cycle(names)
-            | Self::Twins(_, _, names) => names.iter_mut().for_each(each),
+            | Self::Twins(_, _, names) => each(Names::Set(names)),
+            Self::Cycle(names, _) => each(Names::Path(names)),
             Self::Blocked(name, blockers, _) => {
-                each(name);
-                blockers.iter_mut().map(|b| &mut b.0).for_each(each);
+                each(Names::One(name));
+                each(Names::Blockers(blockers));
             }
-            Self::Hint(hint) | Self::Tail(hint) => hint.each_name(each),
+            Self::Hint(hint) | Self::Tail(hint) => hint.each_part(each),
             Self::IdInBoth(..)
             | Self::IdOnLinesOf(..)
             | Self::IdLeftIn(..)
@@ -621,15 +725,17 @@ impl Clause {
 }
 
 impl Of {
-    fn each_name<'a>(&'a mut self, each: &mut impl FnMut(&'a mut Name)) {
+    fn each_part<'a>(&'a mut self, each: &mut impl FnMut(Names<'a>)) {
         match self {
             Self::Waits(_, names) | Self::Stopped(names, _) => {
-                names.iter_mut().for_each(each);
+                each(Names::Set(names));
             }
             Self::BlockedBy(blockers, _) => {
-                blockers.iter_mut().map(|b| &mut b.0).for_each(each);
+                each(Names::Blockers(blockers));
             }
-            Self::Reopened(at, _) => at.iter_mut().for_each(each),
+            Self::Reopened(at, _) => {
+                at.iter_mut().map(Names::One).for_each(each);
+            }
             Self::Fixed(_)
             | Self::Started(_)
             | Self::StartedBy(..)
@@ -663,22 +769,24 @@ impl Of {
 }
 
 impl Hint {
-    fn each_name<'a>(&'a mut self, each: &mut impl FnMut(&'a mut Name)) {
+    fn each_part<'a>(&'a mut self, each: &mut impl FnMut(Names<'a>)) {
         match self {
             Self::Run(call) | Self::StartFirst(call) => {
-                call.names_mut().iter_mut().for_each(each);
+                each(Names::Path(call.names_mut()));
             }
-            Self::NowOn(_, names) => names.iter_mut().for_each(each),
+            Self::NowOn(_, names) => each(Names::Set(names)),
             Self::Undep(task, on) => {
-                each(task);
-                on.iter_mut().for_each(each);
+                each(Names::One(task));
+                each(Names::Set(on));
             }
-            Self::Blocked(or) | Self::OwnBlocked(or) => {
+            Self::Blocked(or) => {
                 if let Some(or) = or.as_deref_mut() {
-                    or.each_name(each);
+                    or.each_part(each);
                 }
             }
-            Self::NewId(name, _) | Self::RenewId(name, _) => each(name),
+            Self::NewId(name, _) | Self::RenewId(name, _) => {
+                each(Names::One(name));
+            }
             Self::ById(_)
             | Self::PriorityFirst(_)
             | Self::Usage(_)

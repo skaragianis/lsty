@@ -2,20 +2,32 @@ size 100 8
 start
 keys x
 frame a-frame
+keys gg2x
+frame next-below
 -- config.toml --
 show_sidebar = false
 show_detail = false
 auto_archive = true
 -- todo.txt --
 A
-B
+B due:2026-09-29 rec:1d
 C
+D
 -- a-frame --
 ┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
 │  1 ✓ A                                                                                  filtered │
-│  2   B                                                                                           │
+│  2 ↻ B rec:1d                                                                           today    │
 │  1   C                                                                                           │
-│                                                                                                  │
+│  2   D                                                                                           │
 │                                                                                                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
- N  sort(manual)  1 done: A; archived to done.txt; hides at the next key or in 2 seconds       2|3
+ N  sort(manual)  1 done: A; archived to done.txt; hides at the next key or in 2 seconds       2|4
+-- next-below --
+┌[1]─"~/todo.txt"──────────────────────────────────────────────────────────────────────────────────┐
+│  3 ✓ B rec:1d                                                                     filtered       │
+│  2 ✓ C                                                                            filtered       │
+│  1 ↻ B rec:1d                                                                     tomorrow  t001 │
+│  4   D                                                                                           │
+│                                                                                                  │
+└──────────────────────────────────────────────────────────────────────────────────────────────────┘
+ N  sort(manual)  1 done: B; archived to done.txt; 3 next: B (due 2026-09-30); 2 done: C; archived t

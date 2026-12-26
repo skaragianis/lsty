@@ -5,8 +5,9 @@
 //! action is aimed from, and covers both files: one line that changed,
 //! moved or went refuses the whole undo, and nothing is written. A line
 //! that was taken away is put back whatever became of its neighbours. The
-//! rule layer does not run, since an undo restores what was there; the
-//! ids it puts back are checked against those another writer gave out.
+//! rule layer does not run, since an undo restores what was there, but for
+//! the check of loops; the ids it puts back are checked against those another
+//! writer gave out.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -26,7 +27,7 @@ use super::{
 use crate::{
     errs::{Clause, Code, Error, Fixed, Msg, Nr, Result, Source, Way},
     lineid,
-    list::Snapshot,
+    list::{Snapshot, TaskId},
     todotxt::{Line, raw_id, share},
 };
 
@@ -55,22 +56,37 @@ pub fn redo(env: &Env<'_>, rec: &UndoRecord) -> Result<Outcome> {
 pub fn lands(rec: &UndoRecord, snap: &Snapshot) -> bool {
     rec.files.iter().all(|f| {
         let now = &snap.file(f.source).lines;
-        !f.stale(now, kept_in(f.post(), now).map(|k| k.lines).as_deref())
+        let kept = kept_in(f.post(), now).map(|k| k.lines);
+        !rec.stale(f, now, kept.as_deref())
     })
+}
+
+impl UndoRecord {
+    /// Whether `file`, one of its files, no longer stands in `now` as
+    /// [`FileRecord::stale`] asks. A write that stopped may have been given
+    /// up, so it stands only where every line is as it was to leave it.
+    fn stale(
+        &self,
+        file: &FileRecord,
+        now: &[Line],
+        kept: Option<&[Option<usize>]>,
+    ) -> bool {
+        (self.unwritten.is_some() && kept.is_some()) || file.stale(now, kept)
+    }
 }
 
 impl FileRecord {
     /// Where each line of `pre` is in `post`, or `None`. The lines the
     /// operation staged are followed by number; the others by a diff.
     #[must_use]
-    pub fn pre_to_post(&self) -> Vec<Option<usize>> {
-        let mut map = self.diff_pre_to_post();
+    pub fn pre_to_post(&self) -> Vec<Option<Nr>> {
+        let mut map = self.diff_pre_to_post().to_vec();
         for change in &self.changes {
             let Some(before) = change.nr_before else {
                 continue;
             };
             if let Some(slot) = map.get_mut(before.index()) {
-                *slot = change.nr_after.map(Nr::index);
+                *slot = change.nr_after;
             }
         }
         map
@@ -120,6 +136,15 @@ impl FileRecord {
     }
 }
 
+/// The refusal `e` of an undo or a redo: one for a loop says which.
+fn told_as(e: Error, way: Way) -> Error {
+    if e.code() == Code::Cycle {
+        e.led_by(Clause::Way(way, false))
+    } else {
+        e
+    }
+}
+
 fn apply(env: &Env<'_>, rec: &UndoRecord, way: Way) -> Result<Outcome> {
     let refused = || {
         let said = Msg::from(Clause::Way(way, false))
@@ -127,13 +152,17 @@ fn apply(env: &Env<'_>, rec: &UndoRecord, way: Way) -> Result<Outcome> {
         Error::new(Code::ExpectMismatch, said)
     };
     let out = run_with(env, &rec.action, true, Rules::Skip, |tx| {
-        let plans: Vec<Plan<'_>> =
+        let mut plans: Vec<Plan<'_>> =
             rec.files.iter().map(|f| Plan::new(tx, f)).collect();
         if plans.iter().any(|p| {
-            p.rec
-                .stale(&tx.snap.file(p.rec.source).lines, p.kept.as_deref())
+            let now = &tx.snap.file(p.rec.source).lines;
+            rec.stale(p.rec, now, p.kept.as_deref())
         }) {
             return Err(refused());
+        }
+        let mut changes = rec.files.iter().flat_map(|f| &f.changes);
+        if changes.any(|c| c.from.is_some()) {
+            moved_from(tx, &mut plans);
         }
         let mut own = Vec::new();
         for plan in &plans {
@@ -147,13 +176,19 @@ fn apply(env: &Env<'_>, rec: &UndoRecord, way: Way) -> Result<Outcome> {
                 rows.into_iter().map(|index| LineRef { source, index }),
             );
         }
+        for at in &own {
+            if let Some(row) = tx.file_mut(at.source).row_named(at.index) {
+                row.path = Path::Action;
+            }
+        }
         tx.own = Some(own);
-        tx.dest = Some(returned_to(tx));
+        tx.dest = Some(rec.undone_first());
         if let Some(id) = tx.retaken(&plans) {
             return Err(refused().with_hint(tx.held_by(&id)));
         }
         Ok(())
-    })?;
+    })
+    .map_err(|e| told_as(e, way))?;
     // A line the record wrote stands, but one it moved or blanked went:
     // putting it back changes nothing, which is no undo.
     if !out.no_op() {
@@ -263,21 +298,35 @@ fn before<'p>(plans: &'p [Plan<'_>], source: Source) -> Option<&'p [Bytes]> {
     })
 }
 
+/// Gives each plan the tasks the lines a move took from its file are now:
+/// the line it puts back is that task as the undo or redo reads it.
+#[cold]
+#[inline(never)]
+fn moved_from(tx: &Tx, plans: &mut [Plan<'_>]) {
+    let mut given = Vec::new();
+    for plan in &*plans {
+        let file = tx.file(plan.rec.source);
+        for change in &plan.rec.changes {
+            let Some(from) = change.from else {
+                continue;
+            };
+            let row = plan.row_index(change).and_then(|i| file.rows().get(i));
+            if let Some(task) = row.and_then(|r| r.task) {
+                let other = plan.rec.source.pick(Source::Done, Source::Todo);
+                given.push((other, from.index(), task));
+            }
+        }
+    }
+    for plan in plans {
+        let source = plan.rec.source;
+        let mine = given.iter().filter(|g| g.0 == source);
+        plan.from = mine.map(|&(_, line, task)| (line, task)).collect();
+        plan.from.sort_unstable_by_key(|&(line, _)| line);
+    }
+}
+
 /// A line's bytes, shared with the list it was read in.
 type Bytes = Arc<[u8]>;
-
-/// The file that lines were put back into: the first with a line that
-/// was empty and is not any more. The todo file when there is none.
-fn returned_to(tx: &Tx) -> Source {
-    [Source::Todo, Source::Done]
-        .into_iter()
-        .find(|&source| {
-            tx.file(source).rows().iter().any(|row| {
-                row.orig.is_empty() && !row.raw.is_empty() && !row.removed
-            })
-        })
-        .unwrap_or(Source::Todo)
-}
 
 /// The revert of one file of a record.
 struct Plan<'a> {
@@ -288,8 +337,11 @@ struct Plan<'a> {
     /// For each line the record wrote, its row now for an action aimed at
     /// it. `None` when the file is as the record left it.
     kept: Option<Vec<Option<usize>>>,
-    /// For a row, the line of the record's `pre` it is.
+    /// For each row, the line of the record's `pre` it is.
     pre_of: Vec<Option<usize>>,
+    /// The lines of `pre` a move took to the other file, sorted, each with
+    /// the task the line it became is now ([`moved_from`]).
+    from: Vec<(usize, TaskId)>,
 }
 
 impl<'a> Plan<'a> {
@@ -303,9 +355,9 @@ impl<'a> Plan<'a> {
         };
         let mut pre_of = vec![None; now.len()];
         for (pre, post) in rec.pre_to_post().into_iter().enumerate() {
-            let row = post.and_then(|p| at.get(p).copied().flatten());
-            if let Some(of) = row.and_then(|row| pre_of.get_mut(row)) {
-                *of = Some(pre);
+            let row = post.and_then(|p| at.get(p.index()).copied().flatten());
+            if let Some(slot) = row.and_then(|r| pre_of.get_mut(r)) {
+                *slot = Some(pre);
             }
         }
         Self {
@@ -313,6 +365,7 @@ impl<'a> Plan<'a> {
             at,
             kept,
             pre_of,
+            from: Vec::new(),
         }
     }
 
@@ -351,6 +404,9 @@ impl<'a> Plan<'a> {
         let (mut back, mut own) = (Vec::new(), Vec::new());
         for change in &self.rec.changes {
             let row = self.revert_change(file, change, &mut back);
+            if let Some(row) = row.filter(|_| !self.from.is_empty()) {
+                self.give_origin(file, change, row);
+            }
             own.extend(row.filter(|_| change.own));
             // a line the step wrote with its own bytes is written so again
             over.extend(row.filter(|_| change.over));
@@ -371,6 +427,9 @@ impl<'a> Plan<'a> {
             };
             let text = share(&change.before);
             let row = file.push_row(Row::added(text, Path::Action, None));
+            if !self.from.is_empty() {
+                self.give_origin(file, change, row);
+            }
             places.put(row, line);
             own.extend(change.own.then_some(row));
         }
@@ -385,6 +444,20 @@ impl<'a> Plan<'a> {
             file.end_open_after(row);
         }
         own
+    }
+
+    /// Makes `row`, which `change` put back, the task a move made of its
+    /// line, when one did: so the id and each `dep:` it was read with are
+    /// not new.
+    #[cold]
+    #[inline(never)]
+    fn give_origin(&self, file: &mut StagedFile, change: &Change, row: usize) {
+        let line = change.nr_before.map(Nr::index);
+        let at = |line| self.from.binary_search_by_key(&line, |&(l, _)| l);
+        let task = line.and_then(|line| at(line).ok()).map(|i| self.from[i].1);
+        if let Some((row, task)) = file.row_named(row).zip(task) {
+            row.origin = Some(task);
+        }
     }
 
     /// Takes the lines the operation added off the end of the done file
@@ -470,7 +543,9 @@ impl Places {
     fn new(order: &[usize], pre_of: &[Option<usize>]) -> Self {
         let known = order
             .iter()
-            .filter_map(|&row| Some(((*pre_of.get(row)?)?, row)))
+            .filter_map(|&row| {
+                Some((pre_of.get(row).copied().flatten()?, row))
+            })
             .collect();
         Self {
             known,

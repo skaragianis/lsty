@@ -1,8 +1,11 @@
 //! What `start`, `stop`, `do` and `reopen` share: their flags, the blocked
 //! check and the edits of a line's claim and priority tokens.
 
+use std::iter;
+
 use super::{
     env::{Actor, Env, Toggle},
+    result::renewal,
     rules::blocked_error,
     staged::Path,
     tokens::is_claim_tag,
@@ -51,12 +54,12 @@ pub(super) fn hollowed(old: &Line, new: &Line, path: Path) -> bool {
         return false;
     }
     let floor = match path {
-        Path::Action
+        Path::Rule | Path::Action
             if blank(has, new) || old.description() == new.description() =>
         {
             Holds::Nothing
         }
-        Path::Action | Path::Text => old.holds(),
+        Path::Rule | Path::Action | Path::Text => old.holds(),
         Path::Head | Path::Line => match old.holds() {
             held if blank(held, old) => Holds::Text,
             held => held,
@@ -98,17 +101,52 @@ pub(super) fn refuse_blocked<H: Into<Msg>>(
 
 /// For the task `id`, named `task`, on a cycle, where nothing it waits
 /// for can be finished first: to take off its `dep:` on each
-/// prerequisite that leads back, named `by_actor`. `None` off a cycle.
+/// prerequisite that leads back ([`undep_step`]). `None` off a cycle.
 pub(super) fn undep_hint(
     snap: &Snapshot,
     id: TaskId,
     task: Name,
     human: bool,
 ) -> Option<Hint> {
+    let from = snap.task(id).filter(|t| t.cycle())?;
     let backs = snap.blockers_back(id).filter_map(|b| snap.task(b));
-    let backs: Vec<Name> = backs.map(by_actor(snap, human)).collect();
-    (!backs.is_empty()).then_some(Hint::Undep(task, backs))
+    Some(undep_step(snap, (from, task), backs, human))
 }
+
+/// To take the `dep:` on each of `on` off the task `from`, named `typed`.
+/// An agent names tasks by id alone, and an `undep` on a task whose id is
+/// on another line too is refused: the step is first to give the one it
+/// cannot name an id that finds it. `from` among `on` has the id of `typed`,
+/// which this write may give it.
+pub(super) fn undep_step<'a>(
+    snap: &'a Snapshot,
+    (from, typed): (&'a Task, Name),
+    on: impl Iterator<Item = &'a Task>,
+    human: bool,
+) -> Hint {
+    let given = typed.id.clone();
+    let on = on.map(|t| {
+        let mut name = snap.name(t, t.handle());
+        if t == from {
+            name.id.clone_from(&given);
+        }
+        (t, name, t.found())
+    });
+    let mut names = Vec::new();
+    for (task, name, runs) in iter::once((from, typed, true)).chain(on) {
+        names.push(match name.id.clone().or_else(|| snap.found_id(task)) {
+            _ if human && runs => name,
+            Some(id) => {
+                let typed = format!("id:{id}");
+                name.typed(typed)
+            }
+            None => return renewal(snap, task, name),
+        });
+    }
+    let from = names.remove(0);
+    Hint::Undep(from, names)
+}
+
 /// That `task`, named `name`, is blocked as `snap` has it, with each
 /// blocker named by `blocker`.
 pub(super) fn blocked_said(

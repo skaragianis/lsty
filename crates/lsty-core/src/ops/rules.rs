@@ -352,15 +352,9 @@ impl Tx {
         let human = env.actor.is_human();
         let name = |b: &Task| self.name_read(&after, b, human).0;
         let said = blocked_said(&after, task, self.name(id), &name);
-        // Nothing on a cycle can be finished first.
-        let hint: Msg = if task.cycle() {
-            Words::Unstarted.into()
-        } else {
-            Hint::Blocked(None).into()
-        };
         let err =
             blocked_error(&after, task, said, &|b| self.ref_read(&after, b));
-        Err(err.with_hint(hint))
+        Err(err.with_hint(Hint::Blocked(None)))
     }
 }
 

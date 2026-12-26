@@ -203,7 +203,7 @@ fn renew_id(tx: &mut Tx, task: TaskId, was: &[u8], id: &NewId) -> Result<Msg> {
     let at = first_of_key(&line, b"id").ok_or_else(gone)?;
     let token = format!("id:{}", id.id());
     let new = line.replace_token(at, token.as_bytes()).ok_or_else(gone)?;
-    tx.set_line_filed(task, new, Path::Action);
+    tx.set_line_filed(task, new, Path::Rule);
     let line = Name {
         id: None,
         staged: Staged::No,

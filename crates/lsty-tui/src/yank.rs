@@ -3,7 +3,7 @@
 //! take them from it.
 
 use std::{
-    cell::OnceCell,
+    cell::{LazyCell, OnceCell},
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
 };
 
@@ -13,30 +13,70 @@ use lsty_core::{
     list::{Snapshot, Task, TaskId},
     ops::{
         self, Change, ChangeKind, Landing, PasteLine, Place, Relink, Seen,
-        Stand,
+        Stand, UndoRecord,
     },
-    todotxt::{Line, trim},
+    todotxt::{Kind, Line, is_structural, trim},
 };
 
 use crate::{
     hints::dim,
     history::{Again, StepId, Way},
-    insert::first_touched,
     messages::{Tone, notice},
     model::Model,
     msg::Cmd,
     press::decide,
-    track::{Moves, Remap, Stepped, walked},
+    track::{Moves, Remap, Stepped, Wrote, same, walked},
 };
 
 /// A line of the last yank.
 #[derive(Clone, Debug)]
 struct YankLine {
-    raw: Vec<u8>,
+    raw: Box<[u8]>,
     /// The todo lines that were exactly this one in the reading it was
     /// yanked from, itself included; 0 for a line of the done file
     /// ([`PasteLine::Own`]).
     had: usize,
+    /// A dropped step held it, and no paste took it since.
+    lost: bool,
+}
+
+/// Up to this many texts are compared one by one: most differ in length, and
+/// a hash of each line then costs more.
+pub(crate) const FEW: usize = 48;
+
+/// Texts that differ, each with its place.
+#[derive(Default)]
+struct Texts<'a> {
+    all: Vec<&'a [u8]>,
+    /// The places by text, once they are more than [`FEW`].
+    hashed: HashMap<&'a [u8], usize>,
+}
+
+impl<'a> Texts<'a> {
+    fn place(&self, raw: &[u8]) -> Option<usize> {
+        if self.hashed.is_empty() {
+            self.all.iter().position(|text| *text == raw)
+        } else {
+            self.hashed.get(raw).copied()
+        }
+    }
+
+    /// The place of `raw`, which is put in unless it is there.
+    fn put(&mut self, raw: &'a [u8]) -> usize {
+        let next = self.all.len();
+        let at = if self.hashed.is_empty() {
+            self.place(raw).unwrap_or(next)
+        } else {
+            *self.hashed.entry(raw).or_insert(next)
+        };
+        if at == next {
+            self.all.push(raw);
+            if next == FEW {
+                self.hashed = self.all.iter().copied().zip(0..).collect();
+            }
+        }
+        at
+    }
 }
 
 /// What a paste gave a line it put in: links a cut had left off. The undo
@@ -229,10 +269,12 @@ impl Kept {
 
     /// Whether the step `step` cut it, took it or gave it back.
     fn by(&self, step: StepId) -> bool {
-        std::iter::once(&self.cut)
-            .chain(&self.paste)
-            .chain(&self.back)
-            .any(|turn| turn.step == step)
+        self.cut_or_took(step) || self.back.is_some_and(|b| b.step == step)
+    }
+
+    /// Whether the step `step` cut it or took it.
+    fn cut_or_took(&self, step: StepId) -> bool {
+        self.cut.step == step || self.paste.is_some_and(|p| p.step == step)
     }
 
     /// Turns what the step `step` did, at an undo or a redo of it.
@@ -424,7 +466,7 @@ fn took_out(change: &Change) -> bool {
 type Unlinked = HashMap<Vec<u8>, Vec<Relink>>;
 
 /// The last yank: the text put on the clipboard and its lines.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct Yank {
     text: Vec<u8>,
     lines: Vec<YankLine>,
@@ -456,8 +498,9 @@ impl Yank {
         }
         let lines = (tasks.iter().zip(&raws))
             .map(|(task, raw)| YankLine {
-                raw: raw.to_vec(),
+                raw: (*raw).into(),
                 had: counted(task).map_or(0, |raw| had[raw]),
+                lost: false,
             })
             .collect();
         Self {
@@ -467,11 +510,76 @@ impl Yank {
         }
     }
 
+    /// Takes in the lines that only `rec`, a step now dropped, still holds
+    /// ([`only_in`]). Tells whether there are any.
+    fn take_in(&mut self, rec: &UndoRecord, here: &HashSet<&[u8]>) -> bool {
+        let mut only = only_in(rec, here);
+        if only.is_empty() {
+            return false;
+        }
+        // the places of the fewer lines, and where each of the yank is there
+        let mut texts = Texts::default();
+        let yanked = self.lines.iter().map(|l| &l.raw[..]);
+        let places: Vec<_> = if only.len() < self.lines.len() {
+            for (_, raw) in &only {
+                texts.put(raw);
+            }
+            yanked.map(|raw| texts.place(raw)).collect()
+        } else {
+            yanked.map(|raw| Some(texts.put(raw))).collect()
+        };
+        // how many copies of each text the yank has, and whether `rec` lost it
+        let mut has = vec![(0_usize, false); texts.all.len()];
+        for at in places.iter().flatten() {
+            has[*at].0 += 1;
+        }
+        only.retain(|(_, raw)| {
+            let Some(at) = texts.place(raw) else {
+                return true;
+            };
+            let (n, lost) = &mut has[at];
+            *lost = true;
+            let lacks = *n == 0;
+            *n = n.saturating_sub(1);
+            lacks
+        });
+        for (line, at) in self.lines.iter_mut().zip(places) {
+            line.lost |= at.is_some_and(|at| has[at].1);
+        }
+        self.lines
+            .extend(only.into_iter().map(|(file, raw)| YankLine {
+                raw: raw.into(),
+                had: file.pick(1, 0),
+                lost: true,
+            }));
+        true
+    }
+
+    /// Lets go of the lines that are not lost, or that `here`, the list,
+    /// has again.
+    fn keep_lost(&mut self, here: &HashSet<&[u8]>) {
+        let keep = |l: &YankLine| l.lost && !here.contains(&l.raw[..]);
+        self.links.retain(|_, links| {
+            let (before, line) = self.lines.split_at(links.line);
+            links.line = before.iter().filter(|l| keep(l)).count();
+            keep(&line[0])
+        });
+        self.lines.retain(keep);
+    }
+
+    /// Lets go of the dependents the step `step` cut or took: they closed
+    /// the loop its undo or redo was refused for.
+    pub(crate) fn forget(&mut self, step: StepId) {
+        for links in self.links.values_mut() {
+            links.kept.retain(|kept| !kept.cut_or_took(step));
+        }
+    }
+
     /// The lines as lines to paste, with the dependents nothing took.
     fn to_paste(&self) -> Vec<PasteLine> {
         let mut lines: Vec<_> = (self.lines.iter())
             .map(|line| PasteLine::Own {
-                raw: line.raw.clone(),
+                raw: line.raw.to_vec(),
                 relink: Vec::new(),
                 had: line.had,
             })
@@ -579,6 +687,7 @@ impl Yank {
     /// dependents it was given, whether it wrote them or not. Gives what
     /// it gave each line.
     fn took(&mut self, changes: &[Change], paste: StepId) -> Vec<Given> {
+        self.lines.iter_mut().for_each(|line| line.lost = false);
         let mut went = self.went(changes);
         let mut all = Vec::new();
         for links in self.links.values_mut() {
@@ -635,32 +744,76 @@ impl Yank {
         went
     }
 
-    /// Follows the kept dependents to their lines in a new reading. What an
-    /// outside edit did not keep or surely take out is lost: not written
-    /// on any more.
-    fn follow(&mut self, moves: &Moves<'_>) {
-        let write = moves
-            .wrote
-            .map(|(record, step)| Write::new(todo_changes(record), step));
-        for kept in self.kept() {
-            if let Some(write) = &write {
-                kept.written(&moves.remap, write);
-            } else if let Some(landing) = &moves.landing {
-                kept.read(landing);
-            }
-        }
+    /// Follows them through an outside edit, which `landing` compares. What
+    /// it did not keep or surely take out is lost: not written on any more.
+    pub(crate) fn read(&mut self, landing: &Landing) {
+        self.kept().for_each(|kept| kept.read(landing));
+    }
+
+    /// Follows them through `write`, which `remap` follows.
+    fn written(&mut self, remap: &Remap, write: &Write<'_>) {
+        self.kept().for_each(|kept| kept.written(remap, write));
     }
 }
 
 /// The changes `record` made to the todo file.
-fn todo_changes(record: &ops::UndoRecord) -> &[Change] {
+fn todo_changes(record: &UndoRecord) -> &[Change] {
     let todo = record.files.iter().find(|f| f.source == Source::Todo);
     todo.map_or(&[], |f| &f.changes)
+}
+
+/// The lines that only `rec` holds: those its undo would have put back that
+/// `here`, the list, lacks, unless a line it itself wrote has their words;
+/// of a write that stopped and was given up, those the stop left in neither
+/// file.
+fn only_in<'a>(
+    rec: &'a UndoRecord,
+    here: &HashSet<&[u8]>,
+) -> Vec<(Source, &'a [u8])> {
+    let has_text = |(_, raw): &(Source, &[u8])| !trim(raw).is_empty();
+    let mut only: Vec<_> = if let Some(file) = rec.unwritten {
+        rec.lost(file).filter(has_text).collect()
+    } else {
+        // a cut wrote none: the words of its lines are then not read
+        let wrote = LazyCell::new(|| words_wrote(rec));
+        let had = rec.own().map(|(file, c)| (file, &c.before[..]));
+        had.filter(has_text)
+            .filter(|(_, raw)| {
+                wrote.is_empty() || !wrote.contains(&words_of(raw))
+            })
+            .collect()
+    };
+    only.retain(|(_, raw)| !here.contains(raw));
+    only
+}
+
+/// The words of each line `rec` itself wrote; a blank one has none.
+fn words_wrote(rec: &UndoRecord) -> HashSet<Vec<u8>> {
+    let wrote = rec.own().map(|(_, c)| &c.after[..]);
+    wrote
+        .filter(|raw| !trim(raw).is_empty())
+        .map(words_of)
+        .collect()
 }
 
 /// The id of the line `raw`, when it has one.
 fn id_of(raw: &[u8]) -> Option<Vec<u8>> {
     Line::parse(raw).tags().id.map(<[u8]>::to_vec)
+}
+
+/// The person's own text of the line `raw`, a space after each word: all but
+/// the tags that lsty writes or acts on. A `file:` is the person's.
+fn words_of(raw: &[u8]) -> Vec<u8> {
+    let line = Line::parse(raw);
+    let own = |key: &[u8]| {
+        key == b"file" || key != b"wontdo" && !is_structural(key, true)
+    };
+    let mut words = Vec::with_capacity(raw.len() + 1);
+    for t in line.tokens().filter(|t| t.kind != Kind::Tag || own(t.key)) {
+        words.extend_from_slice(t.text);
+        words.push(b' ');
+    }
+    words
 }
 
 /// Whether the line `raw` may wait for a task. Most writes touch no line
@@ -733,6 +886,42 @@ impl Model {
         self.copy_out(text)
     }
 
+    /// Yanks the lines only a step the input dropped still held, with those
+    /// of the last yank that an earlier drop put there and no paste took; or,
+    /// when the input `cut` the last yank, after all of its lines.
+    pub(crate) fn yank_dropped(&mut self, cut: bool) -> Vec<Cmd> {
+        let dropped = std::mem::take(&mut self.hist.dropped);
+        if dropped.is_empty() {
+            return Vec::new();
+        }
+        let files = [self.snap.todo(), self.snap.done()];
+        let here: HashSet<&[u8]> =
+            files.iter().flat_map(|f| &f.lines).map(Line::raw).collect();
+        let mut yank = self.clip.clone().unwrap_or_default();
+        let had = yank.lines.len();
+        let took = dropped.iter().filter(|s| yank.take_in(&s.rec, &here));
+        if took.count() == 0 {
+            return Vec::new();
+        }
+        let pastes = || self.paste_source().is_some_and(|p| p.used);
+        if yank.lines.len() == had && pastes() {
+            self.clip = Some(yank);
+            return Vec::new();
+        }
+        if !cut {
+            // what was just taken in is known to be gone
+            let new = yank.lines.split_off(had);
+            yank.keep_lost(&here);
+            yank.lines.extend(new);
+        }
+        let raws: Vec<_> = yank.lines.iter().map(|l| &l.raw[..]).collect();
+        let (text, n) = (raws.join(&b'\n'), raws.len());
+        yank.text.clone_from(&text);
+        self.clip = Some(yank);
+        self.note(Count::Yanked(n));
+        self.copy_out(text)
+    }
+
     /// Puts `text` on the clipboard: the terminal is asked to, and the
     /// programs that write it are run; a failure of those is noted.
     pub(crate) fn copy_out(&mut self, text: Vec<u8>) -> Vec<Cmd> {
@@ -743,7 +932,8 @@ impl Model {
         vec![Cmd::Copy(text)]
     }
 
-    /// `delete`: yanks the tasks it deletes, once the delete is written.
+    /// `delete`: yanks the tasks it deletes, once the delete is written, if
+    /// only in part, then the lines only a step it dropped still held.
     pub(crate) fn delete_tasks(&mut self, count: usize) -> Vec<Cmd> {
         if dim(decide(Action::Delete, self, &self.summary(count))) {
             self.act(Action::Delete, count);
@@ -753,7 +943,15 @@ impl Model {
         let text = yank.text.clone();
         let was = self.clip.replace(yank);
         if self.act(Action::Delete, count) {
-            return self.copy_out(text);
+            // What the copy says comes after why a delete stopped, and its
+            // hint.
+            self.show_read();
+            let cmds = self.yank_dropped(true);
+            return if cmds.is_empty() {
+                self.copy_out(text)
+            } else {
+                cmds
+            };
         }
         self.clip = was;
         Vec::new()
@@ -762,21 +960,47 @@ impl Model {
     /// Keeps, with the lines of the last yank that the write `step`
     /// blanked, the dependents that it unlinked; an undo or a redo turns
     /// what its step did to those kept.
-    pub(crate) fn keep_links(
-        &mut self,
-        record: &ops::UndoRecord,
-        step: Stepped,
-    ) {
+    pub(crate) fn keep_links(&mut self, wrote: &Wrote<'_>) {
         if let Some(yank) = &mut self.clip {
-            yank.keep(todo_changes(record), step, &self.hist.given);
+            let changes = todo_changes(wrote.record);
+            yank.keep(changes, wrote.step, &self.hist.given);
         }
     }
 
-    /// Follows the kept dependents to their lines in a new reading.
+    /// Follows the kept dependents to their lines in a new reading, unless
+    /// they stand there already.
     pub(crate) fn remap_clip(&mut self, moves: &Moves<'_>) {
-        if let Some(yank) = &mut self.clip {
-            yank.follow(moves);
+        let Some(yank) = self.clip.as_mut().filter(|_| !self.live.landed)
+        else {
+            return;
+        };
+        if let Some((record, step)) = moves.wrote {
+            let write = Write::new(todo_changes(record), step);
+            yank.written(&moves.remap, &write);
+        } else if let Some(landing) = &moves.landing {
+            yank.read(landing);
         }
+    }
+
+    /// Has the last yank follow the write `by`, which stopped and which a
+    /// reading not shown yet shows whole, when the todo file shown is the
+    /// one it wrote over; else that reading is an outside edit to it. Tells
+    /// which.
+    pub(crate) fn finish_links(&mut self, by: Stepped) -> bool {
+        let (Some(yank), Some(record)) =
+            (&mut self.clip, self.hist.record_of(by))
+        else {
+            return false;
+        };
+        let mut files = record.files.iter();
+        let todo = files.find(|f| f.source == Source::Todo);
+        let shown = &self.snap.todo().lines;
+        let Some(todo) = todo.filter(|f| same(shown, f.pre())) else {
+            return false;
+        };
+        yank.written(&Remap::written(record), &Write::new(&todo.changes, by));
+        yank.keep(&todo.changes, by, &self.hist.given);
+        true
     }
 
     /// `paste_below` and `paste_above`: puts the clipboard's lines next
@@ -793,7 +1017,7 @@ impl Model {
             Ok(done) => done,
             Err(e) => return self.fail(&e),
         };
-        let first = first_touched(&outcome);
+        let first = self.first_touched(&outcome);
         self.adopt_then((outcome, clock), false, |m, wrote| {
             if let (true, Some(yank), Some((record, step))) =
                 (source.used, &mut m.clip, wrote)

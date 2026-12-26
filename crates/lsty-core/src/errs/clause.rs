@@ -61,11 +61,9 @@ pub enum Clause {
     /// The dependents, all of one file, whose `dep:` followed the task it
     /// found to its new id.
     Followed(Vec<Name>, String),
-    /// A write brought in a loop of open tasks: its path, the first again
-    /// at the end.
-    Looped(Vec<Name>),
-    /// A `dep:` would close this path into a cycle.
-    Cycle(Vec<Name>),
+    /// The path, the first task again at the end, is a cycle; when `false`,
+    /// the write would close it into one.
+    Cycle(Vec<Name>, bool),
     /// The task is blocked by the blockers; `true` when on a cycle.
     Blocked(Name, Vec<Blocker>, bool),
     /// The task's text is not the expected one: the task, its text, the
@@ -172,8 +170,7 @@ impl Clause {
             Self::Of(_, of) => of.role(),
             Self::Archived(..)
             | Self::FinishedMove(..) => Role::Redone,
-            Self::Looped(_)
-            | Self::IdInBoth(..)
+            Self::IdInBoth(..)
             | Self::IdOnLinesOf(..)
             | Self::Pending(..)
             | Self::Stopped(..) => Role::Renewed,
@@ -182,7 +179,7 @@ impl Clause {
                 _,
                 Tasks::Passed(_) | Tasks::NotDone | Tasks::AlreadyArchived,
             ))
-            | Self::Cycle(_)
+            | Self::Cycle(..)
             | Self::Blocked(..)
             | Self::Mismatch(..)
             | Self::Twins(..)
@@ -589,6 +586,18 @@ pub enum Shown {
 }
 
 impl Shown {
+    /// Whether a command can name the task by it: a line of the todo file
+    /// is no reference, and words name none.
+    #[must_use]
+    pub const fn typed(&self) -> bool {
+        match self {
+            Self::Row(_) | Self::Done(_) | Self::Id(_) | Self::Typed(_) => {
+                true
+            }
+            Self::Line(_) | Self::Words(_) => false,
+        }
+    }
+
     /// The line `nr` of `source`, which no row shows.
     #[must_use]
     pub const fn unrowed(source: Source, nr: Nr) -> Self {
@@ -619,9 +628,6 @@ pub enum Hint {
     Undep(Name, Vec<Name>),
     /// Finish what the task waits for first, or the hint after.
     Blocked(Option<Box<Self>>),
-    /// The actor's own task is blocked: the hint on a cycle, or work on the
-    /// blocker; or stop the claim.
-    OwnBlocked(Option<Box<Self>>),
     /// Start the task first: the call that starts it.
     StartFirst(Call),
     /// Give the task, by its text, a new id: one of the lines it shares
@@ -813,6 +819,7 @@ pub enum Words {
     Help,
     HelpCommands,
     Ended,
+    OwnBlocked,
     Unstarted,
     Claimed,
     Takeover,
@@ -868,10 +875,8 @@ pub enum Screen {
     Opened(String),
     /// A setting was set, and saved to the path when it was.
     Set(String, Option<String>),
-    /// The twins of the task are not shown, or, when `true`, only another
-    /// twin is: the line acted on is not; the switch that shows it, or none
-    /// for `gc`.
-    Hidden(Option<Hidden>, bool),
+    /// Tasks a step would name are not shown, and the steps that show them.
+    Hidden(Show, Unseen),
     /// The key that gives the twin, so named, a new id.
     NewId(Shown),
     /// The key that gives the task, so named, a new id: its own finds
@@ -892,6 +897,54 @@ pub enum Screen {
     Filter(String),
     /// An option as `:set NAME?` shows it, as `:set` takes it back.
     Value(String),
+}
+
+/// The steps that show tasks no row shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Show {
+    esc: usize,
+    gc: bool,
+    switches: Vec<Hidden>,
+}
+
+impl Show {
+    /// `gc` when `gc` or when no switch is named, so there is always a
+    /// step; then each of `switches`, all after `esc` presses of `<Esc>`.
+    #[must_use]
+    pub const fn new(esc: usize, gc: bool, switches: Vec<Hidden>) -> Self {
+        let gc = gc || switches.is_empty();
+        Self { esc, gc, switches }
+    }
+
+    /// How many `<Esc>` come first: an open line and VISUAL take neither
+    /// `gc` nor a switch.
+    #[must_use]
+    pub const fn esc(&self) -> usize {
+        self.esc
+    }
+
+    /// Whether `gc` is a step.
+    #[must_use]
+    pub const fn gc(&self) -> bool {
+        self.gc
+    }
+
+    /// The switches to press.
+    #[must_use]
+    pub fn switches(&self) -> &[Hidden] {
+        &self.switches
+    }
+}
+
+/// What no row shows of a refusal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unseen {
+    /// Every twin of the task.
+    All,
+    /// The twin acted on, though another twin is shown.
+    Acted,
+    /// The task a command would name, and no id finds it.
+    Lone,
 }
 
 /// What failed on screen.

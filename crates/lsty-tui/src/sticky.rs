@@ -55,6 +55,12 @@ impl Sticky {
         self.held.insert(at, true);
     }
 
+    /// Lets go of the line at `at`.
+    pub(crate) fn let_go(&mut self, at: Place) {
+        self.origin.remove(&at);
+        self.held.remove(&at);
+    }
+
     /// Makes every line held one that an earlier input held.
     pub(crate) fn age(&mut self) {
         self.held.values_mut().for_each(|fresh| *fresh = false);
@@ -157,8 +163,7 @@ impl Model {
             })
             .collect();
         for at in &shown {
-            self.sticky.held.remove(at);
-            self.sticky.origin.remove(at);
+            self.sticky.let_go(*at);
         }
     }
 

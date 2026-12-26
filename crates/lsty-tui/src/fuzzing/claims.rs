@@ -5,7 +5,7 @@ use std::iter::{Peekable, repeat_n};
 
 use lsty_core::{
     clip::Pasteboard,
-    errs::{Id, Role, Shown, Source, TaskWords, lossy},
+    errs::{Id, Nr, Role, Shown, Source, TaskWords, lossy},
     keys::Action,
     lineid,
     links::link_in,
@@ -39,7 +39,7 @@ use crate::{
 
 mod refound;
 
-use refound::{blocking, found_after, refind, refound};
+use refound::{blocking, found_after, refind, refound, say};
 
 /// What a line holds of a claim, as the core reads it: whether it is done,
 /// has `started:`, and who its first `owner:` names, if anyone. A deleted
@@ -169,6 +169,33 @@ impl<'a> Claim<'a> {
         let yours = matches!(self.note, Note::Was) && after.yours();
         said && self.yours == yours
     }
+
+    /// Whether the note is true of the line of its task before the key and
+    /// after it; a task the key deleted holds no line after.
+    pub(super) fn held(
+        &self,
+        press: &Press<'_>,
+        (before, after): (&Files, &Files),
+    ) -> bool {
+        let held = |l| Held::at(before, l);
+        if self.gone {
+            let was = self.row.and_then(|n| press.was.get(&n));
+            let then = |&at| Held::at(press.listed, at);
+            return was.is_some_and(|at| {
+                self.true_of([&then(at), &Held::default()])
+            });
+        }
+        let later = self
+            .after
+            .map_or_else(Held::default, |at| Held::at(after, at));
+        let holds = |at| self.true_of([&held(at), &later]);
+        match self.before {
+            Some(at) => holds(at),
+            None => {
+                (self.sent.iter().flatten()).any(|h| self.true_of([h, &later]))
+            }
+        }
+    }
 }
 
 /// What a reopened task says of its claim, by the line after the write:
@@ -267,10 +294,12 @@ fn left_alone(press: &Press<'_>) {
 /// among the done lines (a line another writer moved is not where the list
 /// showed it): one the key archived among those of done.txt after the key,
 /// one more than before, a closed task a key refused among those before.
-/// One named by its words is a line of the clipboard (`board`): only a
-/// refused paste names a line it would have added so.
+/// One named by its words is the line of the field left open
+/// ([`Press::draft`]), else one of the clipboard (`board`): only a refused
+/// commit of a new task or a refused paste names a line it would have added.
 pub(super) fn echoes_held(press: &Press<'_>, now: &Rows, board: &Board) {
     let board = board.read().unwrap_or_default();
+    let added = press.draft.map_or(&board[..], |(_, l)| l.as_bytes());
     let (files, undo) = (press.files, press.aim == Some(Action::Undo));
     left_alone(press);
     for c in &press.said.clauses {
@@ -285,10 +314,9 @@ pub(super) fn echoes_held(press: &Press<'_>, now: &Rows, board: &Board) {
         };
         let held = match (&c.name, &c.kind) {
             (Some(Name::Words(words)), Kind::Echo(echo)) => {
-                let would = |l: &Line| *words == words_of(l);
-                let lines = board.split(|b| *b == b'\n').map(Line::parse);
+                let lines = added.split(|b| *b == b'\n').map(Line::parse);
                 let held = |l: Line| echo_held(echo, [&l, &l], false, false);
-                lines.filter(would).any(held)
+                lines.filter(|l| *words == words_of(l)).any(held)
             }
             // An undo or redo that takes a `dep:` off, on an id that finds no
             // single task, says the waiting line as it leaves it.
@@ -513,6 +541,21 @@ fn echo_held(
     }
 }
 
+/// How many of the lines `own` of the clipboard a paste moves ([`moves`]):
+/// of those a refused undo or redo put there, any that may be of either file.
+fn moved_by(
+    files: &Files,
+    own: Option<&[u8]>,
+    clip: &Clip,
+) -> std::ops::RangeInclusive<usize> {
+    if !clip.dropped {
+        let n = moves(files, own, &clip.had);
+        return n..=n;
+    }
+    let all = |n| vec![n; own.map_or(0, <[u8]>::len)];
+    moves(files, own, &all(0))..=moves(files, own, &all(usize::MAX))
+}
+
 /// Each count a message says is the number it counts. A yank counts the
 /// lines it put on the clipboard (`board`); a paste the lines it added, one
 /// a task; of those the lines of what the list last copied whose task the
@@ -539,8 +582,8 @@ pub(super) fn counts_held(press: &Press<'_>, board: &Board, clip: &Clip) {
                 let own = (!foreign).then_some(text.as_slice());
                 now == then + n
                     && (press.history()
-                        || (*joined, *moved)
-                            == (joins, moves(files[0], own, &clip.had)))
+                        || *joined == joins
+                            && moved_by(files[0], own, clip).contains(moved))
             }
             Count::Did(_)
             | Count::Changed(_)
@@ -625,9 +668,9 @@ fn tasks_held(press: &Press<'_>, files: [&Files; 2]) {
 #[derive(Default)]
 pub(super) struct Steps([Vec<Step>; 2], Option<Files>);
 
-/// What a step counted, the files it gives back, and whether no other
-/// writer changed them since.
-type Step = (Counted, Files, bool);
+/// What a step counted, the files it gives back and those it left, and
+/// whether no other writer changed them since.
+type Step = (Counted, [Files; 2], bool);
 
 /// A clause as an undo or a redo says it again: what it says past the
 /// tasks it names ([`Kind::key`]), the words of the task it names, if it
@@ -635,7 +678,9 @@ type Step = (Counted, Files, bool);
 /// given or taken for or a stop waits for, where it found that task alone,
 /// that a retold clause finds again ([`refind`]); and the line of the task
 /// (of a stop's note, the stopped line) in the files its key left, until
-/// [`refound()`] follows it or a retold note drops it.
+/// [`refound()`] follows it or a retold note drops it. The tasks it links
+/// are in the order of their lines, those of them no row shows apart too
+/// (`hidden`; not of a stop, which `waits_on` reads), in the order said.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Head {
     kind: Kind,
@@ -643,6 +688,7 @@ pub(super) struct Head {
     task: Option<Vec<u8>>,
     at: Option<Spot>,
     linked: Vec<Vec<u8>>,
+    hidden: Vec<Vec<u8>>,
 }
 
 /// What a message counts: what a key did by count, and each other count
@@ -722,8 +768,8 @@ impl Counted {
         let lines = usize::from(counted) * self.lines;
         let tasks = self.tasks + lines == step.tasks;
         let left = self.leaves(step);
-        let unnamed = |h: &&Head| !counted || h.task.is_none();
-        let found = |h: &&Head| found_after(h, files[1]);
+        let unnamed = |h: &Head| !counted || h.task.is_none();
+        let found = |h: &Head| found_after(h, files[1]);
         // the files the step's key left are those an undo of it finds and a
         // redo leaves, but for what another writer changed since
         let after = |(file, at): Spot| {
@@ -732,10 +778,10 @@ impl Counted {
             let at = (file, lineid::follow(&old, &new, at)?);
             if redo { Some(at) } else { press.forth(at) }
         };
-        let said = refound(&self.heads[0], press, Some);
-        let key = refound(&step.heads[0], press, after);
-        let key = key.iter().filter(found).filter(unnamed);
-        let said = said.iter().filter(unnamed).eq(key);
+        let said = refound(&self.heads[0], press, Some).into_iter();
+        let key = refound(&step.heads[0], press, after).into_iter();
+        let said =
+            say(said.filter(unnamed), key.filter(found).filter(unnamed));
         let notes = self.notes_retell(step, redo.then_some(lines), files[1]);
         self.wrote == step.wrote && tasks && left && said && notes
     }
@@ -780,7 +826,8 @@ impl Counted {
             blocking(&mut h, (&step.files, wrote));
             again(&h)
         };
-        told.into_iter().map(again).eq(key.map(open)) && wheres.len() <= lines
+        say(told.into_iter().map(again), key.map(open))
+            && wheres.len() <= lines
     }
 }
 
@@ -910,7 +957,12 @@ pub(super) fn heads_of(
         }
         let by_id = matches!(c.kind, Kind::Waits(..));
         let linked = c.kind.linked().iter();
-        let linked = linked.map(|n| words(n, None, by_id).0).collect();
+        let linked = linked.map(|n| (n.row(), words(n, None, by_id)));
+        let mut linked: Vec<_> = linked.collect();
+        let no_row = linked.iter().filter(|(row, _)| !by_id && row.is_none());
+        let hidden = no_row.map(|(_, (words, _))| words.clone()).collect();
+        linked.sort_by_key(|(_, (_, at))| *at);
+        let linked = linked.into_iter().map(|(_, (words, _))| words).collect();
         let role = c.role;
         heads[usize::from(note)].push(Head {
             kind: c.kind.key(undo),
@@ -918,6 +970,7 @@ pub(super) fn heads_of(
             task,
             at,
             linked,
+            hidden,
         });
     }
     heads
@@ -954,7 +1007,8 @@ impl Steps {
         let from = usize::from(press.aim == Some(Action::Redo));
         let stale = self.1.as_ref().is_some_and(|last| last != before);
         let top = self.0[from].last().filter(|_| press.history());
-        let top = top.map(|(step, back, kept)| (step, back, *kept && !stale));
+        let top =
+            top.map(|(step, [back, _], kept)| (step, back, *kept && !stale));
         assert!(
             top.is_none_or(|(_, back, kept)| !kept || back == wrote),
             "not given back: {}",
@@ -1016,17 +1070,36 @@ impl Steps {
                     files,
                     ..said.kept()
                 };
-                self.0[0].push((said, before.clone(), true));
+                let sides = [before, wrote].map(Files::clone);
+                self.0[0].push((said, sides, true));
                 self.0[1].clear();
             }
             Went::Took { from, dropped } => {
                 let (step, ..) = self.0[from].pop().unwrap_or_default();
                 if !dropped {
-                    self.0[1 - from].push((step, before.clone(), true));
+                    let sides = [before, wrote].map(Files::clone);
+                    self.0[1 - from].push((step, sides, true));
                 }
             }
             Went::Left => {}
         }
+    }
+
+    /// The files the step that the press of `way` was refused for and
+    /// dropped would have given back, and those it left, if it did.
+    pub(super) fn dropped(
+        &self,
+        way: Option<Way>,
+        stacks: [usize; 2],
+    ) -> Option<&[Files; 2]> {
+        let Went::Took {
+            from,
+            dropped: true,
+        } = self.went(way, stacks)
+        else {
+            return None;
+        };
+        self.0[from].last().map(|(_, sides, _)| sides)
     }
 
     /// What a press of `way` (none for a key that is no undo or redo) did
@@ -1182,7 +1255,11 @@ pub(super) fn rows_moved(
 ) -> Shift {
     [0, 1].map(|f| {
         let kept = || rows_kept((&read[f], &wrote[f]));
-        recs[f].map_or_else(kept, FileRecord::pre_to_post)
+        let wrote = |rec: &FileRecord| {
+            let to = rec.pre_to_post().into_iter();
+            to.map(|to| to.map(Nr::index)).collect()
+        };
+        recs[f].map_or_else(kept, wrote)
     })
 }
 
@@ -1364,7 +1441,7 @@ pub(super) fn archived(
 /// The lines of the clipboard `text` a paste joins into one task: one past
 /// each line break of it trimmed ([`one_line`]).
 fn joined_from(text: &[u8]) -> usize {
-    1 + one_line(&String::from_utf8_lossy(trim(text))).1
+    1 + one_line(&lossy(trim(text))).1
 }
 
 /// How many lines of what the list last copied (`own`) a paste moves into

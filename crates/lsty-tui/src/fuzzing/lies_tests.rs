@@ -19,6 +19,7 @@ fn press<'a>(
 ) -> Press<'a> {
     Press {
         said: read([]),
+        escapes: 0,
         was: rows,
         listed: files,
         closed: None,
@@ -35,6 +36,9 @@ fn press<'a>(
         moved: [&[]; 2],
         pairs: &[],
         onto: &[],
+        typed: false,
+        draft: None,
+        staged: None,
     }
 }
 

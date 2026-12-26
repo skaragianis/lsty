@@ -970,15 +970,15 @@ fn one_id_on_many_lines_costs_each_line_the_same() {
 /// counted, so a pass cannot grow unseen.
 #[test]
 fn the_passes_over_a_file_are_counted_row_by_row() {
-    assert_eq!(scans("", adding(&["N"], false)), (true, 104), "add");
+    assert_eq!(scans("", adding(&["N"], false)), (true, 91), "add");
     let if_absent = scans("", adding(&["N"], true));
-    assert_eq!(if_absent, (true, 114), "add if absent");
+    assert_eq!(if_absent, (true, 101), "add if absent");
     // the first ask stops at the row it finds
     let found = scans("", adding(&["T0"], true));
-    assert_eq!(found, (true, 75), "add if absent, found at once");
+    assert_eq!(found, (true, 63), "add if absent, found at once");
     // one walk answers whether each new id is taken
     let ids = scans("", adding(&["N id:n", "M id:m"], false));
-    assert_eq!(ids, (true, 114), "add two with ids");
+    assert_eq!(ids, (true, 100), "add two with ids");
     // and names the line that holds it
     let taken = scans("", adding(&["N id:t3"], false));
     assert_eq!(taken, (false, 86), "add onto a taken id");
@@ -986,8 +986,15 @@ fn the_passes_over_a_file_are_counted_row_by_row() {
         archive_named(env, &target("1"))
     });
     assert_eq!(twin, (false, 42), "archive a twin");
+    // the twin of an id that only one line holds is not looked for
+    let dir = ten("W dep:u\nU id:u\n");
+    let looked = counted(|| {
+        del(&dir.env(), &target("3,4,5"), ClaimOpts::default()).expect("del");
+    })
+    .looked;
+    assert_eq!(looked, 36, "del of three beside a link");
     let del = scans("", |env| del(env, &target("3"), ClaimOpts::default()));
-    assert_eq!(del, (true, 76), "del");
+    assert_eq!(del, (true, 64), "del");
 }
 
 /// The words a `dep` or `undep` of the first task on a few or many counts:
@@ -1000,14 +1007,14 @@ fn a_dep_on_few_compares_links_one_by_one() {
         dep(&dir.env(), &target("1"), &target("2,3"), None).expect("dep");
     })
     .words;
-    assert_eq!(words, 25, "dep 1 on 2,3");
+    assert_eq!(words, 24, "dep 1 on 2,3");
     // and with the one it waited for as read
     let dir = ten("W dep:t0\n");
     let words = counted(|| {
         dep(&dir.env(), &target("1"), &target("3,4"), None).expect("dep");
     })
     .words;
-    assert_eq!(words, 37, "dep 1, waiting for 2, on 3,4");
+    assert_eq!(words, 31, "dep 1, waiting for 2, on 3,4");
     // a few are cut from the line one by one
     crate::todotxt::CUT.set(0);
     let words = counted(|| {
@@ -1015,14 +1022,21 @@ fn a_dep_on_few_compares_links_one_by_one() {
     })
     .words;
     let cuts = crate::todotxt::CUT.get();
-    assert_eq!((words, cuts), (32, 2), "undep 1 on 2,3");
+    assert_eq!((words, cuts), (28, 2), "undep 1 on 2,3");
     // many links are each looked up in a set: one by one, each `dep:` of
     // the hundred would be compared with the hundred
     let many = waiting_on_many(100, true).words;
-    assert_eq!(many, 793, "dep 1 on a hundred");
-    assert_eq!(redep_on_many(100).words, 919, "dep 1 on its hundred again");
+    assert_eq!(many, 791, "dep 1 on a hundred");
+    assert_eq!(redep_on_many(100).words, 918, "dep 1 on its hundred again");
     let more = on_many(100, |env, task, _| append(env, task, "dep:p0"));
-    assert_eq!(more.words, 640, "a dep: appended to a hundred");
+    assert_eq!(more.words, 639, "a dep: appended to a hundred");
+    // links that an edit leaves as they were are not compared by name
+    let dir = ten("W dep:t0\n");
+    let words = counted(|| {
+        append(&dir.env(), &target("1"), "more").expect("append");
+    })
+    .words;
+    assert_eq!(words, 6, "a word appended to one that waits");
     // an added line has no dep to compare with the task it was read as
     let dir = ten("");
     let add = adding(&["N", "M"], false);

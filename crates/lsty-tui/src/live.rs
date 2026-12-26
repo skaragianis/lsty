@@ -10,10 +10,10 @@ use lsty_core::{
     conflicts,
     dates::Clock,
     discover::{self, FileState, Found},
-    errs::{self, Clause, Code, Fail, Failed, Nr, Screen, Status},
+    errs::{self, Clause, Code, Fail, Failed, Nr, Screen, Source, Status},
     list::{self, Params, Snapshot},
     lock::Cancel,
-    ops::{Change, UndoRecord},
+    ops::{Change, Landing},
     todotxt::File,
 };
 
@@ -145,9 +145,20 @@ pub(crate) type Counted = (errs::Msg, u64);
 pub(crate) struct Live {
     watcher: Option<Box<dyn Watcher>>,
     phase: Phase,
-    /// The lists the core read when it refused a write, and the clock it
-    /// read them by, shown once the input is over.
+    /// The lists the core read when it refused a write, or read again when
+    /// one stopped, and the clock they were read by, shown once the input is
+    /// over.
     pub(crate) read: Cell<Option<(Snapshot, Clock)>>,
+    /// The files a refused write staged, for the checks to read it by.
+    #[cfg(any(test, feature = "fuzzing"))]
+    pub(crate) would: Cell<Option<[Vec<u8>; 2]>>,
+    /// Why a write of the input stopped after it wrote, said once the
+    /// input is over; `read` then holds the files as it left them, or none
+    /// when they cannot be read.
+    pub(crate) halted: Cell<Option<errs::Error>>,
+    /// The tasks a write that stopped put in the done file and did not take
+    /// out of the todo file, each with its line in both, the done one first.
+    left: Vec<(Place, Place)>,
     /// What a write of the input said first, of a write that stopped
     /// before it, put on the status line once the input is over.
     pub(crate) lead: Cell<Option<errs::Msg>>,
@@ -168,9 +179,14 @@ pub(crate) struct Live {
     serial: u64,
     /// Whether the input being handled wrote the files.
     pub(crate) wrote: bool,
+    /// Whether the last yank already stands in the reading shown next.
+    pub(crate) landed: bool,
     /// Whether the input being handled is a `:` line typed without the
     /// range, which does not run over the tasks selected.
     pub(crate) unranged: bool,
+    /// What fails in the writes of a test.
+    #[cfg(test)]
+    pub(crate) hooks: Option<&'static dyn lsty_core::fsio::Hooks>,
 }
 
 /// Reads both files under shared locks. A folder that is missing has
@@ -314,23 +330,97 @@ impl Model {
     }
 
     /// Shows a reading: of the watch, or the one an operation made under
-    /// the lock, so that its write lands as on that reading.
+    /// the lock, so that its write lands as on that reading. One that finds
+    /// what is shown may still be the first to show a stopped write whole.
     pub(crate) fn accept(&mut self, snap: Snapshot, clock: Clock) {
         self.live.shown.busy = false;
+        if let Some(whole) = self.hist.seen(&snap) {
+            self.live.landed = self.finish_links(whole);
+        }
         if !same_state(&snap, &self.snap) {
             self.install(snap, clock, None);
         }
+        self.live.landed = false;
     }
 
-    /// Shows the lists the core read when it refused a write, as a reading of
-    /// the watch would be, before the next input reads the list; then names
-    /// the tasks of the refusal by their places in it.
+    /// Shows the lists read since the input wrote or was refused, as a
+    /// reading of the watch would be, before the next input reads the list;
+    /// then why its write stopped, in place of what one that ran says, or the
+    /// tasks of the refusal named by their places in the list, and the hint.
     pub(crate) fn show_read(&mut self) {
         if let Some((snap, clock)) = self.live.read.take() {
             self.unseen = true;
             self.accept(snap, clock);
+            self.let_go_of_left();
+        }
+        if let Some(e) = self.live.halted.take() {
+            self.fail(&e);
         }
         self.name_refusal();
+    }
+
+    /// Lets go of the done line kept in sight of each task whose todo line
+    /// still shows, and puts the cursor there from it.
+    fn let_go_of_left(&mut self) {
+        let left = std::mem::take(&mut self.live.left);
+        let on = self.cursor_place();
+        let back = left.iter().find(|(done, _)| on == Some(*done));
+        let at = back.map_or(on, |&(_, todo)| Some(todo));
+        for (done, _) in &left {
+            self.sticky.let_go(*done);
+        }
+        self.rebuild_at(at, self.view_offset());
+    }
+
+    /// Whether a write of the input stopped and left files that cannot be
+    /// read: nothing it did is shown, as no reading would tell what stands.
+    pub(crate) fn unread(&mut self) -> bool {
+        self.live.halted.get_mut().is_some()
+            && self.live.read.get_mut().is_none()
+    }
+
+    /// Shows `snap`, the list `wrote` left, and has the last yank follow it:
+    /// one that stopped before it replaced the todo file did nothing there,
+    /// so the yank goes to the files as they were read again.
+    /// Tells whether the write chose the row the cursor went to.
+    pub(crate) fn land(
+        &mut self,
+        snap: Snapshot,
+        clock: Clock,
+        wrote: Option<&Wrote<'_>>,
+    ) -> bool {
+        let unread = self.unread();
+        if unread {
+            self.kept = None;
+        }
+        if let (Some(w), Some((now, _))) = (wrote, self.live.read.get_mut())
+            && now.todo().lines == self.snap.todo().lines
+        {
+            self.live.left = w.moved().collect();
+        }
+        self.hist.owed = wrote
+            .filter(|w| w.record.unwritten == Some(Source::Todo))
+            .map(|w| w.step);
+        let owed = self.hist.owed.is_some();
+        if owed {
+            self.reread_links();
+        }
+        let landed = !unread && self.install(snap, clock, wrote);
+        if let Some(wrote) = wrote.filter(|_| !owed) {
+            self.keep_links(wrote);
+        }
+        landed
+    }
+
+    /// Has the last yank go to the files as they were read again.
+    fn reread_links(&mut self) {
+        let Some((now, _)) = self.live.read.get_mut() else {
+            return;
+        };
+        if let Some(yank) = &mut self.clip {
+            yank.read(&Landing::of(&self.snap, now));
+        }
+        self.live.landed = true;
     }
 
     /// Puts what a write said first, of a write that stopped, beside
@@ -583,49 +673,46 @@ impl Model {
     /// redo by [`Self::undo_landing`], a delete or a completion of the
     /// cursor's task by [`Self::removal_landing`].
     fn landing(&self, w: &AfterWrite<'_>) -> Option<Place> {
-        let acts = Acts::of(w.wrote.record);
         if w.wrote.step.rewound() {
-            self.undo_landing(w, &acts)
+            self.undo_landing(w)
         } else {
-            self.removal_landing(w, &acts)
+            self.removal_landing(w)
         }
     }
 
     /// An undo or redo sends the cursor to the first row of the lines it
     /// made appear, else the nearest row left below the topmost line it
     /// removed, else the topmost row of the lines it changed.
-    fn undo_landing(&self, w: &AfterWrite<'_>, acts: &Acts) -> Option<Place> {
-        let mut rows = self
-            .rows
-            .iter()
-            .filter(|r| acts.present.contains(&r.place()));
-        if let Some(row) =
-            rows.clone().find(|r| acts.appeared.contains(&r.place()))
-        {
-            return Some(row.place());
+    fn undo_landing(&self, w: &AfterWrite<'_>) -> Option<Place> {
+        let first = |rows: &[Row], lines: &HashSet<Place>| {
+            rows.iter().position(|r| lines.contains(&r.place()))
+        };
+        let row = |i: usize| self.rows.get(i).map(Row::place);
+        let appeared = w.own(|c| c.before.is_empty(), |c| c.nr_after);
+        if let Some(at) = first(&self.rows, &appeared) {
+            return row(at);
         }
-        let vanished = w
-            .old
-            .iter()
-            .position(|r| acts.vanished.contains(&r.place()));
-        match vanished {
-            Some(at) => w.beside(&HashSet::new(), at),
-            None => rows.next().map(Row::place),
+        let vanished = w.own(|c| c.after.is_empty(), |c| c.nr_before);
+        if let Some(at) = first(w.old, &vanished) {
+            return w.beside(&HashSet::new(), at);
         }
+        let present = w.own(|_| true, |c| c.nr_after);
+        first(&self.rows, &present).and_then(row)
     }
 
     /// A delete or a completion of the cursor's task sends the cursor to
     /// the first row below it that the write did not act on; a delete with
-    /// none below takes the nearest above.
-    fn removal_landing(
-        &self,
-        w: &AfterWrite<'_>,
-        acts: &Acts,
-    ) -> Option<Place> {
-        let removal =
-            matches!(w.wrote.record.action.as_str(), "del" | "do" | "wontdo");
-        let ours = removal && acts.acted.contains(&w.cursor?);
-        ours.then(|| w.beside(&acts.acted, self.cursor))?
+    /// none below takes the nearest above. A task that a stopped write
+    /// moved and left in the todo file counts as acted on there.
+    fn removal_landing(&self, w: &AfterWrite<'_>) -> Option<Place> {
+        let action = w.wrote.record.action.as_str();
+        if !matches!(action, "del" | "do" | "wontdo") {
+            return None;
+        }
+        let mut acted = w.own(|_| true, |c| c.nr_before);
+        acted.extend(self.live.left.iter().map(|&(_, was)| was));
+        let ours = acted.contains(&w.cursor?);
+        ours.then(|| w.beside(&acted, self.cursor))?
     }
 
     /// Counts the sync conflict copies beside the files; the status line
@@ -660,6 +747,18 @@ struct AfterWrite<'a> {
 }
 
 impl AfterWrite<'_> {
+    /// The places `nr` gives of the write's own changes that `keep` keeps.
+    fn own(
+        &self,
+        keep: fn(&Change) -> bool,
+        nr: fn(&Change) -> Option<Nr>,
+    ) -> HashSet<Place> {
+        let own = self.wrote.record.own();
+        own.filter(|(_, c)| keep(c))
+            .filter_map(|(source, c)| Some(Place { source, nr: nr(c)? }))
+            .collect()
+    }
+
     /// Where the cursor goes from the row `from` of the rows before: the
     /// first row below that is still there and not in `acted`; an undo or
     /// redo, or a delete with none below, takes the nearest above. A
@@ -689,39 +788,4 @@ fn nearest(
     below.or_else(|| {
         old.iter().take(from).rev().find(|r| left(r)).filter(|_| up)
     })
-}
-
-/// The places of the lines that the own changes of a write acted on.
-struct Acts {
-    /// Lines that appeared, now.
-    appeared: HashSet<Place>,
-    /// Lines that went, as they were.
-    vanished: HashSet<Place>,
-    /// Every line, as it was.
-    acted: HashSet<Place>,
-    /// Every line, now.
-    present: HashSet<Place>,
-}
-
-impl Acts {
-    fn of(record: &UndoRecord) -> Self {
-        let own: Vec<_> = record
-            .files
-            .iter()
-            .flat_map(|f| f.changes.iter().map(|c| (f.source, c)))
-            .filter(|(_, c)| c.own)
-            .collect();
-        let places = |keep: fn(&Change) -> bool,
-                      nr: fn(&Change) -> Option<_>| {
-            let at = own.iter().filter(|(_, c)| keep(c));
-            at.filter_map(|&(source, c)| Some(Place { source, nr: nr(c)? }))
-                .collect::<HashSet<Place>>()
-        };
-        Self {
-            appeared: places(|c| c.before.is_empty(), |c| c.nr_after),
-            vanished: places(|c| c.after.is_empty(), |c| c.nr_before),
-            acted: places(|_| true, |c| c.nr_before),
-            present: places(|_| true, |c| c.nr_after),
-        }
-    }
 }

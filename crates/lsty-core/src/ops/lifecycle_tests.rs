@@ -109,59 +109,21 @@ const CASES_A: &[Case] = &[
         msgs: &["1 reopened", "2 stopped: waits for 1"],
         ..BASE
     },
+    // no open loop: one task on it is done
     Case {
-        name: "a reopen that brings a loop back through a task of many links says it",
-        todo: "W id:w dep:a dep:b dep:c dep:d dep:e dep:f dep:g dep:h dep:z\nA id:a\nB id:b\nC id:c\nD id:d\nE id:e\nF id:f\nG id:g\nH id:h\n",
-        done: Some("x 2026-09-28 Z id:z dep:w\n"),
-        refs: "done:1",
-        ops: &[Op::Reopen],
-        want: "W id:w dep:a dep:b dep:c dep:d dep:e dep:f dep:g dep:h dep:z\nA id:a\nB id:b\nC id:c\nD id:d\nE id:e\nF id:f\nG id:g\nH id:h\nZ id:z dep:w\n",
-        msgs: &[
-            "done:1 reopened as 10",
-            "10 → 1 → 10 is now a dependency cycle",
-        ],
+        name: "do of a blocked task on a cycle, its other task open",
+        todo: "A id:a dep:b\nB id:b dep:a\n",
+        ops: &[Op::DoIgnoring],
+        want: "x 2026-09-29 A id:a dep:b\nB id:b dep:a\n",
+        msgs: &["1 done: A"],
         ..BASE
     },
     Case {
-        name: "a reopen that brings a loop back says it",
-        todo: "B id:b dep:h\n",
-        done: Some("x 2026-09-28 H id:h dep:b\n"),
-        refs: "done:1",
+        name: "reopen of one of two done tasks that wait for each other",
+        todo: "x 2026-09-28 A id:a dep:b\nx 2026-09-28 B id:b dep:a\n",
         ops: &[Op::Reopen],
-        want: "B id:b dep:h\nH id:h dep:b\n",
-        msgs: &[
-            "done:1 reopened as 2",
-            "2 → 1 → 2 is now a dependency cycle",
-        ],
-        ..BASE
-    },
-    Case {
-        name: "a reopen that brings two loops back says each once",
-        todo: "x 2026-09-28 A id:a dep:b\nx 2026-09-28 B id:b dep:a\n\
-               x 2026-09-28 C id:c dep:d\nx 2026-09-28 D id:d dep:c\n",
-        refs: "1,2,3,4",
-        ops: &[Op::Reopen],
-        want: "A id:a dep:b\nB id:b dep:a\nC id:c dep:d\nD id:d dep:c\n",
-        msgs: &[
-            "1 reopened",
-            "2 reopened",
-            "3 reopened",
-            "4 reopened",
-            "1 → 2 → 1 is now a dependency cycle",
-            "3 → 4 → 3 is now a dependency cycle",
-        ],
-        ..BASE
-    },
-    Case {
-        name: "a reopen says the loop through a link to it of an open task",
-        todo: "x 2026-09-28 P id:p dep:z\nZ id:z dep:p dep:a\nA id:a dep:p\n",
-        ops: &[Op::Reopen],
-        want: "P id:p dep:z\nZ id:z dep:p dep:a\nA id:a dep:p\n",
-        msgs: &[
-            "1 reopened",
-            "1 → 2 → 1 is now a dependency cycle",
-            "3 → 1 → 2 → 3 is now a dependency cycle",
-        ],
+        want: "A id:a dep:b\nx 2026-09-28 B id:b dep:a\n",
+        msgs: &["1 reopened"],
         ..BASE
     },
     Case {
@@ -721,6 +683,77 @@ const ERRORS: &[ErrRow] = &[
         "",
     ),
     (
+        "start in a cycle on a twin, off which no undep takes a dep",
+        "A id:a dep:w\nB id:w dep:a\nC id:a\n",
+        "2",
+        Op::Start,
+        Code::Blocked,
+        "task 2 is blocked by 1 (A) (dependency cycle)",
+        "use lsty id 1 --expect 'A' to give one a new id",
+        "",
+    ),
+    (
+        "start of a twin in a cycle, which an undep opens",
+        "A id:a dep:w\nB id:w dep:a\nC id:a\n",
+        "1",
+        Op::Start,
+        Code::Blocked,
+        "task 1 is blocked by 2 (B) (dependency cycle)",
+        "use lsty undep 1 on 2 first",
+        "",
+    ),
+    (
+        "cycle through a twin beside another link back",
+        "B id:w dep:c dep:a\nC id:c dep:w\nA id:a dep:w\nD id:a\n",
+        "1",
+        Op::Start,
+        Code::Blocked,
+        "task 1 is blocked by 2 (C), 3 (A) (dependency cycle)",
+        "use lsty id 3 --expect 'A' to give one a new id",
+        "",
+    ),
+    (
+        "a reopen that would bring a loop on a twin back",
+        "A id:a dep:h\nx 2026-09-28 H id:h dep:a\nC id:a\n",
+        "2",
+        Op::Reopen,
+        Code::Cycle,
+        "2 → 1 → 2 is a dependency cycle",
+        "use lsty id 1 --expect 'A' to give one a new id",
+        "",
+    ),
+    (
+        "a reopen that would bring a loop back",
+        "B id:b dep:h\nx 2026-09-28 H id:h dep:b\n",
+        "2",
+        Op::Reopen,
+        Code::Cycle,
+        "2 → 1 → 2 is a dependency cycle",
+        "use lsty undep 2 on 1 first",
+        "",
+    ),
+    (
+        "a reopen that would bring two loops back names the first",
+        "x 2026-09-28 A id:a dep:b\nx 2026-09-28 B id:b dep:a\n\
+         x 2026-09-28 C id:c dep:d\nx 2026-09-28 D id:d dep:c\n",
+        "3,4,1,2",
+        Op::Reopen,
+        Code::Cycle,
+        "1 → 2 → 1 is a dependency cycle",
+        "use lsty undep 1 on 2 first",
+        "",
+    ),
+    (
+        "a reopen that would bring two loops back names the shorter",
+        "x 2026-09-28 P id:p dep:z\nZ id:z dep:a dep:p\nA id:a dep:p\n",
+        "1",
+        Op::Reopen,
+        Code::Cycle,
+        "1 → 2 → 1 is a dependency cycle",
+        "use lsty undep 1 on 2 first",
+        "",
+    ),
+    (
         "stop that would empty",
         "started:2026-09-29T0800Z\nB\n",
         "1",
@@ -799,6 +832,88 @@ fn lifecycle_errors() {
     }
 }
 
+const FINISH: &str = "finish what it waits for first";
+const UNDEP: &str = "use lsty undep id:w on id:a first";
+const RENEW: &str = "use lsty id 1 --expect 'A' to give it a new id";
+const RENEW_ONE: &str = "use lsty id 1 --expect 'A' to give one a new id";
+
+/// The files, the change an agent asks of `id:w`, and how the refusal names
+/// the blocker and ends. It reads a blocker by the id that finds that very
+/// task (the todo line before its done copies) and that lsty takes, else by
+/// its line. On a cycle the hint takes a `dep:` off, by id, or first gives a
+/// task no id finds a new one.
+type Wait = (&'static [u8], &'static str, Op, &'static str, &'static str);
+
+const WAITS: [Wait; 12] = [
+    (b"A id:a\nB id:w dep:a\n", "", Op::Start, "id:a", FINISH),
+    (
+        b"A id:a\nB id:w dep:a\n",
+        "x 2026-09-28 A id:a\n",
+        Op::Start,
+        "id:a",
+        FINISH,
+    ),
+    (
+        b"A id:a\nB id:w dep:a started:2026-09-29T0800Z owner:agent1\n",
+        "",
+        Op::Do,
+        "id:a",
+        "finish what it waits for first, \
+     or use lsty do id:w --ignore-blocked",
+    ),
+    (
+        b"A id:a\nB id:w dep:a\nA id:a\n",
+        "",
+        Op::Start,
+        "1",
+        FINISH,
+    ),
+    (
+        b"A id:a\nB id:w dep:a\n",
+        "x 2026-09-28 A id:a\nx 2026-09-28 A id:a\n",
+        Op::Start,
+        "id:a",
+        FINISH,
+    ),
+    (
+        b"A id:old/key\nB id:w dep:old/key\n",
+        "",
+        Op::Start,
+        "1",
+        FINISH,
+    ),
+    (b"A id:a+b\nB id:w dep:a+b\n", "", Op::Start, "1", FINISH),
+    (
+        b"A id:a\xff\nB id:w dep:a\xff\n",
+        "",
+        Op::Start,
+        "1",
+        FINISH,
+    ),
+    (
+        b"A id:a dep:w\nB id:w dep:a\n",
+        "",
+        Op::Start,
+        "id:a",
+        UNDEP,
+    ),
+    (b"A id:a+b dep:w\nB id:w dep:a+b\n", "", Op::Do, "1", RENEW),
+    (
+        b"A id:a dep:w\nB id:w dep:a\nC id:a\n",
+        "",
+        Op::Start,
+        "1",
+        RENEW_ONE,
+    ),
+    (
+        b"A id:a+b dep:w\nB id:w dep:a+b\n",
+        "x 2026-09-28 A id:a+b\n",
+        Op::Start,
+        "1",
+        RENEW,
+    ),
+];
+
 #[test]
 fn blocked_error_names_the_blockers() {
     let dir = folder("A id:a\nB dep:a\n", None);
@@ -810,31 +925,18 @@ fn blocked_error_names_the_blockers() {
     assert_eq!(blockers[0].nr.to_string(), "1");
     assert_eq!(blockers[0].id.as_deref(), Some("a"));
     assert_eq!(blockers[0].source, Source::Todo);
-    // An agent reads each blocker by the id that finds that very task (the
-    // todo line before its done copies) and that lsty takes, else by its
-    // line.
-    let mine = "started:2026-09-29T0800Z owner:agent1";
-    let copy = "x 2026-09-28 A id:a\n";
-    let twins = copy.repeat(2);
-    let claimed = format!("A id:a\nB id:w dep:a {mine}\n");
-    let rows: [(&[u8], _, _, _); 8] = [
-        (b"A id:a\nB id:w dep:a\n", None, Op::Start, "id:a"),
-        (b"A id:a\nB id:w dep:a\n", Some(copy), Op::Start, "id:a"),
-        (claimed.as_bytes(), None, Op::Do, "id:a"),
-        (b"A id:a\nB id:w dep:a\nA id:a\n", None, Op::Start, "1"),
-        (b"A id:a\nB id:w dep:a\n", Some(&twins), Op::Start, "id:a"),
-        (b"A id:old/key\nB id:w dep:old/key\n", None, Op::Start, "1"),
-        (b"A id:a+b\nB id:w dep:a+b\n", None, Op::Start, "1"),
-        (b"A id:a\xff\nB id:w dep:a\xff\n", None, Op::Start, "1"),
-    ];
-    for (todo, done, op, name) in rows {
+    for (todo, done, op, name, hint) in WAITS {
+        let done = (!done.is_empty()).then_some(done);
         let dir = folder(todo, done);
         let mut env = dir.env();
         env.actor = Actor::named("agent1").expect("actor");
         let err = apply(&env, op, "id:w").expect_err(name);
-        let want = format!("task w is blocked by {name} (A)");
         let todo = todo.escape_ascii();
-        assert_eq!(parts(&err).1, want, "{todo}");
+        let (_, said, hinted) = parts(&err);
+        let on_cycle = !hint.starts_with(FINISH);
+        let mark = if on_cycle { " (dependency cycle)" } else { "" };
+        let want = format!("task w is blocked by {name} (A){mark}");
+        assert_eq!((said, hinted), (want.as_str(), hint), "{todo}");
         // Its reference carries that id too, and no id that misses it.
         let Some(Field::Refs(blockers)) = err.field("blockers") else {
             panic!("no blockers");

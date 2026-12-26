@@ -273,13 +273,18 @@ impl Task {
         self.dangling.start < self.dangling.end
     }
 
+    /// Whether a `dep:` names an id, found or not.
+    pub(crate) const fn names_deps(&self) -> bool {
+        self.links.waits > 0 || self.has_dangling()
+    }
+
     /// Whether another line of either file has the task's id.
     pub(crate) fn shares_id(&self) -> bool {
         self.twins != Twins::None
     }
 
     /// Whether typing the task's id, when it has one, finds it.
-    pub(super) fn found(&self) -> bool {
+    pub(crate) fn found(&self) -> bool {
         self.twins != Twins::Hidden
     }
 
@@ -507,6 +512,11 @@ impl Snapshot {
         let start = index(task.links.start);
         let all = start..start + index(task.links.waits);
         self.links.get(all).unwrap_or_default()
+    }
+
+    /// Whether any task waits for another.
+    pub(crate) const fn has_links(&self) -> bool {
+        !self.links.is_empty()
     }
 
     /// Whether `task` waits for a task outside `chosen`: it is in a

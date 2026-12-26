@@ -186,17 +186,32 @@ const ROWS: &[Row] = &[
         "A id:a dep:d dep:c\nx 2026-12-01 D id:d dep:b\nC id:c dep:b\nB id:b\n",
         4,
         "B id:b dep:a",
-        "A id:a dep:d dep:c\nx 2026-12-01 D id:d dep:b\nC id:c dep:b\n\
-         B id:b dep:a\n",
-        Ok(&["4 → 1 → 3 → 4 is now a dependency cycle"]),
+        "A id:a dep:d dep:c\nx 2026-12-01 D id:d dep:b\nC id:c dep:b\nB id:b\n",
+        Err((Code::Cycle, "4 → 1 → 3 → 4 would be a dependency cycle")),
     ),
     (
         "cycle through a done task",
         "x 2026-09-28 A id:a dep:b\nB id:b\n",
         2,
         "B id:b dep:a",
-        "x 2026-09-28 A id:a dep:b\nB id:b dep:a\n",
-        Ok(&["2 → 1 → 2 is now a dependency cycle"]),
+        "x 2026-09-28 A id:a dep:b\nB id:b\n",
+        Err((Code::Cycle, "2 → 1 → 2 would be a dependency cycle")),
+    ),
+    (
+        "a task on a cycle, its dep: kept",
+        "A id:a dep:b\nB id:b dep:a\n",
+        1,
+        "A more id:a dep:b",
+        "A id:a dep:b\nB id:b dep:a\n",
+        Err((Code::Cycle, "1 → 2 → 1 is a dependency cycle")),
+    ),
+    (
+        "a task on a cycle, its dep: taken off",
+        "A id:a dep:b\nB id:b dep:a\n",
+        1,
+        "A more id:a",
+        "A more id:a\nB id:b dep:a\n",
+        Ok(&[]),
     ),
     (
         "nothing left",
@@ -369,12 +384,12 @@ const ROWS: &[Row] = &[
         Ok(&[]),
     ),
     (
-        "blocked, on a cycle the edit lets through",
+        "on a cycle the edit would close, and blocked",
         "A id:a\nB dep:a\n",
         2,
         "B id:x dep:a dep:x started:2026-09-29T0900Z",
         "A id:a\nB dep:a\n",
-        Err((Code::Blocked, "write it without started:")),
+        Err((Code::Cycle, "2 → 2 would be a dependency cycle")),
     ),
     (
         "started removed takes owner",
@@ -538,9 +553,10 @@ fn check(dir: &Dir, row: &Row, got: crate::errs::Result<Outcome>) {
         (Err(err), Err((code, hint))) => {
             let (got, _, got_hint) = parts(&err);
             assert_eq!(got, *code, "{name}: {}", err.message());
-            if !hint.is_empty() {
-                assert_eq!(got_hint, *hint, "{name}");
-            }
+            // a loop is named: its hint is held by the other writes
+            let looped = got == Code::Cycle;
+            let told = if looped { err.message() } else { got_hint };
+            assert!(hint.is_empty() || told == *hint, "{name}: {told}");
             if *hint == "use dd to delete" {
                 assert_eq!(err.message(), "empty task", "{name}");
             }

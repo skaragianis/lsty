@@ -1,9 +1,9 @@
 //! The message in the status line: what it says, its tone, and the count
 //! that lets a timer clear only the message it was set for.
 
-use std::io::Write as _;
+use std::{fmt::NumBuffer, io::Write as _};
 
-use lsty_core::errs::{Lsty, Msg, Name, render_all};
+use lsty_core::errs::{Lsty, Msg, Name, Shown, lossy, render_all};
 
 use crate::messages::Tone;
 
@@ -62,8 +62,7 @@ impl Said {
     /// nothing.
     pub(crate) fn put(&mut self, said: Vec<Msg>, selected: bool) {
         let text = render_all(&said, shown, &Lsty::TUI, selected);
-        let text = Some(String::from_utf8_lossy(&text).into_owned())
-            .filter(|t| !t.is_empty());
+        let text = Some(lossy(&text)).filter(|t| !t.is_empty());
         if text.is_some() && text != self.text {
             self.count += 1;
         }
@@ -117,7 +116,7 @@ impl Said {
     pub(crate) fn add(&mut self, note: impl Into<Msg>) {
         let mut said = std::mem::take(&mut self.msgs);
         said.push(note.into());
-        self.put(said, self.selected);
+        self.rename(said, self.selected);
     }
 
     /// Clears the message and its tone.
@@ -134,6 +133,10 @@ impl Said {
 /// message is placed, else as the command line does.
 pub(crate) fn shown(name: &Name, out: &mut Vec<u8>) {
     match &name.shown {
+        Some(Shown::Row(row)) => {
+            let mut digits = NumBuffer::new();
+            out.extend_from_slice(row.format_into(&mut digits).as_bytes());
+        }
         // a write to memory does not fail
         Some(shown) => drop(write!(out, "{shown}")),
         None => name.cli(out),

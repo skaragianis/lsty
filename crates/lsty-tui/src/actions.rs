@@ -8,7 +8,7 @@ use lsty_core::{
     dates::Clock,
     errs::{
         self, Clause, Code, Count, Did, Fixed, Msg, Notice, Nr, Of, Role,
-        Screen, Shown, Source, Tasks,
+        Screen, Show, Shown, Source, Tasks,
     },
     keys::Action,
     list::{Claim, Snapshot, TaskId},
@@ -19,8 +19,11 @@ use lsty_core::{
 };
 
 use crate::{
+    focus::Focus,
     hint::Hint,
     history::{Again, Heard, Step, StepId, pairs_of},
+    line::LineKind,
+    live::fetch,
     messages::{self, Tone},
     model::{Lost, Model},
     press::{self, Answer, Command, Refusal},
@@ -86,7 +89,7 @@ impl Namer<'_> {
         }
         // `id:t001 is id:t001` would not say which task it is
         let by_id = !matches!(msg.clause(), Some(Clause::Of(_, Of::IsId(..))));
-        msg.each_name(&mut |name| self.name(name, by_id));
+        msg.show(|name| self.name(name, by_id));
         msg
     }
 }
@@ -123,18 +126,29 @@ impl Chosen {
 
 /// What a write gives, out of which `attempt` takes what it says first.
 pub(crate) trait Noted {
+    /// What a write that did `outcome` gives.
+    fn wrote(outcome: Outcome) -> Self;
+
     /// Takes out what the write says first: of a write that stopped,
     /// which it settled.
     fn take_note(&mut self) -> Option<Msg>;
 }
 
 impl Noted for Outcome {
+    fn wrote(outcome: Outcome) -> Self {
+        outcome
+    }
+
     fn take_note(&mut self) -> Option<Msg> {
         Self::take_note(self)
     }
 }
 
 impl Noted for Inline {
+    fn wrote(outcome: Outcome) -> Self {
+        Self::Wrote(Box::new(outcome))
+    }
+
     fn take_note(&mut self) -> Option<Msg> {
         match self {
             Self::Wrote(outcome) => outcome.take_note(),
@@ -156,7 +170,7 @@ impl Model {
         }
         let again = self.count_for(count, tasks.len());
         let toggles = action == Action::ToggleStart;
-        let stops = answer == Answer::Resolved(Command::Stop);
+        let stops = matches!(answer.runs(), Some((Command::Stop, _)));
         let back = toggles && !stops && self.just_stopped(count);
         let selected = self.visual.is_some();
         let ran = self.ending(&ids, |m| {
@@ -193,23 +207,22 @@ impl Model {
             .filter(|_| selected)
             .map(Chosen::target)
             .collect();
-        let mut left = Left::default();
-        let result = self.attempt(|env| {
+        let mut result = self.attempt(|env| {
             let env = Env {
                 aimed: &aimed,
                 dry: !passes,
                 unmarked: Unmarked::PassOver,
                 ..env.clone()
             };
-            let mut outcome = self.perform(&env, command, tasks)?;
-            if passes {
-                left = Left::of(&mut outcome);
-            }
-            if selected {
-                summarize(&mut outcome, tasks.len());
-            }
-            Ok(outcome)
+            self.perform(&env, command, tasks)
         });
+        let mut left = Left::default();
+        if let Ok((outcome, _)) = &mut result {
+            if passes {
+                left = Left::of(outcome);
+            }
+            summarize(outcome, aimed.len());
+        }
         // A completion goes on below its press, not to a task it passed over.
         let cursor = self.cursor;
         if !left.why.is_empty()
@@ -291,7 +304,9 @@ impl Model {
     /// Runs `run` over an environment of the current files, as the
     /// human, aimed from the reading the list shows; the clock is the one
     /// it used. What it says first, of a write that stopped, is taken out
-    /// of what it gives, for the status line to put first.
+    /// of what it gives, for the status line to put first. A write that
+    /// stopped after it wrote is one that ran, on what stands of it; its
+    /// error and the files read again are shown once the input is over.
     pub(crate) fn attempt<T: Noted>(
         &self,
         run: impl FnOnce(&Env<'_>) -> errs::Result<T>,
@@ -307,10 +322,30 @@ impl Model {
         env.aim = Some(&self.snap);
         let read = Cell::new(None);
         env.read_back = Some(&read);
-        let mut ran = run(&env);
+        let stopped = Cell::new(None);
+        env.stopped = Some(&stopped);
+        #[cfg(any(test, feature = "fuzzing"))]
+        {
+            env.would_back = Some(&self.live.would);
+        }
+        #[cfg(test)]
+        if let Some(hooks) = self.live.hooks {
+            env.hooks = hooks;
+        }
+        let ran = run(&env);
         if let Some(snap) = read.take() {
             self.live.read.set(Some((snap, clock.clone())));
         }
+        let mut ran = match (ran, stopped.take()) {
+            (Err(e), Some(outcome)) => {
+                let (found, config) = (self.snap.found(), &self.deps.config);
+                let now = fetch(found, config, &clock, &self.cancel).ok();
+                self.live.read.set(now.map(|snap| (snap, clock.clone())));
+                self.live.halted.set(Some(e));
+                Ok(T::wrote(outcome))
+            }
+            (ran, _) => ran,
+        };
         let note = match &mut ran {
             Ok(done) => done.take_note(),
             Err(e) => e.note().is_some().then(|| e.take_note()).flatten(),
@@ -386,33 +421,25 @@ impl Model {
             return said;
         }
         let touched = touched(&outcome);
-        let pairs = pairs_of(&touched, [outcome.read(), outcome.after()]);
-        let record = outcome.take_undo();
-        let kept = record.as_ref().map(|_| said_again(&outcome));
+        let step = self.hist.new_step();
+        let made = step_of(&mut outcome, step, &touched);
+        let record = made.as_ref().map(|made| &made.rec);
         let msgs = outcome.take_said();
         let snap = outcome.into_after();
-        let step = self.hist.new_step();
-        let wrote = record.as_ref().map(|record| Wrote {
+        let wrote = record.map(|record| Wrote {
             record,
             touched: &touched,
             step: Stepped::New(step),
         });
         let from = self.cursor_place();
-        let landed = self.install(snap, clock, wrote.as_ref());
-        if let Some(record) = &record {
-            self.keep_links(record, Stepped::New(step));
-        }
-        then(self, record.as_ref().map(|record| (record, step)));
+        let landed = self.land(snap, clock, wrote.as_ref());
+        then(self, record.map(|record| (record, step)));
         let said = self.put_said(msgs, &was, keep);
         if !landed {
             self.stick_cursor(&touched, from);
         }
         self.keep_sticky(&touched);
-        // Any write empties redo, one with nothing to undo too.
-        self.hist.redo.clear();
-        if let Some((record, kept)) = record.zip(kept) {
-            self.hist.undo.push(Step::new(step, record, kept, pairs));
-        }
+        self.hist.record(made);
         said
     }
 
@@ -492,7 +519,7 @@ impl Model {
             || self.message.said().to_vec(),
             |said| self.placed([said], &places),
         );
-        said.extend(hint.map(|hint| self.hint_tail(hint, &places)));
+        said.extend(hint.map(|hint| self.hint_tail(&hint, &places)));
         // A `:` line typed without the range does not run over the tasks
         // selected, so its hint is not aimed at them.
         let selected = self.visual.is_some() && !self.live.unranged;
@@ -699,16 +726,28 @@ impl Model {
 
     /// What follows the message of a refusal: `hint`, its twins whose id
     /// may change named by `places` or by what keeps them out of the list.
-    pub(crate) fn hint_tail(&self, hint: Hint, places: &Places) -> Msg {
+    pub(crate) fn hint_tail(&self, hint: &Hint, places: &Places) -> Msg {
         let scope = self.scope();
         let task = |at: &errs::At| self.snap.at(at.source, at.nr);
-        let renames = |t| self.snap.found_text(t).is_none();
-        let hint = hint.renaming(|at| task(at).is_some_and(renames));
         let said = |msg: &Msg| {
             let mut named = self.placed([msg.clone()], places);
             named.pop().unwrap_or_default()
         };
-        hint.tail(places, |at| task(at).and_then(|t| scope.hiding(t)), said)
+        let visual =
+            usize::from(self.visual.is_some() && self.focus == Focus::List);
+        let esc = match self.line.as_ref().map(|l| &l.kind) {
+            None => visual,
+            // its `<Esc>` ends VISUAL too
+            Some(LineKind::Command) => 1,
+            Some(_) => 1 + visual,
+        };
+        let show = |at: Option<&errs::At>| {
+            at.and_then(task).map_or_else(
+                || Show::new(esc, false, Vec::new()),
+                |t| scope.shown_by(&self.snap, t, esc),
+            )
+        };
+        hint.tail(places, show, said)
     }
 }
 
@@ -763,6 +802,18 @@ struct Moved<'a> {
     /// The task as the message names it before the write.
     from: (Source, errs::Place),
     to: &'a errs::Name,
+}
+
+/// The step `id` of the write `outcome`, about the lines `touched`; none
+/// when it has nothing to undo.
+fn step_of(
+    outcome: &mut Outcome,
+    id: StepId,
+    touched: &[Touched],
+) -> Option<Step> {
+    let record = outcome.take_undo()?;
+    let pairs = pairs_of(touched, [outcome.read(), outcome.after()]);
+    Some(Step::new(id, record, said_again(outcome), pairs))
 }
 
 /// What a step says again of what `outcome` said, by the role of each

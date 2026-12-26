@@ -41,7 +41,7 @@ type Refused = (&'static [&'static str], u8, &'static str);
 const NEXT: &str = "7 D dep:c id:d started:2026-09-29T0800Z owner:agent1\n\
     d resumed: D\n\
     d is blocked by id:c (C) (dependency cycle); \
-    use lsty undep id:d on id:c first, or stop the claim\n";
+    use lsty undep id:d on id:c first\n";
 
 /// Refused command lines and what each earns; the command a hint gives
 /// runs as printed.
@@ -509,13 +509,81 @@ fn a_refusal_hints_a_call_that_runs() {
     }
 }
 
-/// The words a message may give after a call.
-const TAILS: &[&str] = &[
-    ", or stop the claim",
-    " first",
-    " to give one a new id",
-    " to give it a new id",
+/// Calls, and the hint each earns, none for one that runs.
+type Chain = &'static [(&'static str, &'static str)];
+
+/// The calls of an agent whose start waits for a task no id finds: each is
+/// the call hinted last, or that start again.
+const CHAINS: &[(&str, Chain)] = &[
+    (
+        "A id:a+b dep:w\nB id:w dep:a+b\n",
+        &[
+            (
+                "start id:w",
+                "use lsty id 1 --expect 'A' to give it a new id",
+            ),
+            ("id 1 --expect 'A'", ""),
+            ("start id:w", "use lsty undep id:w on id:NEW first"),
+            ("undep id:w on id:NEW", ""),
+            ("start id:w", ""),
+        ],
+    ),
+    (
+        "A id:a dep:w\nB id:w dep:a\nC id:a\n",
+        &[
+            (
+                "start id:w",
+                "use lsty id 1 --expect 'A' to give one a new id",
+            ),
+            ("id 1 --expect 'A'", ""),
+            ("start id:w", "use lsty undep id:w on id:NEW first"),
+            ("undep id:w on id:NEW", ""),
+            ("start id:w", ""),
+        ],
+    ),
+    // off a cycle the message names the blocker, `1 (A)`
+    (
+        "A id:a+b\nB id:w dep:a+b\n",
+        &[
+            ("start id:w", "finish what it waits for first"),
+            ("start 1", "use id: — lsty id 1 --expect 'A'"),
+            ("id 1 --expect 'A'", ""),
+            ("start id:w", "finish what it waits for first"),
+            ("start id:NEW", ""),
+            ("do id:NEW", ""),
+            ("start id:w", ""),
+        ],
+    ),
 ];
+
+#[test]
+fn an_agent_gets_from_a_blocked_start_to_a_start() {
+    for (list, steps) in CHAINS {
+        let fake = Fake::new()
+            .file("todo.txt", list)
+            .var("TODO_FILE", "todo.txt")
+            .var("LSTY_OWNER", "agent1");
+        let mut new = String::new();
+        for (call, hint) in *steps {
+            let words = shell_words(&call.replace("NEW", &new));
+            let words: Vec<&str> = words.iter().map(String::as_str).collect();
+            let ran = fake.run(&words);
+            let hinted =
+                ran.err.lines().find_map(|l| l.strip_prefix("hint: "));
+            let want = hint.replace("NEW", &new);
+            assert_eq!(hinted.unwrap_or_default(), want, "{list}{call}");
+            assert_eq!(ran.code == 0, hint.is_empty(), "{list}{call}");
+            let given = ran.out.split_once("is now id:");
+            if let Some((id, _)) = given.and_then(|(_, r)| r.split_once(' ')) {
+                id.clone_into(&mut new);
+            }
+        }
+    }
+}
+
+/// The words a message may give after a call.
+const TAILS: &[&str] =
+    &[" first", " to give one a new id", " to give it a new id"];
 
 /// Of a message, the call after `lsty ` that a person can run as printed,
 /// and whether it repeats the refused call by id; `None` where `lsty`
@@ -706,14 +774,15 @@ fn a_guard_on_a_line_that_cannot_exist_has_the_task_shape() {
 /// id, blocked, on a cycle (started by this agent and not), done, done with
 /// nothing to reopen, won't do with nothing to reopen, claimed by another
 /// agent, started by this one; two lines with one id, which a done line
-/// has too.
+/// has too; a cycle through an id lsty may not write.
 const SWEPT: &str = "Open\nWith id id:a\nB dep:a id:b\nC dep:d id:c\n\
     D dep:c id:d started:2026-09-29T0800Z owner:agent1\n\
     x 2026-09-20 Done\nx 2026-09-20 pri:A\n\
     x 2026-09-20 wontdo:true\n\
     Held id:e started:2026-09-29T0800Z owner:agent2\n\
     Mine id:f started:2026-09-29T0800Z owner:agent1\n\
-    Twin id:z\nTwin id:z\n";
+    Twin id:z\nTwin id:z\n\
+    P id:a+b dep:w\nQ id:w dep:a+b\n";
 const SWEPT_DONE: &str = "x 2026-09-01 Old\nx 2026-09-01 pri:A\n\
     x 2026-09-01 Kept id:o\nx 2026-09-01 Twin done id:z\n";
 

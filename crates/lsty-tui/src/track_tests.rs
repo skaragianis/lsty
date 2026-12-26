@@ -408,6 +408,7 @@ fn change(
         nr_after: after.and_then(Nr::new),
         own: true,
         over: false,
+        from: None,
     }
 }
 
@@ -421,6 +422,7 @@ fn record(pre: &str, post: &str, changes: Vec<Change>) -> UndoRecord {
             Vec::new(),
             changes,
         )],
+        unwritten: None,
     }
 }
 

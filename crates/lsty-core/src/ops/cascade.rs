@@ -13,7 +13,7 @@ use super::{
     claim::{ByRow, other_holder},
     env::{Actor, Env},
     lifecycle::for_actor,
-    staged::{LineRef, Path, Row, scanned},
+    staged::{LineRef, Row, scanned},
     tokens::is_claim_tag,
     tx::Tx,
 };
@@ -298,7 +298,6 @@ impl Tx {
         self.restate((said, at), &line, &next);
         let row = self.file_mut(at.source).row_mut(at.index)?;
         row.set_line(next);
-        row.path = row.path.max(Path::Action);
         self.side.push(at);
         Some(touched)
     }

@@ -12,9 +12,9 @@ use std::{
 use jiff::civil::Date;
 use lsty_core::{
     errs::{
-        self, Added, After, Back, Clause as C, Count, Did, Fixed, Hidden,
-        Lsty, Notice, Of as O, Pass, Phrase, Screen, Shown, Source, TaskWords,
-        Tasks, Verb, Waits, Way, Words, render_all,
+        self, Added, After, Back, Clause as C, Count, Did, Fixed, Lsty,
+        Notice, Of as O, Pass, Phrase, Screen, Show, Shown, Source, TaskWords,
+        Tasks, Unseen, Verb, Waits, Way, Words, render_all,
     },
     priority::Priority,
     todotxt::{Holder, Line, Nr, Tags, TokenView},
@@ -25,11 +25,10 @@ use super::{
     claims::shut_held,
     clip::Links,
     failed::quietly,
-    finished::name_finished,
     has_id, line_at, own,
     said::{ClauseKind, KindName, Shut},
 };
-use crate::said::shown;
+use crate::{said::shown, sidebar::TOGGLES};
 
 mod parts;
 
@@ -141,8 +140,9 @@ pub(crate) enum Lie {
     RelinkedAsUnblocked,
     UnblockedAsRelinked,
     FollowedId,
-    LoopedCut,
     CycleCut,
+    /// Whether the files hold the loop, or the write would close it.
+    CycleThere,
     BlockedCycle,
     BlockerText,
     TwinsCount,
@@ -245,6 +245,7 @@ pub(super) fn gate(
     (now, files): (&Rows, [&Files; 2]),
     key: &str,
 ) {
+    press.seen();
     if GATE.with_borrow(Option::is_none) {
         return;
     }
@@ -305,7 +306,7 @@ fn judge(
         };
         // as `pressed` names the truth's: a finished move named by a row no
         // file holds is refused by the reader, not a check
-        name_finished(&mut lied, now);
+        lied.name_tasks(now);
         lied
     };
     let Ok(lied) = catch_unwind(AssertUnwindSafe(read)) else {
@@ -716,12 +717,23 @@ impl Leaf<'_> {
             Self::Did(did) => {
                 nth(did, [(Lie::TasksDidAs, other_did(*did))], j)
             }
-            Self::Hidden(switch) => {
-                nth(switch, [(Lie::HiddenSwitch, other_hidden(*switch))], j)
+            Self::Hidden(show) => {
+                let others = [
+                    other_hidden(show),
+                    Show::new(
+                        usize::from(show.esc() == 0),
+                        show.gc(),
+                        show.switches().to_vec(),
+                    ),
+                ];
+                nth(show, others.map(|other| (Lie::HiddenSwitch, other)), j)
             }
-            Self::Others(other) => {
-                flip(other, Lie::HiddenAsOtherShown, [false, true], j)
-            }
+            Self::Others(other) => flip(
+                other,
+                Lie::HiddenAsOtherShown,
+                [Unseen::All, Unseen::Acted],
+                j,
+            ),
             Self::Verb(verb) => {
                 flip(verb, Lie::RunVerb, [Verb::Do, Verb::Reopen], j)
             }
@@ -880,16 +892,16 @@ const fn other_did(did: Did) -> Did {
     }
 }
 
-/// The switch said hidden other than `switch`: the first switch that hides
-/// the twin, else `gc` (`hint.rs`).
-const fn other_hidden(switch: Option<Hidden>) -> Option<Hidden> {
-    match switch {
-        None => Some(Hidden::Done),
-        Some(Hidden::Later) => Some(Hidden::Blocked),
-        Some(Hidden::Blocked) => Some(Hidden::Later),
-        Some(Hidden::Done) => Some(Hidden::Archive),
-        Some(Hidden::Archive) => None,
+/// Switches said hidden other than those of `show`: one more that is not
+/// said, or one fewer when all are (`view.rs`).
+fn other_hidden(show: &Show) -> Show {
+    let mut switches = show.switches().to_vec();
+    let unsaid = TOGGLES.into_iter().find(|w| !switches.contains(w));
+    match unsaid {
+        Some(what) => switches.push(what),
+        None => _ = switches.pop(),
     }
+    Show::new(show.esc(), show.gc(), switches)
 }
 
 /// The notice `notice` that some line the key is over is done (`SomeDone`)
@@ -923,8 +935,7 @@ fn siblings(c: &C, press: &Press<'_>) -> Option<(Lie, C)> {
         C::Unblocked(n) => {
             Some((Lie::UnblockedAsRelinked, C::Relinked(n.clone())))
         }
-        C::Looped(path) => Some((Lie::LoopedCut, C::Looped(cut(path)))),
-        C::Cycle(path) => Some((Lie::CycleCut, C::Cycle(cut(path)))),
+        C::Cycle(p, there) => Some((Lie::CycleCut, C::Cycle(cut(p), *there))),
         C::Unrestored(id) => Some((
             Lie::UnrestoredAsDependentGone,
             C::DependentGone(id.clone(), 1),

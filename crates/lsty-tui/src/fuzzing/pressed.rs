@@ -8,6 +8,7 @@ use lsty_core::{
     dates::Date,
     errs::{Shown, Source},
     keys::Action,
+    todotxt::Line,
 };
 
 #[cfg(test)]
@@ -16,18 +17,24 @@ use super::{
     At, Files, Message, Rows, Spot, archived,
     claims::{lines, rows_moved, touched},
     clip::Moved,
+    finished::name_finished,
     line_at,
     lines::{unshown, with_id},
-    said::{Name, Said},
+    said::{Clause, Kind, Name, Said},
 };
 use crate::{
     history::{History, Pair, Way},
+    line::LineKind,
+    messages::words_of,
+    model::Model,
     press::Command,
 };
 
 /// A press and what it said.
 pub(super) struct Press<'a> {
     pub(super) said: Message,
+    /// How many `<Esc>` lead back to the list in NORMAL after the key.
+    pub(super) escapes: usize,
     /// The places of the rows before the key.
     pub(super) was: &'a Rows,
     /// The files as the list before the key read them.
@@ -68,6 +75,15 @@ pub(super) struct Press<'a> {
     /// The lines after the key that its step wrote over with the bytes they
     /// held, as finishing an interrupted move can.
     pub(super) onto: &'a [Spot],
+    /// Whether the key committed a text write: a field, or a prompt on
+    /// tasks ([`typed`]).
+    pub(super) typed: bool,
+    /// The new task whose commit the key refused: the place of its field,
+    /// still open, and the line typed in it.
+    pub(super) draft: Option<(usize, &'a str)>,
+    /// The files the write of the key staged when it refused, as the core
+    /// handed them out: none when it did not refuse.
+    pub(super) staged: Option<&'a Files>,
 }
 
 /// Each kind of clause a check read and the class of the key that said it.
@@ -80,6 +96,18 @@ thread_local! {
     /// ([`Press::seen`]).
     pub(crate) static SEEN: RefCell<Option<Kinds>> =
         const { RefCell::new(None) };
+}
+
+/// The place and the line of the new task whose commit (`typed`) wrote
+/// nothing over the first files and left its field open.
+pub(super) fn draft(
+    model: &Model,
+    typed: bool,
+    [before, wrote]: [&Files; 2],
+) -> Option<(usize, String)> {
+    let refused = typed && before == wrote && model.new_field();
+    let open = model.edit.as_ref().filter(|_| refused)?;
+    Some((model.field_at() + 1, open.field.text().to_owned()))
 }
 
 impl<'a> Press<'a> {
@@ -105,6 +133,38 @@ impl<'a> Press<'a> {
             Some(Way::Redo) => "redo",
             None if self.files[0] != self.files[1] => "write",
             None => "refused",
+        }
+    }
+
+    /// Names the tasks the message names by where the key left them by what
+    /// the checks read: [`name_finished`], [`Press::name_draft`].
+    pub(super) fn name_tasks(&mut self, now: &Rows) {
+        name_finished(self, now);
+        self.name_draft();
+    }
+
+    /// Names the task of the open field ([`Press::draft`]), which no list
+    /// shows as a row, by its words, as one a refused paste would have added
+    /// is: the message names it by the place the field stands in. Only an
+    /// echo and a loop do: any other clause names a row.
+    pub(super) fn name_draft(&mut self) {
+        let Some((place, line)) = self.draft else {
+            return;
+        };
+        let words = Name::Words(words_of(&Line::parse(line.as_bytes())));
+        let of_draft =
+            |c: &&mut Clause| matches!(c.kind, Kind::Echo(_) | Kind::Cycle(_));
+        let clauses = self.said.clauses.iter_mut().filter(of_draft);
+        let named = clauses.flat_map(|c| {
+            let path = if let Kind::Cycle(cycle) = &mut c.kind {
+                &mut cycle.path[..]
+            } else {
+                &mut []
+            };
+            c.name.iter_mut().chain(path)
+        });
+        for n in named.filter(|n| n.row() == Some(place)) {
+            n.clone_from(&words);
         }
     }
 
@@ -146,6 +206,23 @@ impl<'a> Press<'a> {
     ) -> Option<&'a [u8]> {
         let (files, at) = self.spot(n, at, now);
         line_at(files, at)
+    }
+
+    /// The files a refusal of the key is read against: those its write
+    /// staged when it refused, for a text write ([`typed`]), else the files
+    /// after it. A text write's refusal that handed out none, or files of
+    /// other line counts, fails.
+    pub(super) fn would(&self) -> &Files {
+        let files = self.files[1];
+        if !self.typed {
+            return files;
+        }
+        let key = self.name;
+        let staged =
+            self.staged.unwrap_or_else(|| panic!("no staging: {key}"));
+        let counts = |f: &Files| f.each_ref().map(|f| lines(f).len());
+        assert_eq!(counts(staged), counts(files), "staged lines: {key}");
+        staged
     }
 
     /// The line after the key that is `at` before it, followed as its file
@@ -301,6 +378,18 @@ pub(super) const fn way_of(aim: Option<Action>) -> Option<Way> {
         Some(Action::Undo) => Some(Way::Undo),
         Some(Action::Redo) => Some(Way::Redo),
         _ => None,
+    }
+}
+
+/// Whether `action` commits a text write: a field's text, or an open
+/// prompt on tasks.
+pub(super) fn typed(model: &Model, action: Action) -> bool {
+    match (action, &model.edit, &model.line) {
+        (Action::Commit | Action::Accept, Some(_), _) => true,
+        (Action::Execute, None, Some(l)) => {
+            matches!(l.kind, LineKind::Tasks(_))
+        }
+        _ => false,
     }
 }
 

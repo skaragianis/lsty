@@ -138,6 +138,12 @@ pub(crate) struct Stopped {
 pub(crate) struct History {
     pub(crate) undo: Vec<Step>,
     pub(crate) redo: Vec<Step>,
+    /// The steps this input let go of whose lines may be nowhere else.
+    pub(crate) dropped: Vec<Step>,
+    /// The last write, when it stopped before it replaced the todo file: the
+    /// last yank follows it once a reading shows it whole. A later write
+    /// ends that, as the files may look so by chance after it.
+    pub(crate) owed: Option<Stepped>,
     /// Any other key, or a mouse press, ends it; a message neither ends nor
     /// extends it.
     pub(crate) stopped: Option<Stopped>,
@@ -167,6 +173,36 @@ impl History {
     pub(crate) fn follow(&mut self, moved: &Remap) {
         let at = self.stopped.iter_mut().flat_map(|s| &mut s.at);
         at.for_each(|at| *at = moved.place(*at));
+    }
+
+    /// Keeps the step a new write made, if it has one to undo. Any write
+    /// empties redo, one with nothing to undo too; an undo that stopped and
+    /// was not finished has lines in no file.
+    pub(crate) fn record(&mut self, step: Option<Step>) {
+        self.dropped
+            .extend(self.redo.drain(..).filter(|s| s.rec.unwritten.is_some()));
+        self.undo.extend(step);
+    }
+
+    /// Notes that the files were read as `snap`, for the steps whose write
+    /// stopped ([`UndoRecord::seen`]). Gives the write the last yank is owed
+    /// when that shows it whole.
+    pub(crate) fn seen(&mut self, snap: &Snapshot) -> Option<Stepped> {
+        let steps = self.undo.iter_mut().chain(&mut self.redo);
+        let mut whole = None;
+        for step in steps.chain(&mut self.dropped) {
+            if step.rec.seen(snap) {
+                whole = self.owed.take_if(|by| by.id() == step.id).or(whole);
+            }
+        }
+        whole
+    }
+
+    /// The record of the write `by`, while its step is held.
+    pub(crate) fn record_of(&self, by: Stepped) -> Option<&UndoRecord> {
+        let steps = self.undo.iter().chain(&self.redo).chain(&self.dropped);
+        let mut ours = steps.filter(|step| step.id == by.id());
+        ours.next().map(|step| &step.rec)
     }
 
     const fn stack(&mut self, way: Way) -> &mut Vec<Step> {
@@ -279,13 +315,27 @@ impl Model {
                 let hint = e.hint_said().and_then(Msg::clause);
                 let taken =
                     matches!(hint, Some(Clause::Hint(Hint::NowOn(..))));
-                if e.code() == Code::ExpectMismatch && !taken {
-                    self.hist.stack(way).pop();
+                if !taken
+                    && matches!(e.code(), Code::ExpectMismatch | Code::Cycle)
+                {
+                    self.let_go(way, e.code());
                 }
                 self.fail(&e);
                 e.code() == Code::LockTimeout
             }
         }
+    }
+
+    /// Drops the top step of the stack `way` turns, refused for `code`. One
+    /// refused for a loop takes the links it cut or took with it: a paste
+    /// that wrote them would close the same loop.
+    fn let_go(&mut self, way: Way, code: Code) {
+        let step = self.hist.stack(way).pop();
+        let looped = step.as_ref().filter(|_| code == Code::Cycle);
+        if let Some((step, yank)) = looped.zip(self.clip.as_mut()) {
+            yank.forget(step.id);
+        }
+        self.hist.dropped.extend(step);
     }
 
     /// Shows the files an undo or redo wrote and keeps its record on
@@ -296,13 +346,15 @@ impl Model {
         clock: lsty_core::dates::Clock,
         way: Way,
     ) {
-        let step = self.hist.stack(way).pop();
-        let (Some(record), Some(step)) = (outcome.take_undo(), step) else {
-            return;
-        };
+        let record = outcome.take_undo();
         // what it says only as its own write finds it
         let own = outcome.take_said();
+        // What it read may show its own step whole, which is still held.
         let was = self.accept_read(outcome.read(), &clock);
+        let step = self.hist.stack(way).pop();
+        let (Some(record), Some(step)) = (record, step) else {
+            return;
+        };
         let touched = moves_of(&record, &step.pairs);
         let files = (outcome.read(), outcome.after());
         let retelling = Retelling::new(way, &step.rec, &record, files);
@@ -327,7 +379,7 @@ impl Model {
             touched: &touched,
             step: Stepped::Rewound(step.id, way),
         };
-        self.install(snap, clock, Some(&wrote));
+        self.land(snap, clock, Some(&wrote));
         let namer = self.namer(&was);
         let mut told: Vec<_> =
             told.into_iter().map(|m| namer.msg(m)).collect();
@@ -338,7 +390,6 @@ impl Model {
         shown.extend(told);
         self.message.put(shown, self.visual.is_some());
         self.keep_sticky(&touched);
-        self.keep_links(&record, Stepped::Rewound(step.id, way));
         let next = Step::new(step.id, record, said, step.pairs);
         self.hist.stack(way.back()).push(next);
     }
@@ -516,8 +567,8 @@ type Texts<'a> = Vec<&'a [u8]>;
 struct Origins<'a> {
     /// The todo text paired with a done text, in order.
     todo_of: HashMap<&'a [u8], Texts<'a>>,
-    /// The places of the todo lines the record emptied, by their text,
-    /// in file order. A place is taken once.
+    /// The places of the todo lines the record emptied, by their text, in
+    /// file order. A place is taken once.
     emptied: HashMap<&'a [u8], VecDeque<Place>>,
 }
 
@@ -528,17 +579,15 @@ impl<'a> Origins<'a> {
             todo_of.entry(&*pair.done).or_default().push(&*pair.todo);
         }
         let mut emptied: HashMap<&[u8], VecDeque<Place>> = HashMap::new();
+        let mut empty = |nr: Option<Nr>, text| {
+            let source = Source::Todo;
+            let at = nr.map(|nr| Place { source, nr });
+            emptied.entry(text).or_default().extend(at);
+        };
         let todo = rec.files.iter().find(|f| f.source == Source::Todo);
-        for change in todo.into_iter().flat_map(|f| &f.changes) {
-            if let Some(nr) = change.nr_before
-                && change.after.is_empty()
-            {
-                emptied.entry(&change.before).or_default().push_back(Place {
-                    source: Source::Todo,
-                    nr,
-                });
-            }
-        }
+        let gone = todo.into_iter().flat_map(|f| &f.changes);
+        gone.filter(|c| c.after.is_empty())
+            .for_each(|c| empty(c.nr_before, &*c.before));
         Self { todo_of, emptied }
     }
 

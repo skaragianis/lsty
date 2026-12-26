@@ -9,7 +9,8 @@ use super::{
     clause::{
         Added, After, Back, Blocker, ById, Call, Clause, Count, Did, Fail,
         Failed, File, First, Fixed, Hidden, Hint, Notice, Of, Pass, Phrase,
-        Screen, Settle, Shown, Skip, Status, Tasks, Waits, Way, Words,
+        Screen, Settle, Show, Shown, Skip, Status, Tasks, Unseen, Waits, Way,
+        Words,
     },
     quote,
     said::Part,
@@ -96,23 +97,13 @@ impl<'a> W<'a> {
         self
     }
 
-    fn list(mut self, names: impl IntoIterator<Item = &'a Name>) -> Self {
-        for (i, name) in names.into_iter().enumerate() {
-            if i > 0 {
-                self = self.t(", ");
-            }
-            self = self.n(name);
-        }
+    fn list(mut self, names: &'a [Name]) -> Self {
+        self.0.push(Part::Names(names));
         self
     }
 
     fn blockers(mut self, blockers: &'a [Blocker]) -> Self {
-        for (i, Blocker(name, text)) in blockers.iter().enumerate() {
-            if i > 0 {
-                self = self.t(", ");
-            }
-            self = self.n(name).t(" (").t(text).t(")");
-        }
+        self.0.push(Part::Blockers(blockers));
         self
     }
 
@@ -177,9 +168,9 @@ fn said(clause: &Clause) -> W<'_> {
         Clause::Relinked(names) => w.t("relinked ").list(names),
         Clause::Unblocked(names) => w.t("unblocked ").list(names),
         Clause::Followed(names, now) => followed(w, names, now),
-        Clause::Looped(path) => w.arrows(path).t(" is now a dependency cycle"),
-        Clause::Cycle(path) => {
-            w.arrows(path).t(" would be a dependency cycle")
+        Clause::Cycle(path, there) => {
+            let be = if *there { "is" } else { "would be" };
+            w.arrows(path).t(format!(" {be} a dependency cycle"))
         }
         Clause::Blocked(name, blockers, cycle) => {
             w.t("task ").n(name).blocked(blockers, *cycle)
@@ -603,10 +594,6 @@ fn hinted<'a>(w: W<'a>, hint: &'a Hint) -> W<'a> {
                 None => w,
             }
         }
-        Hint::OwnBlocked(Some(undep)) => {
-            hinted(w, undep).t(", or stop the claim")
-        }
-        Hint::OwnBlocked(None) => w.t("work on the blocker or stop the claim"),
         Hint::StartFirst(call) => ran(w.t("start it first: ").lsty(), call),
         Hint::NewId(at, expect) => w
             .t("use ")
@@ -681,6 +668,7 @@ fn hint_words<'a>(words: Words) -> W<'a> {
             w.t("run \"").lsty().t("help\" for the commands")
         }
         Words::Ended => w.t("ended: is written by lsty do"),
+        Words::OwnBlocked => w.t("work on the blocker or stop the claim"),
         Words::Unstarted => w.t("write it without started:"),
         Words::Claimed => w
             .t("pick another task with ")
@@ -743,17 +731,33 @@ fn unlinked(name: &Shown, why: &str) -> String {
     format!("{name} is archived and {why} — x reopens it first")
 }
 
-/// What the tail of a refusal says when the line acted on is hidden: no twin
-/// of it is shown, or another is and it is not, and the step that shows it.
-fn hidden(switch: Option<Hidden>, other: bool) -> String {
-    let step = switch.map_or_else(
-        || "gc".to_owned(),
-        |what| format!("the {} switch in [5] Filters", what.label()),
-    );
-    if other {
-        format!(", the line it acted on is not shown — {step} shows it")
-    } else {
-        format!(", none shown — {step} shows them")
+/// What the tail of a refusal says when no row shows what a step would
+/// name, and the steps that show it.
+fn hidden(show: &Show, unseen: Unseen) -> String {
+    let names: Vec<_> = show.switches().iter().map(|w| w.label()).collect();
+    let switches = names.split_last().map(|(last, rest)| {
+        if rest.is_empty() {
+            format!("the {last} switch in [5] Filters")
+        } else {
+            let rest = rest.join(", ");
+            format!("the {rest} and {last} switches in [5] Filters")
+        }
+    });
+    let gc = show.gc().then(|| "gc".to_owned());
+    let steps: Vec<_> = gc.into_iter().chain(switches).collect();
+    let mut step = steps.join(" and ");
+    if show.esc() > 0 {
+        let then = if names.is_empty() { "" } else { ", then" };
+        step = format!("{}{then} {step}", "<Esc>".repeat(show.esc()));
+    }
+    let many = usize::from(show.gc()) + names.len() > 1;
+    let shows = if many { "show" } else { "shows" };
+    match unseen {
+        Unseen::All => format!(", none shown — {step} {shows} them"),
+        Unseen::Acted => {
+            format!(", the line it acted on is not shown — {step} {shows} it")
+        }
+        Unseen::Lone => format!(", not shown — {step} {shows} it"),
     }
 }
 
@@ -789,7 +793,7 @@ fn on_screen<'a>(w: W<'a>, screen: &'a Screen) -> W<'a> {
         Screen::Theme(name, path) => {
             saved(&format!("theme {name}"), path.as_deref())
         }
-        Screen::Hidden(switch, other) => hidden(*switch, *other),
+        Screen::Hidden(show, unseen) => hidden(show, *unseen),
         Screen::NewId(at) => format!(" — :id {at} gives one a new id"),
         Screen::RenewId(at) => format!(" — :id {at} gives it a new id"),
         Screen::Sticky => "hides at the next key or in 2 seconds".to_owned(),
@@ -1062,6 +1066,11 @@ mod tests {
         }
     }
 
+    fn gone(switch: Option<Hidden>, unseen: Unseen) -> Screen {
+        let switches = switch.into_iter().collect();
+        Screen::Hidden(Show::new(0, false, switches), unseen)
+    }
+
     /// Rows of [`each_clause_says_its_words`], part 1.
     fn rows_1() -> Vec<(Msg, &'static str)> {
         vec![
@@ -1096,9 +1105,9 @@ mod tests {
                 "1 stopped (was claimed by a1)",
             ),
             (
-                of("1", Of::BlockedBy(blocker(), true))
-                    .with(Hint::OwnBlocked(None)),
-                "1 is blocked by 2 (write) (dependency cycle); work on the \
+                of("1", Of::BlockedBy(blocker(), false))
+                    .with(Hint::Words(Words::OwnBlocked)),
+                "1 is blocked by 2 (write); work on the \
              blocker or stop the claim",
             ),
             (of("1", Of::Line(b"(A) t".to_vec())), "1 (A) t"),
@@ -1205,8 +1214,8 @@ mod tests {
                 "1 deleted; unblocked 2, 3",
             ),
             (
-                Clause::Looped(vec![n("1"), n("2"), n("1")]).into(),
-                "1 → 2 → 1 is now a dependency cycle",
+                Clause::Cycle(vec![n("1"), n("2"), n("1")], true).into(),
+                "1 → 2 → 1 is a dependency cycle",
             ),
             (
                 Clause::Blocked(n("1"), blocker(), false).into(),
@@ -1390,11 +1399,11 @@ mod tests {
             ),
             (
                 of("1", Of::Fixed(Fixed::IsDone))
-                    .with(Clause::Screen(Screen::Hidden(None, false))),
+                    .with(Clause::Screen(gone(None, Unseen::All))),
                 "1 is done, none shown — gc shows them",
             ),
             (
-                screen(Screen::Hidden(Some(Hidden::Done), false)),
+                screen(gone(Some(Hidden::Done), Unseen::All)),
                 ", none shown — the Done switch in [5] Filters shows them",
             ),
             (
@@ -1431,19 +1440,60 @@ mod tests {
         ]
     }
 
+    /// Rows of [`each_clause_says_its_words`], part 9: the steps that show
+    /// tasks no row shows.
+    fn rows_9() -> Vec<(Msg, &'static str)> {
+        let steps = |esc, gc, switches: &[Hidden], unseen| {
+            screen(Screen::Hidden(
+                Show::new(esc, gc, switches.to_vec()),
+                unseen,
+            ))
+        };
+        vec![
+            (
+                steps(
+                    0,
+                    false,
+                    &[Hidden::Later, Hidden::Blocked],
+                    Unseen::All,
+                ),
+                ", none shown — the Later and Blocked switches in [5] \
+                 Filters show them",
+            ),
+            (
+                steps(0, true, &[Hidden::Done], Unseen::Lone),
+                ", not shown — gc and the Done switch in [5] Filters show it",
+            ),
+            (
+                steps(
+                    1,
+                    true,
+                    &[Hidden::Done, Hidden::Later, Hidden::Blocked],
+                    Unseen::Acted,
+                ),
+                ", the line it acted on is not shown — <Esc>, then gc and \
+                 the Done, Later and Blocked switches in [5] Filters show it",
+            ),
+            (
+                screen(gone(None, Unseen::Lone)),
+                ", not shown — gc shows it",
+            ),
+            (
+                screen(gone(None, Unseen::Acted)),
+                ", the line it acted on is not shown — gc shows it",
+            ),
+            (
+                screen(gone(Some(Hidden::Later), Unseen::Acted)),
+                ", the line it acted on is not shown — the Later switch in \
+                 [5] Filters shows it",
+            ),
+        ]
+    }
+
     /// Rows of [`each_clause_says_its_words`], part 7: an id put in place
     /// of one that does not find its task.
     fn rows_7() -> Vec<(Msg, &'static str)> {
         vec![
-            (
-                screen(Screen::Hidden(None, true)),
-                ", the line it acted on is not shown — gc shows it",
-            ),
-            (
-                screen(Screen::Hidden(Some(Hidden::Later), true)),
-                ", the line it acted on is not shown — the Later switch in \
-                 [5] Filters shows it",
-            ),
             (
                 of("1", Of::IsNowId("vpa1".into(), "old/key".into()))
                     .with(Clause::Followed(vec![n("2")], "vpa1".into()))
@@ -1549,6 +1599,7 @@ mod tests {
             rows_6(),
             rows_7(),
             rows_8(),
+            rows_9(),
         ]
         .concat();
         for (mut msg, want) in table {

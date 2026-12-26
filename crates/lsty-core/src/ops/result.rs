@@ -204,6 +204,15 @@ impl Outcome {
         self.undo.take()
     }
 
+    /// The outcome of a write that stopped before it replaced the file
+    /// `unwritten`, if it left one.
+    pub(super) fn stopped(mut self, unwritten: Option<Source>) -> Self {
+        if let Some(rec) = &mut self.undo {
+            rec.unwritten = unwritten;
+        }
+        self
+    }
+
     /// The lists as the operation left them, moved out of the outcome.
     pub fn into_after(self) -> Snapshot {
         // The same list when nothing was staged: it is moved then too.
@@ -347,9 +356,9 @@ impl Tx {
     /// an id that does not find it is typed by its line.
     fn place_names(&self, messages: &mut [Msg], after: &Snapshot) {
         let (todo, done) = (self.todo.positions(), self.done.positions());
-        for name in messages.iter_mut().flat_map(Msg::names_mut) {
+        let mut place = |name: &mut Name| {
             let Some(at @ LineRef { source, index }) = name.row() else {
-                continue;
+                return;
             };
             name.row = StagedRow::None;
             let staged = std::mem::take(&mut name.staged);
@@ -371,6 +380,9 @@ impl Tx {
                 }
                 _ => {}
             }
+        };
+        for msg in messages {
+            msg.each_name(&mut place);
         }
     }
 
@@ -420,7 +432,8 @@ impl Tx {
         // a file written over is recorded though its bytes stay, so that
         // the line written over must stand for an undo or redo
         let over = [Source::Todo, Source::Done].into_iter().filter(|s| {
-            !written.contains(s) && self.over.iter().any(|r| r.source == *s)
+            !s.pick(todo, done).writes
+                && self.over.iter().any(|r| r.source == *s)
         });
         let sources = written.iter().copied().chain(over);
         // a loop, not a collect: the fold of a chain would make the record
@@ -447,6 +460,7 @@ impl Tx {
         UndoRecord {
             action: action.to_owned(),
             files,
+            unwritten: None,
         }
     }
 }
@@ -484,21 +498,22 @@ fn new_id_hints(after: &Snapshot, tasks: &[TaskId]) -> Vec<Hint> {
         if after.found_text(task).is_some() || !seen.insert(id) {
             continue;
         }
-        hints.push(new_id_hint(after, task, id));
+        let nr = task.nr();
+        let place = Some(Place::Written(nr));
+        let name = Name::new(task.handle(), task.source(), place);
+        hints.push(renewal(after, task, name));
     }
     hints
 }
 
-/// The `lsty id` that gives `task` a new id in place of `id`: one more
-/// line has, or one that is not valid.
-fn new_id_hint(after: &Snapshot, task: &Task, id: &[u8]) -> Hint {
-    let at = task.source().numbered(task.nr());
-    let name = Name::new(at, task.source(), Some(Place::Written(task.nr())));
-    let expect = expect_arg(after, task);
-    if after.with_id(id).len() > 1 {
-        Hint::NewId(name, expect)
-    } else {
+/// The `lsty id` that gives `task`, which no id finds, a new one, `name`
+/// its number: its id is on another line too, or lsty may not write it.
+pub(super) fn renewal(snap: &Snapshot, task: &Task, name: Name) -> Hint {
+    let expect = expect_arg(snap, task);
+    if task.found() {
         Hint::RenewId(name, expect)
+    } else {
+        Hint::NewId(name, expect)
     }
 }
 

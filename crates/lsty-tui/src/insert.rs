@@ -220,12 +220,16 @@ enum Change {
     Found,
 }
 
-/// The place of the first line an operation wrote.
-pub(crate) fn first_touched(outcome: &Outcome) -> Option<Place> {
-    places(outcome.after(), outcome.tasks()).first().copied()
-}
-
 impl Model {
+    /// The place of the first line an operation wrote, once it is shown.
+    pub(crate) fn first_touched(
+        &mut self,
+        outcome: &Outcome,
+    ) -> Option<Place> {
+        let first = places(outcome.after(), outcome.tasks()).first().copied();
+        first.filter(|_| !self.unread())
+    }
+
     /// `edit_description`, `edit_append`, `edit_line_start` and
     /// `change_description`: opens the field on the line of the task
     /// under the cursor.
@@ -532,7 +536,7 @@ impl Model {
                 }
             }
             Ok((outcome, clock)) => {
-                let first = first_touched(&outcome);
+                let first = self.first_touched(&outcome);
                 // The field is as the person will see it when the message
                 // names rows and notes the sticky one.
                 self.adopt_then((outcome, clock), false, |m, _| {

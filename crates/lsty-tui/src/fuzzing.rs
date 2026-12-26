@@ -16,7 +16,7 @@ use jiff::{SignedDuration, Timestamp};
 use lsty_cli::inline_command;
 use lsty_core::{
     config::{Config, Hidden},
-    errs::{Notice, Pass, Source},
+    errs::{Notice, Pass, Source, lossy},
     keys::{Action, Matcher, Mode, Outcome, Stroke, parse_keys},
     todotxt::{Line, TokenView},
 };
@@ -58,7 +58,7 @@ use lines::{
 use places::{checked_alone, named_lines, named_places, own};
 #[cfg(test)]
 pub(crate) use pressed::{Kinds, SEEN};
-use pressed::{Press, way_of};
+use pressed::{Press, typed, way_of};
 use said::{
     By, Clause, Echo, Kind, Link, Message, Name, Of, Said, Tagged, Via,
 };
@@ -69,14 +69,15 @@ pub(crate) use said::{
 };
 use same::{Same, Written, follows};
 use waits::{
-    blocked, cycle_in, found_by, loop_in, loops_said, waits_on, waits_on_one,
+    blocked, cycle_in, cycle_opens, found_by, no_loop_closed, waits_on,
+    waits_on_one,
 };
 
 pub use crate::field::fuzz::field_property;
 use crate::{
     cmdline::{full_name, split_line},
     field::is_sep,
-    focus::Keys,
+    focus::{Focus, Keys},
     hints::dim,
     history::Again,
     insert::Draft,
@@ -491,18 +492,17 @@ impl Side {
         let sticky = self.model.rows.iter().any(|r| r.sticky);
         let (before, day) = (self.kept(), self.model.day_behind().is_some());
         self.keep_before(&before.0);
-        self.clip.behind(&before.0);
         // The strokes before the last wait for it, and, like any key, let go
         // of the sticky tasks: a message names the rows left after them. A
         // count among them covers the rows of the key.
         let at = last_stroke(key).unwrap_or(0);
         keys(&mut self.model, &key[..at]);
+        let typed = asked.is_some_and(|(a, _)| typed(&self.model, a));
         let (rows, runs) = (self.rows(&key[at..]), self.runs(asked));
         let made = self.made(&before.0[0]);
         let (was, listed) = (shown(&self.model), files_read(&self.model));
         let (closed, over) = claims::over(&self.model, asked.map(|(a, _)| a));
-        self.board.take(&keys(&mut self.model, &key[at..]));
-        screen(&self.model, self.model.width, self.model.height);
+        let staged = self.stroke(&key[at..]);
         self.open(&rows);
         let said = self.model.message.text();
         let name = format!("{key} {asked:?} said {said:?} after {trail:?}");
@@ -512,8 +512,10 @@ impl Side {
         let h = &self.model.hist;
         let top = self.steps.at(way_of(aim), [h.undo.len(), h.redo.len()]);
         let (shift, pairs, onto) = pressed::moved(h, top, (&before.0, &wrote));
+        let draft = pressed::draft(&self.model, typed, [&before.0, &wrote]);
         let mut press = Press {
             said: Message::shown(&self.model.message),
+            escapes: self.escapes(),
             was: &was,
             listed: &listed,
             closed,
@@ -530,24 +532,23 @@ impl Side {
             moved: shift.each_ref().map(Vec::as_slice),
             pairs: &pairs,
             onto: &onto,
+            typed,
+            draft: draft.as_ref().map(|(at, line)| (*at, &**line)),
+            staged: staged.as_ref(),
         };
         let now = shown(&self.model);
-        finished::name_finished(&mut press, &now);
-        let files = [&before.0, &wrote];
+        press.name_tasks(&now);
+        self.judge(&press, &now, [&before.0, &wrote]);
         #[cfg(test)]
-        press.seen();
-        self.judge(&press, &now, files);
-        #[cfg(test)]
-        lies::gate(self, &press, (&now, files), key);
+        lies::gate(self, &press, (&now, [&before.0, &wrote]), key);
         match asked {
             Some((_, answer)) if dim(answer) => {
                 let kept = self.dim_kept(&before, sticky, day);
                 assert_eq!(kept, before, "dim {name}");
             }
             Some(_) if writes && !self.typing() => {
-                let message = &self.model.message;
-                let alert =
-                    message.tone == Tone::Alert && message.text().is_some();
+                let m = &self.model.message;
+                let alert = m.tone == Tone::Alert && m.text().is_some();
                 assert!(alert || wrote != before.0, "lit {name}");
             }
             _ => {}
@@ -562,12 +563,15 @@ impl Side {
     fn hold(&mut self, press: &Press<'_>, now: &Rows, files: [&Files; 2]) {
         let hist = &self.model.hist;
         let stacks = [hist.undo.len(), hist.redo.len()];
-        let heads = || heads(press, now);
-        self.steps.push(press, (stacks, files), heads);
         let board = (&self.board, stacks);
         let [before, wrote] = files;
+        let step = self.steps.dropped(press.way(), stacks);
+        let lost = step.map_or_else(Vec::new, |s| clip::lost(s, wrote));
+        self.clip.lose(press, (files, &self.board), &lost);
         self.clip =
             clip_held(take(&mut self.clip), press, (before, wrote), board);
+        let heads = || heads(press, now);
+        self.steps.push(press, (stacks, files), heads);
     }
 
     /// Checks what `press` said: of its files before and after it (`files`),
@@ -589,6 +593,11 @@ impl Side {
         self.steps
             .held(press, (stacks, files), || heads(press, now));
         clip::unrestored_held(&self.clip, press, files);
+        if let Some(step) = self.steps.dropped(press.way(), stacks) {
+            let lost = clip::lost(step, files[1]);
+            let board = (&self.board, files[1]);
+            clip::dropped_held(&self.clip, &lost, board, name);
+        }
         archived_as(now, press);
         let [before, wrote] = files;
         let moves = press.moves();
@@ -705,23 +714,22 @@ impl Side {
         self.history_named(press, (now, [before, wrote]), said);
         // A moved task is the same line at the row it moved to.
         self.moved(press, (before, wrote), now);
-        let mut paths = Vec::new();
         for c in &said.clauses {
             match (&c.name, &c.kind) {
                 (Some(t), Kind::Waits(n, l)) => {
                     waits_on(press, now, (t, n, l));
                 }
                 (Some(t), Kind::Blocked(by)) => blocked(press, now, t, by),
-                (_, Kind::Cycle(path)) => cycle_in(press, now, path),
-                (_, Kind::Loop(path)) => {
-                    paths.push(loop_in(press, now, path));
+                (n, Kind::Cycle(c)) => {
+                    cycle_in(press, now, (n.as_ref(), &c.path));
+                    cycle_opens(press, now, c);
                 }
                 (_, kind) => {
                     assert!(kind.by() != By::Waits, "{kind:?}: {name}");
                 }
             }
         }
-        loops_said(press, &paths);
+        no_loop_closed(press);
         if said.way.is_some() {
             return Vec::new();
         }
@@ -1028,7 +1036,7 @@ impl Side {
             claim.yours =
                 notes.next_if(|c| matches!(c.kind, Kind::Yours)).is_some();
             claim.gone = claim.gone || self.left_blank(press, &claim);
-            let held = Self::claim_held(press, files, &claim);
+            let held = claim.held(press, files);
             assert!(held, "{kind:?} not held: {name}");
             let acted = self.claim_acted(press, files, &claim);
             assert!(acted, "{kind:?} not acted on: {name}");
@@ -1068,32 +1076,6 @@ impl Side {
         named && !to.is_empty() && to.iter().all(blank) && !to.iter().any(sent)
     }
 
-    /// Whether the note of `claim` is true of the line of its task before
-    /// the key and after it; a task the key deleted holds no line after.
-    fn claim_held(
-        press: &Press<'_>,
-        (before, after): (&Files, &Files),
-        claim: &Claim<'_>,
-    ) -> bool {
-        let held = |l| Held::at(before, l);
-        if claim.gone {
-            let was = claim.row.and_then(|n| press.was.get(&n));
-            let then = |&at| Held::at(press.listed, at);
-            return was.is_some_and(|at| {
-                claim.true_of([&then(at), &Held::default()])
-            });
-        }
-        let later = claim
-            .after
-            .map_or_else(Held::default, |at| Held::at(after, at));
-        let holds = |at| claim.true_of([&held(at), &later]);
-        match claim.before {
-            Some(at) => holds(at),
-            None => (claim.sent.iter().flatten())
-                .any(|h| claim.true_of([h, &later])),
-        }
-    }
-
     /// Whether the task of `claim` is one the key acted on: a task the key
     /// deleted by its row before the key; any other by its line, the one
     /// its row stands on after the key, for a key that is no move (a move
@@ -1131,6 +1113,15 @@ impl Side {
         matches!(self.model.key_mode(), Mode::Normal | Mode::Visual)
     }
 
+    /// Presses the last stroke of a key and draws the screen: the files its
+    /// write staged, when it refused. Each press takes them, so none are left
+    /// from an earlier one.
+    fn stroke(&mut self, key: &str) -> Option<Files> {
+        self.board.take(&keys(&mut self.model, key));
+        screen(&self.model, self.model.width, self.model.height);
+        self.model.live.would.take()
+    }
+
     /// A field the key left open keeps the lines the key was to write on.
     fn open(&mut self, seen: &[(usize, usize)]) {
         let lines = if self.typing() { seen } else { &[] };
@@ -1146,6 +1137,16 @@ impl Side {
     fn on_colon(&self) -> bool {
         let kind = self.model.line.as_ref().map(|l| &l.kind);
         matches!(kind, Some(LineKind::Command))
+    }
+
+    /// How many `<Esc>` lead back to the list in NORMAL: one for the line
+    /// that has the keys and one for VISUAL while the list has the focus,
+    /// which the `:` line ends with it.
+    fn escapes(&self) -> usize {
+        let line = matches!(self.model.keys_to(), Keys::Line);
+        let listed = self.model.focus == Focus::List;
+        let visual = self.model.visual.is_some() && listed && !self.on_colon();
+        usize::from(line) + usize::from(visual)
     }
 
     /// What the `:` line holds after the range of the selection, `'<,'>`,
@@ -1407,7 +1408,7 @@ fn archived_as(now: &Rows, press: &Press<'_>) {
 /// The `id:` of the line at `(file, at)`.
 fn id_at(files: &Files, (file, at): (usize, usize)) -> Option<String> {
     let line = Line::parse(files[file].split(|b| *b == b'\n').nth(at)?);
-    Some(String::from_utf8_lossy(line.tags().id?).into_owned())
+    Some(lossy(line.tags().id?))
 }
 
 /// The line of todo.txt that carries `id:` with the value `id`.

@@ -43,11 +43,12 @@ where
 pub(super) enum Rules {
     /// Claims, stamps, ids and cycles are checked.
     Apply,
-    /// The plan restores what was there and checks it itself.
+    /// As `Apply`, of lines brought back: the hint of a loop they close cuts
+    /// any link of it that the file holds.
+    Paste,
+    /// The plan restores what was there and checks it itself, but for the
+    /// loops it leaves.
     Skip,
-    /// As `Apply`, but a `dep:` that closes a loop, through tasks open or
-    /// done, is only said, so that typing is never lost.
-    WarnCycles,
 }
 
 /// The stamps of the todo file and the done file.
@@ -132,6 +133,10 @@ where
     tx.records = env.record_undo && !env.dry;
     if let Err(mut e) = planned(env, &mut tx, rules, plan) {
         e.names_mut().for_each(|name| tx.as_read(name));
+        #[cfg(feature = "fuzzing")]
+        if let Some(slot) = env.would_back {
+            slot.set(Some([tx.todo.build(), tx.done.build()]));
+        }
         // Only a reading made here is worth showing: it says what is there.
         // The names in the error are lines of it.
         if held.is_none() {
@@ -143,13 +148,7 @@ where
     if pass.done == Mode::Shared && sealed.stages_done() {
         return Ok(None);
     }
-    let written = if env.dry {
-        Vec::new()
-    } else {
-        let written = sealed.write(env);
-        written.map_err(|e| told(e, sealed.tx.finished.as_ref()))?
-    };
-    Ok(Some(sealed.report(env, action, &written)))
+    sealed.write(env, action).map(Some)
 }
 
 /// Checks that the lines the action was aimed at are there, lets `plan`
@@ -164,24 +163,24 @@ where
     plan(tx)?;
     // Nothing pairs lines after the plan.
     tx.filed = HashMap::new();
-    if rules != Rules::Skip {
-        tx.cascade(env);
-        let started = tx.check_claims(env)?;
-        // Ids first: a clash is told as one, not as a dep that names it.
-        tx.check_ids()?;
-        tx.check_stamps()?;
-        // No rule after the stamps asks about the lines of an id: what
-        // answers it goes before the checks that build the list after.
-        tx.forget_holders();
-        // A task that waits for itself is told as a loop, not as blocked.
-        if rules == Rules::Apply {
-            tx.check_cycles(env)?;
-        }
-        tx.check_not_blocked(env, &started)?;
-        let stops = tx.stop_blocked(env);
-        tx.say_claims(stops);
+    if rules == Rules::Skip {
+        return tx.check_loops(env, rules);
     }
-    tx.say_cycles_back(env);
+    tx.cascade(env);
+    let started = tx.check_claims(env)?;
+    // Ids first: a clash is told as one, not as a dep that names it.
+    tx.check_ids()?;
+    tx.check_stamps()?;
+    // No rule after the stamps asks about the lines of an id: what
+    // answers it goes before the checks that build the list after.
+    tx.forget_holders();
+    // A task that waits for itself is told as a loop, not as blocked.
+    tx.check_loops(env, rules)?;
+    tx.check_not_blocked(env, &started)?;
+    let stops = tx.stop_blocked(env);
+    tx.say_claims(stops);
+    // Built while the rows a stop wrote still hold their parse.
+    tx.snapshot_after(env);
     Ok(())
 }
 
@@ -351,9 +350,9 @@ impl Sealed {
         self.done.changed || self.tx.dest == Some(Source::Done)
     }
 
-    /// Writes each file that changed, the destination first. Returns
-    /// the files written, in order.
-    fn write(&self, env: &Env<'_>) -> Result<Vec<Source>> {
+    /// The files that changed, in the order they are written: the
+    /// destination first.
+    fn order(&self) -> Vec<Source> {
         let mut order: Vec<Source> = [Source::Todo, Source::Done]
             .into_iter()
             .filter(|&s| self.file(s).writes)
@@ -361,6 +360,35 @@ impl Sealed {
         if order.len() == 2 && Some(Source::Done) == self.tx.dest {
             order.reverse();
         }
+        order
+    }
+
+    /// Writes the files, none of them on a dry run, and tells what that
+    /// did. What stands of a write that failed goes to [`Env::stopped`].
+    fn write(self, env: &Env<'_>, action: &str) -> Result<Outcome> {
+        if env.dry {
+            return Ok(self.report(env, action, &[]));
+        }
+        let order = self.order();
+        let Err(halted) = self.write_files(env, &order) else {
+            return Ok(self.report(env, action, &order));
+        };
+        let e = told(halted.error, self.tx.finished.as_ref());
+        if let Some(slot) = env.stopped.filter(|_| halted.renamed > 0) {
+            // The report file goes last: a stop there left both lists whole.
+            let unwritten = order.get(halted.renamed).copied();
+            let ran = self.report(env, action, &order);
+            slot.set(Some(ran.stopped(unwritten)));
+        }
+        Err(e)
+    }
+
+    /// Writes the files of `order`, then the report file.
+    fn write_files(
+        &self,
+        env: &Env<'_>,
+        order: &[Source],
+    ) -> std::result::Result<(), fsio::Halted> {
         let (todo, done) = self.tx.reads;
         let log = self.tx.log.iter();
         let files: Vec<_> = order
@@ -389,7 +417,6 @@ impl Sealed {
                 }
             }))
             .collect();
-        fsio::write_all(&env.found.todo, &files, env.hooks)?;
-        Ok(order)
+        fsio::write_all(&env.found.todo, &files, env.hooks)
     }
 }
