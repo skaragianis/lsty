@@ -288,7 +288,8 @@ fn refused_on_done(n: usize, id: fn(usize) -> String) -> Counted {
 }
 
 /// An edit refused for each `step`th of `n` lines of the done file, halves of
-/// moves of one id, each of its own day: each has its other half.
+/// moves of one id, each of its own day: each has its other half. As many
+/// lines of the todo file share an id that no line of the done file has.
 fn refused_on_halves(n: usize, step: usize) -> Counted {
     let each = |i: usize| {
         format!(
@@ -300,12 +301,48 @@ fn refused_on_halves(n: usize, step: usize) -> Counted {
     // the todo file from the oldest on, the done file from the newest
     let todo = (0..n).map(each).collect::<String>();
     let done = (0..n).rev().map(each).collect::<String>();
-    let dir = folder(&todo, Some(&done));
+    let dir = folder(todo + &"x 2026-09-01 T id:t\n".repeat(n), Some(&done));
     let some = (1..=n).step_by(step).map(|i| format!("done:{i}"));
     let some = target(&some.collect::<Vec<_>>().join(","));
     counted(|| {
         append(&dir.env(), &some, "x").expect_err("archived");
     })
+}
+
+/// What a start refused for a done line of the todo file reads of its id,
+/// which `n` lines of the done file have, its half among them.
+fn refused_beside_twins(n: usize) -> usize {
+    let done = "x 2026-09-28 D id:u\n".repeat(n);
+    let dir = folder("x 2026-09-28 D id:u\n", Some(&done));
+    let read = counted(|| {
+        let opts = ClaimOpts::default();
+        start(&dir.env(), &target("1"), opts).expect_err("done");
+    });
+    read.looked + read.compared + read.words
+}
+
+/// What the last `n` of `2 * n` lines look at when a `wontdo` passes over
+/// them, each the half of a stopped move with `records` of other days. The
+/// first of them use up what the hints of a call may read.
+fn passed_over_past_the_room(n: usize, records: usize) -> usize {
+    let of = |day: usize| {
+        let each = move |i| format!("x 2026-09-{day} D id:d{i}\n");
+        (0..2 * n).map(each).collect::<String>()
+    };
+    let done = (28 - records..=28).map(of).collect::<String>();
+    let dir = folder(of(28), Some(&done));
+    let looked = |most: usize| {
+        let all = target(&nrs(1..=most));
+        let opts = DoOpts {
+            wontdo: true,
+            ..DoOpts::default()
+        };
+        counted(|| {
+            finish(&dir.env(), &all, opts).expect("passed over");
+        })
+        .looked
+    };
+    looked(2 * n) - looked(n)
 }
 
 /// An edit refused for one line of the done file, with `n` ids on a line of
@@ -877,6 +914,20 @@ const LINEAR_ROWS: &[Flat] =
 /// them.
 const FLAT_ROWS: &[Flat] = &[
     (
+        "a start refused beside twins past what a hint reads: read past \
+         three searches for the id",
+        |n| refused_beside_twins(8 * n) - 3 * (8 * n).ilog2() as usize,
+    ),
+    (
+        "lines passed over past what the hints of a call read: looked past \
+         those with no record",
+        |n| {
+            let [with, without] =
+                [2, 0].map(|days| passed_over_past_the_room(n, days));
+            with - without
+        },
+    ),
+    (
         "a refused edit of done lines, an id each: looked past two",
         |n| refused_on_done(n, |i| format!("d{i}")).looked - 2 * n,
     ),
@@ -1034,6 +1085,15 @@ fn one_id_on_many_lines_costs_each_line_the_same() {
         let (small, large) = (size(25), size(100));
         assert!(large < 5 * small, "{at}: {small}, then {large}");
     }
+    // a half with no twin leaves none, so no line is read for that; and the
+    // room a hint has ends in this range: no id reads more, on any lines
+    let most = (30..50).map(refused_beside_twins).max();
+    let (one, read) = (refused_beside_twins(1), refused_beside_twins(3000));
+    assert_eq!(
+        (one, Some(read) <= most),
+        (5, true),
+        "past the room {read}, within it {most:?}"
+    );
     let one = refused_among_shared_ids(100).looked;
     assert!(one < 100, "one refused line looks at its own id, not {one}");
     // many ask of every line in one go, one walks its own id

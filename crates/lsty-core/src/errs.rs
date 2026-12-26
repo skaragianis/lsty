@@ -260,8 +260,9 @@ impl Source {
     /// How a line number of this file is written in a reference and in
     /// messages: the number, with `done:` before a number of the done
     /// file.
-    pub fn numbered(self, nr: impl fmt::Display) -> String {
-        format!("{}{nr}", self.prefix())
+    pub fn numbered(self, nr: impl Into<i64>) -> String {
+        let mut digits = fmt::NumBuffer::new();
+        [self.prefix(), nr.into().format_into(&mut digits)].concat()
     }
 
     /// What goes before a line number of this file: `done:` for the
@@ -617,8 +618,8 @@ mod tests {
         assert_eq!(Source::Todo.numbered(7), "7");
         assert_eq!(Source::Done.numbered(7), "done:7");
         assert_eq!(
-            Source::Done.numbered(format_args!("{:03}", 7)),
-            "done:007"
+            Source::Done.numbered(i64::MIN),
+            format!("done:{}", i64::MIN)
         );
     }
 

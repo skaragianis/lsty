@@ -10,7 +10,10 @@ use std::{
 use allocation_counter::measure;
 use tempfile::TempDir;
 
-use super::{Env, Grant, Outcome, PriPair, Target, edit_typed};
+use super::{
+    ClaimOpts, Env, Grant, Outcome, PriPair, Target, edit_typed, id,
+    parse_refs, reopen,
+};
 use crate::{
     config::Config,
     dates::Clock,
@@ -229,6 +232,30 @@ impl Hooks for Order {
     }
 }
 
+/// Runs `hint` as printed when it says to reopen tasks or to give one a new
+/// id: whether it does.
+pub(super) fn follow(env: &Env<'_>, hint: &str) -> bool {
+    let said = hint.strip_prefix("use lsty ").unwrap_or_default();
+    let said = said.trim_end_matches(" first");
+    let said = said.trim_end_matches(" to give one a new id");
+    let ran = if let Some(refs) = said.strip_prefix("reopen ") {
+        let targets = parse_refs(&refs.replace(' ', ",")).expect(hint);
+        reopen(env, &targets, ClaimOpts::default())
+    } else if let Some(said) = said.strip_prefix("id ") {
+        let (name, guard) = said.split_once(" --expect ").unzip();
+        let mut targets = parse_refs(name.unwrap_or(said)).expect(hint);
+        if let Some(text) = guard {
+            let exact = !env.actor.is_human();
+            targets[0].set_expect(text.trim_matches('\''), exact);
+        }
+        id(env, &targets, None)
+    } else {
+        return false;
+    };
+    assert!(ran.is_ok(), "{hint}: {ran:?}");
+    true
+}
+
 /// Lines as a file holds them: each ends in a newline.
 pub(super) fn lines(rows: &[&str]) -> String {
     rows.join("\n") + "\n"
@@ -260,7 +287,7 @@ pub(super) fn counted(run: impl FnOnce()) -> Counted {
     super::claim::SOUGHT.set(0);
     super::staged::SCANNED.set(0);
     super::moves::COMPARED.set(0);
-    super::reopen::ASKED.set(0);
+    reopen::ASKED.set(0);
     crate::todotxt::WORDS.set(0);
     let calls = measure(run).count_total;
     Counted {
@@ -271,7 +298,7 @@ pub(super) fn counted(run: impl FnOnce()) -> Counted {
         sought: super::claim::SOUGHT.get(),
         scanned: super::staged::SCANNED.get(),
         compared: super::moves::COMPARED.get(),
-        asked: super::reopen::ASKED.get(),
+        asked: reopen::ASKED.get(),
         words: crate::todotxt::WORDS.get(),
     }
 }

@@ -5,7 +5,7 @@ use std::{
 
 use super::{
     PriPair, Target, depri, parse_letter, pri,
-    test_util::{folder, pair, parts, said},
+    test_util::{folder, follow, pair, parts, said},
 };
 use crate::{
     errs::{Code, Source},
@@ -206,16 +206,52 @@ fn depri_done() {
         (Code::WrongState, "1 is done", "use lsty reopen 1 first")
     );
     assert_eq!(err.text("state"), Some("done"));
-    // the hint repeats the whole call with the reopen
-    // also where the half of a line is beside a twin
-    let halves = "x 2026-09-28 (A) Fix id:k\nx 2026-09-28 C id:k\n";
-    for done in [None, Some(halves)] {
-        let dir = folder("x 2026-09-28 (A) Fix id:k\n(B) Plan\n", done);
+    // the hint repeats the whole call with the reopen, but where the half of
+    // a line is beside a twin, which takes a new id first; and it is for the
+    // refused line alone when the id is on more lines than a hint reads
+    let half = "x 2026-09-28 (A) Fix id:k\n";
+    let twin = format!("{half}x 2026-09-28 C id:k\nx 2026-09-28 D id:k\n");
+    let records =
+        |n| half.to_owned() + &"x 2026-09-27 (A) Fix id:k\n".repeat(n);
+    let new_id = "use lsty id done:2 --expect 'C' to give one a new id";
+    let twin_of_many =
+        records(22).replacen('\n', "\nx 2026-09-28 C id:k\n", 1);
+    let rows = [
+        (None, "use lsty reopen 2 1 first"),
+        (Some(twin), new_id),
+        (Some(twin_of_many), new_id),
+        (Some(records(21)), "use lsty reopen 2 1 first"),
+        (Some(records(22)), "use lsty reopen 1 first"),
+        (Some(records(44)), "use lsty reopen 1 first"),
+        (Some(records(45)), "use lsty reopen 1 first"),
+    ];
+    for (done, hint) in rows {
+        let dir = folder(format!("{half}(B) Plan\n"), done.as_deref());
         let err = depri(&dir.env(), &[Target::todo(2), Target::todo(1)]);
-        assert_eq!(parts(&err.unwrap_err()).2, "use lsty reopen 2 1 first");
+        assert_eq!(parts(&err.unwrap_err()).2, hint);
         let pairs = [pair(2, None), pair(1, None)];
         let err = pri(&dir.env(), &pairs).unwrap_err();
-        assert_eq!(parts(&err).2, "use lsty reopen 2 1 first");
+        assert_eq!(parts(&err).2, hint);
+        follow(&dir.env(), hint);
+    }
+    // nor is a whole call judged of more words than that, a line named twice
+    // counted once
+    let short = "x 2026-09-25 C id:k\nx 2026-09-24 C id:k\n";
+    let done = Target::at(Source::Done, 3);
+    let calls = [
+        (vec![Target::todo(3), done, Target::todo(2)], "3"),
+        (vec![Target::todo(2), Target::todo(2)], "2 2"),
+    ];
+    for words in ["w ".repeat(34), "w".repeat(34 * 64) + " "] {
+        let long = |day: i64| format!("x 2026-09-{day} {words}id:k\n");
+        let todo = format!("Plan\n{}{}", long(27), long(28));
+        for (call, hinted) in &calls {
+            let dir = folder(&*todo, Some(&format!("{short}{}", long(28))));
+            let err = depri(&dir.env(), call).unwrap_err();
+            let hint = format!("use lsty reopen {hinted} first");
+            assert_eq!(parts(&err).2, hint);
+            follow(&dir.env(), &hint);
+        }
     }
 }
 
@@ -305,7 +341,7 @@ const ERRORS: &[ErrRow] = &[
         "use lsty del 1",
         Some("done"),
     ),
-    // `id` would leave it as it is: the reopening names the line to change
+    // the reopening would leave the twin, so the hint is its own
     (
         "done task, its half beside a twin",
         "x 2026-09-28 Fix id:k\n",
@@ -314,7 +350,7 @@ const ERRORS: &[ErrRow] = &[
         Some(Priority::A),
         Code::WrongState,
         "1 is done",
-        "use lsty reopen 1 first",
+        "use lsty id done:2 --expect 'Plan' to give one a new id",
         Some("done"),
     ),
     (
@@ -367,6 +403,7 @@ fn pri_errors() {
         assert_eq!(parts(&err), (*code, *msg, *hint), "{name}");
         assert_eq!(err.text("state"), *state, "{name}");
         assert_eq!(dir.todo(), *todo, "{name}: file");
+        follow(&dir.env(), hint);
     }
 }
 
