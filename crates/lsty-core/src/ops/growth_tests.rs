@@ -287,9 +287,9 @@ fn refused_on_done(n: usize, id: fn(usize) -> String) -> Counted {
     })
 }
 
-/// An edit refused for every other of `n` lines of the done file, halves of
+/// An edit refused for each `step`th of `n` lines of the done file, halves of
 /// moves of one id, each of its own day: each has its other half.
-fn refused_on_halves(n: usize) -> Counted {
+fn refused_on_halves(n: usize, step: usize) -> Counted {
     let each = |i: usize| {
         format!(
             "x 2026-{:02}-{:02} wontdo:true id:u\n",
@@ -297,12 +297,14 @@ fn refused_on_halves(n: usize) -> Counted {
             i % 28 + 1
         )
     };
-    let halves = (0..n).map(each).collect::<String>();
-    let dir = folder(&halves, Some(&halves));
-    let every_other = (1..=n).step_by(2).map(|i| format!("done:{i}"));
-    let every_other = target(&every_other.collect::<Vec<_>>().join(","));
+    // the todo file from the oldest on, the done file from the newest
+    let todo = (0..n).map(each).collect::<String>();
+    let done = (0..n).rev().map(each).collect::<String>();
+    let dir = folder(&todo, Some(&done));
+    let some = (1..=n).step_by(step).map(|i| format!("done:{i}"));
+    let some = target(&some.collect::<Vec<_>>().join(","));
     counted(|| {
-        append(&dir.env(), &every_other, "x").expect_err("archived");
+        append(&dir.env(), &some, "x").expect_err("archived");
     })
 }
 
@@ -888,7 +890,7 @@ const FLAT_ROWS: &[Flat] = &[
         },
     ),
     ("a refused edit of halves: facts asked", |n| {
-        refused_on_halves(n).asked
+        refused_on_halves(n, 2).asked
     }),
     ("two tasks depending on a plain one: entered", |n| {
         plain_depended_on(n).entered
@@ -1034,8 +1036,11 @@ fn one_id_on_many_lines_costs_each_line_the_same() {
     }
     let one = refused_among_shared_ids(100).looked;
     assert!(one < 100, "one refused line looks at its own id, not {one}");
-    let halves = refused_on_halves(100).looked;
-    assert!(halves < 400, "halves are looked at in one go, not {halves}");
+    // many ask of every line in one go, one walks its own id
+    for (step, most) in [(2, 600), (100, 450)] {
+        let looked = refused_on_halves(100, step).looked;
+        assert!(looked < most, "halves, each {step}th: {looked}");
+    }
 }
 
 /// The rows each pass over a file visits, for a write of ten tasks with ids

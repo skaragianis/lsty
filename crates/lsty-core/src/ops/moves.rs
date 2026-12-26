@@ -3,10 +3,12 @@
 //! putting a line into the done file.
 
 use std::{
+    borrow::Cow,
     cell::{Cell, OnceCell},
     collections::HashMap,
     iter::successors,
     mem,
+    ops::Range,
     sync::Arc,
 };
 
@@ -1036,35 +1038,104 @@ impl Keeps {
 
 /// Both lines of each whole move (see [`Keeps::is_whole`]).
 fn whole_moves(snap: &Snapshot) -> TaskSet {
-    let all = snap.tasks().len();
-    let (mut whole, mut days) = (TaskSet::default(), Vec::new());
+    // a file is in the order of its days as a rule
+    let as_it_is = whole_by_day(snap, |at| Cow::Borrowed(snap.run_at(at)));
+    let sorted = |at| {
+        let mut lines = snap.run_at(at).to_vec();
+        lines.sort_unstable_by_key(|&i| day_at(snap, i));
+        Cow::Owned(lines)
+    };
+    let whole = as_it_is.or_else(|| whole_by_day(snap, sorted));
+    whole.unwrap_or_default()
+}
+
+/// [`whole_moves`], a day at a time, when the `lines` of each id in each file
+/// are in the order of their days.
+fn whole_by_day<'s>(
+    snap: &'s Snapshot,
+    lines: impl Fn(Range<usize>) -> Cow<'s, [usize]>,
+) -> Option<TaskSet> {
+    let mut whole = TaskSet::default();
     for [todo, done] in snap.shared_runs() {
-        if todo.is_empty() || done.is_empty() {
-            continue;
-        }
-        let lines = snap.run_at(todo.start..done.end);
-        days.clear();
-        days.reserve(lines.len());
-        days.extend(lines.iter().map_while(|&i| {
-            let (task, line) = snap.sharer(i)?;
-            line.is_done().then(|| (line.completed_day(), (task, line)))
-        }));
-        // an open line may be a copy of any
-        if days.len() < lines.len() {
-            continue;
-        }
-        // it merges runs, and each file is one as a rule
-        days.sort_by_key(|&(day, _)| day);
-        for of_day in days.chunk_by(|a, b| a.0 == b.0) {
-            let &[(_, a), (_, b)] = of_day else {
-                continue;
-            };
-            if is_move([a, b]) {
-                whole.pair(a.0.task_id(), Some(b.0.task_id()), all);
-            }
+        if !todo.is_empty() && !done.is_empty() {
+            pair_days(snap, [&lines(todo), &lines(done)], &mut whole)?;
         }
     }
-    whole
+    Some(whole)
+}
+
+/// Adds to `whole` both lines of each whole move of one id, whose lines in
+/// both `files` are given; `None` where they are out of the order of days.
+#[expect(clippy::inline_always, reason = "a call of its own costs each day")]
+#[inline(always)]
+fn pair_days(
+    snap: &Snapshot,
+    files: [&[usize]; 2],
+    whole: &mut TaskSet,
+) -> Option<()> {
+    let mut next = by_day(snap, files);
+    let mut first = next();
+    // an open line, before all others, may be a copy of any
+    while first.0 != OPEN && first.0 != NO_LINE {
+        let (day, a) = first;
+        let second = next();
+        first = second;
+        let mut of_day = 1;
+        while first.0 == day {
+            of_day += 1;
+            first = next();
+        }
+        if first.0 < day {
+            return None;
+        }
+        let two = (of_day == 2).then_some((a, second.1));
+        let two = two.and_then(|(a, b)| snap.sharer(a).zip(snap.sharer(b)));
+        if let Some((a, b)) = two.filter(|&(a, b)| is_move([a, b])) {
+            let half = Some(b.0.task_id());
+            whole.pair(a.0.task_id(), half, snap.tasks().len());
+        }
+    }
+    Some(())
+}
+
+/// The day of an open line, and that of no line.
+const OPEN: u64 = 0;
+const NO_LINE: u64 = u64::MAX;
+
+/// The day of the line at an index of the list, as a number in their order.
+fn day_at(snap: &Snapshot, i: usize) -> u64 {
+    match snap.sharer(i) {
+        Some((_, line)) if line.is_done() => line.completed_day() + 1,
+        Some(_) => OPEN,
+        None => NO_LINE,
+    }
+}
+
+/// Gives the lines of an id in both `files`, each after its day, from the
+/// first day on.
+fn by_day<'a>(
+    snap: &'a Snapshot,
+    files: [&'a [usize]; 2],
+) -> impl FnMut() -> (u64, usize) {
+    let mut files = files.map(|lines| {
+        let day = |i: Option<&usize>| i.map(|&i| day_at(snap, i));
+        let back = day(lines.first()) > day(lines.last());
+        let mut lines = lines.iter();
+        let mut read = move || {
+            let i = if back {
+                lines.next_back()
+            } else {
+                lines.next()
+            };
+            i.map_or((NO_LINE, 0), |&i| (day_at(snap, i), i))
+        };
+        (read(), read)
+    });
+    move || {
+        let [todo, done] = &mut files;
+        let file = if done.0.0 < todo.0.0 { done } else { todo };
+        mem::replace(&mut file.0, (file.1)())
+    }
 }
 
 /// Whether the two, the first two of their id and day, are the halves of one
