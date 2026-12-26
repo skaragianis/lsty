@@ -559,12 +559,32 @@ impl Yank {
     /// has again.
     fn keep_lost(&mut self, here: &HashSet<&[u8]>) {
         let keep = |l: &YankLine| l.lost && !here.contains(&l.raw[..]);
-        self.links.retain(|_, links| {
-            let (before, line) = self.lines.split_at(links.line);
-            links.line = before.iter().filter(|l| keep(l)).count();
-            keep(&line[0])
+        if self.links.is_empty() {
+            self.lines.retain(keep);
+        } else {
+            self.keep_linked(keep);
+        }
+    }
+
+    /// Lets go of every line but those to `keep`, with its dependents, and
+    /// gives the lines with dependents their new places. Not inlined: that
+    /// makes the pass above, of a yank with no dependents, cost more.
+    #[inline(never)]
+    fn keep_linked(&mut self, keep: impl Fn(&YankLine) -> bool) {
+        // where each line goes, unless it is let go
+        let mut places = Vec::with_capacity(self.lines.len());
+        let mut next = 0;
+        self.lines.retain(|line| {
+            let kept = keep(line);
+            places.push(kept.then_some(next));
+            next += usize::from(kept);
+            kept
         });
-        self.lines.retain(keep);
+        self.links.retain(|_, links| {
+            let place = places[links.line];
+            links.line = place.unwrap_or_default();
+            place.is_some()
+        });
     }
 
     /// Lets go of the dependents the step `step` cut or took: they closed

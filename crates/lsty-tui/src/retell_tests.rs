@@ -139,7 +139,7 @@ const REPLACES: Step = Keys(":replace 1 New<CR>:replace 3 New<CR>");
 
 /// An undo or a redo that is refused for good drops its step: the key again
 /// takes the next one, and what only the step still held is the last yank.
-const REFUSED: [Row<'_>; 31] = [
+const REFUSED: [Row<'_>; 32] = [
     (
         LOOPED,
         &[UNDEP, LOOPED_NOW, Keys("u")],
@@ -266,6 +266,20 @@ const REFUSED: [Row<'_>; 31] = [
             Keys("Gp"),
         ],
         "moved 2 tasks; relinked 3",
+    ),
+    // each with its own line, also once one before that is let go
+    (
+        "A id:a\nB id:b\nC id:c\nP dep:a\nQ dep:b\nR dep:c\nD\n",
+        &[
+            Keys(":replace 7 New<CR>ggVjjd"),
+            Outside("P\nQ\nR now\nNow\n"),
+            Keys("u"),
+            Outside("A id:a\nP\nQ\nR now\nNow\n"),
+            Keys("u"),
+            Keys("Gp"),
+        ],
+        "moved 3 tasks; relinked 3; a dependent of c changed since; \
+         dep:c not restored",
     ),
     // a tag lsty has no meaning for is the person's text, as a `file:`
     (
