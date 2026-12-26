@@ -818,17 +818,15 @@ impl Model {
     /// when the input `cut` the last yank, after all of its lines.
     pub(crate) fn yank_dropped(&mut self, cut: bool) -> Vec<Cmd> {
         let dropped = std::mem::take(&mut self.hist.dropped);
-        if dropped.is_empty() {
+        let Some(first) = dropped.first() else {
             return Vec::new();
-        }
+        };
         let files = [self.snap.todo(), self.snap.done()];
         let mut here: HashSet<&[u8]> =
             files.iter().flat_map(|f| &f.lines).map(Line::raw).collect();
-        if cut && let Some(step) = self.hist.undo.last() {
-            // The lines it took or changed were in the files, not lost.
-            let changes = step.rec.files.iter().flat_map(|f| &f.changes);
-            here.extend(changes.map(|c| &c.before[..]));
-        }
+        // The lines the input took or changed were in the files, not lost.
+        let wrote = self.hist.since(first).flat_map(|s| &s.rec.files);
+        here.extend(wrote.flat_map(|f| &f.changes).map(|c| &c.before[..]));
         let mut yank = self.clip.clone().unwrap_or_default();
         let had = yank.lines.len();
         let took = dropped.iter().filter(|s| yank.take_in(&s.rec, &here));
