@@ -870,8 +870,9 @@ impl Model {
         let text = yank.text.clone();
         let was = self.clip.replace(yank);
         if self.act(Action::Delete, count) {
-            // What the copy says comes after why a delete stopped.
-            self.show_stop();
+            // What the copy says comes after why a delete stopped, and its
+            // hint.
+            self.show_read();
             let cmds = self.yank_dropped(true);
             return if cmds.is_empty() {
                 self.copy_out(text)
