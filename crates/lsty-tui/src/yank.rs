@@ -13,7 +13,7 @@ use lsty_core::{
     list::{Snapshot, Task, TaskId},
     ops::{
         self, Change, ChangeKind, Landing, PasteLine, Place, Relink, Seen,
-        Stand,
+        Stand, UndoRecord,
     },
     todotxt::{Kind, Line, is_structural, trim},
 };
@@ -25,7 +25,7 @@ use crate::{
     model::Model,
     msg::Cmd,
     press::decide,
-    track::{Moves, Remap, Stepped, Wrote, walked},
+    track::{Moves, Remap, Stepped, Wrote, same, walked},
 };
 
 /// A line of the last yank.
@@ -473,43 +473,24 @@ impl Yank {
 
     /// Takes in the lines that only `rec`, a step now dropped, still holds:
     /// those its undo would have put back that `here`, the list, lacks,
-    /// unless a line it wrote has their words. A write that stopped wrote
-    /// only what `here` has: the lines it was to write count too. Tells
-    /// whether there are any.
-    fn take_in(
-        &mut self,
-        rec: &ops::UndoRecord,
-        here: &HashSet<&[u8]>,
-    ) -> bool {
-        let texts = |side: fn(&Change) -> &[u8]| {
-            rec.files.iter().flat_map(move |f| {
-                let had = usize::from(f.source == Source::Todo);
-                let lines = f.changes.iter().map(side);
-                lines.filter(|l| !trim(l).is_empty()).map(move |l| (l, had))
-            })
+    /// unless a line it wrote has their words; of a write that stopped and
+    /// was given up, those the stop left in neither file. Tells whether
+    /// there are any.
+    fn take_in(&mut self, rec: &UndoRecord, here: &HashSet<&[u8]>) -> bool {
+        let mut only: Vec<(Source, &[u8])> = match rec.unwritten {
+            Some(file) => rec.lost(file).collect(),
+            None => unmatched(rec),
         };
-        let lost = |side, stand: &HashSet<Vec<u8>>| -> Vec<(&[u8], usize)> {
-            texts(side)
-                .filter(|(raw, _)| !here.contains(raw))
-                .filter(|(raw, _)| !stand.contains(&words_of(raw)))
-                .collect()
-        };
-        let mut stand: HashSet<Vec<u8>> = texts(|c| &c.after)
-            .filter(|(raw, _)| rec.unwritten.is_none() || here.contains(raw))
-            .map(|(raw, _)| words_of(raw))
-            .collect();
-        let mut only = lost(|c| &c.before, &stand);
-        stand.extend(only.iter().map(|(raw, _)| words_of(raw)));
-        only.extend(lost(|c| &c.after, &stand));
+        only.retain(|(_, raw)| !trim(raw).is_empty() && !here.contains(raw));
         let any = !only.is_empty();
         for line in &mut self.lines {
-            line.lost |= only.iter().any(|(raw, _)| *line.raw == **raw);
+            line.lost |= only.iter().any(|(_, raw)| *line.raw == **raw);
         }
-        only.retain(|(raw, _)| self.lines.iter().all(|l| *l.raw != **raw));
+        only.retain(|(_, raw)| self.lines.iter().all(|l| *l.raw != **raw));
         self.lines
-            .extend(only.into_iter().map(|(raw, had)| YankLine {
+            .extend(only.into_iter().map(|(file, raw)| YankLine {
                 raw: raw.into(),
-                had,
+                had: file.pick(1, 0),
                 lost: true,
             }));
         any
@@ -704,27 +685,36 @@ impl Yank {
         went
     }
 
-    /// Follows the kept dependents to their lines in a new reading. What an
-    /// outside edit did not keep or surely take out is lost: not written
-    /// on any more.
-    fn follow(&mut self, moves: &Moves<'_>) {
-        let write = moves
-            .wrote
-            .map(|(record, step)| Write::new(todo_changes(record), step));
-        for kept in self.kept() {
-            if let Some(write) = &write {
-                kept.written(&moves.remap, write);
-            } else if let Some(landing) = &moves.landing {
-                kept.read(landing);
-            }
-        }
+    /// Follows them through an outside edit, which `landing` compares. What
+    /// it did not keep or surely take out is lost: not written on any more.
+    pub(crate) fn read(&mut self, landing: &Landing) {
+        self.kept().for_each(|kept| kept.read(landing));
+    }
+
+    /// Follows them through `write`, which `remap` follows.
+    fn written(&mut self, remap: &Remap, write: &Write<'_>) {
+        self.kept().for_each(|kept| kept.written(remap, write));
     }
 }
 
 /// The changes `record` made to the todo file.
-fn todo_changes(record: &ops::UndoRecord) -> &[Change] {
+fn todo_changes(record: &UndoRecord) -> &[Change] {
     let todo = record.files.iter().find(|f| f.source == Source::Todo);
     todo.map_or(&[], |f| &f.changes)
+}
+
+/// The lines `rec` itself took out or changed, each with its file, whose
+/// words no line it wrote has; a blank one has none.
+fn unmatched(rec: &UndoRecord) -> Vec<(Source, &[u8])> {
+    let wrote = rec.files.iter().flat_map(|f| &f.changes);
+    let stand: HashSet<_> = wrote
+        .filter(|c| !trim(&c.after).is_empty())
+        .map(|c| words_of(&c.after))
+        .collect();
+    rec.own()
+        .map(|(file, c)| (file, &c.before[..]))
+        .filter(|(_, raw)| !stand.contains(&words_of(raw)))
+        .collect()
 }
 
 /// The id of the line `raw`, when it has one.
@@ -818,15 +808,12 @@ impl Model {
     /// when the input `cut` the last yank, after all of its lines.
     pub(crate) fn yank_dropped(&mut self, cut: bool) -> Vec<Cmd> {
         let dropped = std::mem::take(&mut self.hist.dropped);
-        let Some(first) = dropped.first() else {
+        if dropped.is_empty() {
             return Vec::new();
-        };
+        }
         let files = [self.snap.todo(), self.snap.done()];
-        let mut here: HashSet<&[u8]> =
+        let here: HashSet<&[u8]> =
             files.iter().flat_map(|f| &f.lines).map(Line::raw).collect();
-        // The lines the input took or changed were in the files, not lost.
-        let wrote = self.hist.since(first).flat_map(|s| &s.rec.files);
-        here.extend(wrote.flat_map(|f| &f.changes).map(|c| &c.before[..]));
         let mut yank = self.clip.clone().unwrap_or_default();
         let had = yank.lines.len();
         let took = dropped.iter().filter(|s| yank.take_in(&s.rec, &here));
@@ -894,11 +881,40 @@ impl Model {
         }
     }
 
-    /// Follows the kept dependents to their lines in a new reading.
+    /// Follows the kept dependents to their lines in a new reading, unless
+    /// they stand there already.
     pub(crate) fn remap_clip(&mut self, moves: &Moves<'_>) {
-        if let Some(yank) = &mut self.clip {
-            yank.follow(moves);
+        let Some(yank) = self.clip.as_mut().filter(|_| !self.live.landed)
+        else {
+            return;
+        };
+        if let Some((record, step)) = moves.wrote {
+            let write = Write::new(todo_changes(record), step);
+            yank.written(&moves.remap, &write);
+        } else if let Some(landing) = &moves.landing {
+            yank.read(landing);
         }
+    }
+
+    /// Has the last yank follow the write `by`, which stopped and which a
+    /// reading not shown yet shows whole, when the todo file shown is the
+    /// one it wrote over; else that reading is an outside edit to it. Tells
+    /// which.
+    pub(crate) fn finish_links(&mut self, by: Stepped) -> bool {
+        let (Some(yank), Some(record)) =
+            (&mut self.clip, self.hist.record_of(by))
+        else {
+            return false;
+        };
+        let mut files = record.files.iter();
+        let todo = files.find(|f| f.source == Source::Todo);
+        let shown = &self.snap.todo().lines;
+        let Some(todo) = todo.filter(|f| same(shown, f.pre())) else {
+            return false;
+        };
+        yank.written(&Remap::written(record), &Write::new(&todo.changes, by));
+        yank.keep(&todo.changes, by, &self.hist.given);
+        true
     }
 
     /// `paste_below` and `paste_above`: puts the clipboard's lines next
