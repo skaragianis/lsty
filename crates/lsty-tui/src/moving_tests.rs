@@ -2393,15 +2393,23 @@ const STOPPED_CUTS: &[StoppedCut] = &[
             DONE_LIST,
         ],
     ),
-    // What keeps the copy from the clipboard follows why it stopped.
+    // What keeps the copy from the clipboard follows why it stopped, and what
+    // finishes it.
     (
         TEXT,
         &[
             NoBoard,
             Hold(Some(&Unsynced("todo.txt"))),
             Keys("dd", "unsynced; no clipboard", (1, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys(
+                "ggVjjd",
+                "todo.txt was written, done.txt was not; held — the next \
+                 write finishes it; no clipboard",
+                (2, 0),
+            ),
         ],
-        ["\nAlpha id:a\nBeta dep:a\n", DONE_LIST],
+        ["\n\n\n", DONE_LIST],
     ),
     // Files that cannot be read leave the list and the cursor as they were,
     // and the draft kept before goes.
