@@ -696,6 +696,18 @@ const REOPENING: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "two stopped moves of an id are finished by one reopen",
+        op: Op::Prepend("x"),
+        todo: "x 2026-09-28 A id:a\nx 2026-09-27 A id:a\nx 2026-09-26 A id:a\n",
+        done: "x 2026-09-28 A id:a\nx 2026-09-27 A id:a\nx 2026-09-26 A id:a\n",
+        refs: "done:1,done:2",
+        refused: Some((
+            "done:1 is archived",
+            "use lsty reopen done:1 done:2 first",
+        )),
+        ..BASE
+    },
+    Case {
         name: "the same line twice in the done file is no stopped move",
         op: Op::Prepend("x"),
         done: "x 2026-09-28 A id:a\nx 2026-09-28 A id:a\n",
