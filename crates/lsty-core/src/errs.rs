@@ -38,6 +38,11 @@ pub fn lossy_path(path: impl AsRef<Path>) -> String {
     lossy(path.as_ref().as_os_str().as_bytes())
 }
 
+/// `bytes` as text, as [`lossy`] reads them, not copied when they are text.
+fn text_of(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes).unwrap_or_else(|e| lossy(e.as_bytes()))
+}
+
 /// `bytes` as text, with one U+FFFD for each byte that is not part of a
 /// valid UTF-8 sequence.
 pub fn lossy(bytes: &[u8]) -> String {
@@ -492,7 +497,7 @@ impl Error {
         lsty: impl Deref<Target: Borrow<Lsty>>,
     ) -> Option<String> {
         let hint = self.0.hinted.as_ref();
-        hint.map(|m| lossy(&m.render(Name::cli, lsty, false)))
+        hint.map(|m| text_of(m.render(Name::cli, lsty, false)))
     }
 
     /// The hint, if there is one, as data: the tasks and commands it names

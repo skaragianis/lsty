@@ -584,8 +584,7 @@ impl Msg {
 
     /// The text the command line prints, as [`super::lossy`] reads it.
     pub fn text(&self) -> String {
-        String::from_utf8(self.cli())
-            .unwrap_or_else(|e| super::lossy(e.as_bytes()))
+        super::text_of(self.cli())
     }
 
     /// The parts of the message, `None` when it says nothing where tasks
