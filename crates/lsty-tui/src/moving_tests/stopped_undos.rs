@@ -116,6 +116,55 @@ pub(super) const ROWS: &[StoppedCut] = &[
             "\n",
         ],
     ),
+    // What the write that ends it changed itself was in the files: only the
+    // archived line is yanked, and `p` doubles no task.
+    (
+        TEXT,
+        &[
+            Keys("jVjjd", "3 tasks changed", (1, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("<Esc>u", UNDO_HELD, (0, 1)),
+            Hold(None),
+            WriteDone("x 2026-09-01 Other\n"),
+            Keys("<Esc>ggyy", "yanked 1 task", (0, 1)),
+            Keys(
+                "jt",
+                "did not finish the write that stopped: done.txt changed \
+                 since; 2 started; yanked 1 task",
+                (1, 0),
+            ),
+            Copied("x 2026-09-01 pri:B"),
+            Keys("p", "pasted 1 task", (2, 0)),
+        ],
+        [
+            "Old\nAlpha started:2026-09-29T0900Z id:a\n(B) 2026-09-29 \
+             id:t001\nBeta dep:a\n",
+            "x 2026-09-01 Other\n",
+        ],
+    ),
+    (
+        TEXT,
+        &[
+            Keys("jVjjd", "3 tasks changed", (1, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("<Esc>u", UNDO_HELD, (0, 1)),
+            Hold(None),
+            WriteDone("x 2026-09-01 Other\n"),
+            Keys("<Esc>ggyy", "yanked 1 task", (0, 1)),
+            Keys(
+                ":del 2<CR>",
+                "did not finish the write that stopped: done.txt changed \
+                 since; 2 deleted; unblocked 2; yanked 1 task",
+                (1, 0),
+            ),
+            Copied("x 2026-09-01 pri:B"),
+            Keys("p", "pasted 1 task", (2, 0)),
+        ],
+        [
+            "Old\n(B) 2026-09-29 id:t001\n\nBeta\n",
+            "x 2026-09-01 Other\n",
+        ],
+    ),
     // Below the undo of another step too.
     (
         TEXT,
