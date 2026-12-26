@@ -180,6 +180,12 @@ impl History {
         self.undo.extend(step);
     }
 
+    /// The steps recorded since `step` was let go of: those it left on the
+    /// undo stack are older than it.
+    pub(crate) fn since(&self, step: &Step) -> impl Iterator<Item = &Step> {
+        self.undo.iter().filter(|s| s.id > step.id)
+    }
+
     /// Notes that the files were read as `snap`, for the steps whose write
     /// stopped ([`UndoRecord::seen`]).
     pub(crate) fn seen(&mut self, snap: &Snapshot) {
