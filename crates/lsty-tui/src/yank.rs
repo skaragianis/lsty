@@ -33,8 +33,8 @@ use crate::{
 struct YankLine {
     raw: Box<[u8]>,
     /// The todo lines that were exactly this one in the reading it was
-    /// yanked from, itself included; 0 for a line of the done file
-    /// ([`PasteLine::Own`]).
+    /// yanked from, itself included, or 1 for one a dropped step held; 0 for
+    /// a line of the done file ([`PasteLine::Own`]).
     had: usize,
     /// A dropped step held it, and no paste took it since.
     lost: bool,

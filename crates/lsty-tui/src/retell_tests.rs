@@ -4,20 +4,22 @@ use std::fs;
 
 use crate::{
     deps::Deps,
+    model::Model,
     test_util::{Board, alone, deps, keys, started, workdir},
     yank::FEW,
 };
 
 /// A press of keys, or what another writer does to todo.txt: leaves this
-/// text in it, or adds this line to it.
+/// text in it, or adds this line to it; or a `p` that leaves this text.
 enum Step {
     Keys(&'static str),
     Outside(&'static str),
     Append(&'static str),
+    Pastes(&'static str),
 }
-use Step::{Append, Keys, Outside};
+use Step::{Append, Keys, Outside, Pastes};
 
-/// A todo.txt, what is done to it, and the message after.
+/// A todo.txt, what is done to it, and the message after its last keys.
 type Row<'a> = (&'a str, &'a [Step], &'a str);
 
 const WAITING: &str = "C dep:b started:2026-09-29T0800Z\nB\n";
@@ -139,7 +141,7 @@ const REPLACES: Step = Keys(":replace 1 New<CR>:replace 3 New<CR>");
 
 /// An undo or a redo that is refused for good drops its step: the key again
 /// takes the next one, and what only the step still held is the last yank.
-const REFUSED: [Row<'_>; 32] = [
+const REFUSED: [Row<'_>; 37] = [
     (
         LOOPED,
         &[UNDEP, LOOPED_NOW, Keys("u")],
@@ -324,6 +326,69 @@ const REFUSED: [Row<'_>; 32] = [
         &[Keys("VjjdggVjjy"), Outside("New\n"), Keys("u")],
         "can't undo: the list changed — look again; yanked 4 tasks",
     ),
+    // a paste moves every copy of a text, as it was: more lost than yanked
+    (
+        "A id:a\nx 2026-09-01 B\nx 2026-09-01 B\nx 2026-09-01 B\n\
+         x 2026-09-01 B\nx 2026-09-01 B\nx 2026-09-01 B\nC dep:a\n",
+        &[
+            Keys("ggVjjjdggVjy"),
+            Outside("C z\n"),
+            Keys("u"),
+            Pastes(
+                "C z\nx 2026-09-01 B\nx 2026-09-01 B\nA id:a\n\
+                 x 2026-09-01 B\n",
+            ),
+        ],
+        "can't undo: the list changed — look again; yanked 4 tasks",
+    ),
+    // none yanked
+    (
+        "A id:a\nB\nB\nB\nC dep:a\n",
+        &[
+            Keys("ggVjjjdGyy"),
+            Outside("C z\n"),
+            Keys("u"),
+            Pastes("C z\nA id:a\nB\nB\nB\n"),
+        ],
+        "can't undo: the list changed — look again; yanked 4 tasks",
+    ),
+    // the last one yanked; and so again once that paste is undone
+    (
+        "A id:a\nB\nB\nB\nB\nC dep:a\n",
+        &[
+            Keys("ggVjjjdggyy"),
+            Outside("C z\n"),
+            Keys("u"),
+            Pastes("C z\nB\nA id:a\nB\nB\n"),
+            Keys("u"),
+            Pastes("C z\nB\nA id:a\nB\nB\n"),
+        ],
+        "undid: moved 4 tasks",
+    ),
+    // one yanked of four, of which the list has three again
+    (
+        "A id:a\nB\nB\nB\nB\nB\nB\nC dep:a\n",
+        &[
+            Keys("ggVjjdggyy"),
+            Outside("C z\n"),
+            Keys("u"),
+            Outside("C z\nB\nB\nB\n"),
+            Pastes("C z\nB\nA id:a\n2026-09-29 B id:t001\nB\nB\nB\n"),
+        ],
+        "can't undo: the list changed — look again; yanked 3 tasks",
+    ),
+    // and after a second refusal, of a step whose text the yank has
+    (
+        "A id:a\nB\nB\nB\nB\nC dep:a\n",
+        &[
+            Keys("5GV:append foo<CR>ggVjjjdGyy"),
+            Outside("C z\n"),
+            Keys("u"),
+            Keys("u"),
+            Pastes("C z\nA id:a\nB\nB\nB\n"),
+        ],
+        "can't undo: the list changed — look again",
+    ),
     // but the tags its keys write are not
     (
         "A id:a\nB id:b\n",
@@ -401,9 +466,22 @@ fn check(rows: &[Row<'_>]) {
             ..deps(dir.path(), alone())
         });
         let path = dir.path().join("todo.txt");
+        let shown = |model: &Model| {
+            let said = &model.message;
+            (said.text().map(str::to_owned), said.looks())
+        };
+        let mut message = shown(&model);
         for step in *steps {
             match step {
-                Keys(k) => board.take(&keys(&mut model, k)),
+                Keys(k) => {
+                    board.take(&keys(&mut model, k));
+                    message = shown(&model);
+                }
+                Pastes(text) => {
+                    board.take(&keys(&mut model, "p"));
+                    let list = fs::read_to_string(&path).unwrap();
+                    assert_eq!(list, *text, "{todo:?}");
+                }
                 Outside(text) => {
                     fs::write(&path, text).unwrap();
                 }
@@ -414,10 +492,9 @@ fn check(rows: &[Row<'_>]) {
                 }
             }
         }
-        assert_eq!(model.message.text(), Some(*said), "{todo:?}");
         // a note after it keeps a refusal's ask to look again
         let looks = said.contains("look again");
-        assert_eq!(model.message.looks(), looks, "{todo:?}");
+        assert_eq!(message, (Some((*said).to_owned()), looks), "{todo:?}");
     }
 }
 
@@ -441,6 +518,8 @@ fn a_refused_step_is_dropped_and_its_text_yanked() {
             "can't undo: the list changed — look again; yanked {} tasks",
             n + 3
         );
+        let list = format!("New\n{tasks}T{}\nT0\nQ\n", n - 1);
+        let list: &str = list.leak();
         for more in [0, 3] {
             let yank = format!("{}GV{}jy", n + 3, n + more);
             let append = format!("ggV{}j:append foo<CR>", n + 1);
@@ -449,6 +528,7 @@ fn a_refused_step_is_dropped_and_its_text_yanked() {
                 Keys(append.leak()),
                 Outside("New\n"),
                 Keys("u"),
+                Pastes(list),
             ];
             check(&[(&todo, &steps, &said)]);
         }

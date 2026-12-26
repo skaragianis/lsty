@@ -34,10 +34,11 @@ pub enum PasteLine {
         /// The dependents that a delete of the line unlinked.
         relink: Vec<Relink>,
         /// The todo lines that were exactly this line in the reading it was
-        /// yanked from, itself included; 0 for a line of the done file.
-        /// Read only for a line with no id: one with 0 is a copy, and of
-        /// the others of one text, the first as many as this exceeds the
-        /// todo lines now holding it are moves, the rest copies.
+        /// yanked from, itself included, or 1 when no reading tells; 0 for a
+        /// line of the done file. Read only for a line with no id: one with
+        /// 0 is a copy. The others of one text count the most that any of
+        /// them says, and at least their number: the first as many as that
+        /// exceeds the todo lines now holding it are moves, the rest copies.
         had: usize,
     },
     /// Foreign text: the whole of it becomes one task.
@@ -66,24 +67,26 @@ pub fn paste(
 
 /// What the paste itself has taken, and of each pasted own line with no
 /// id, how many of its lines may still move: those it had beyond those the
-/// todo file holds now.
-struct Holdings {
+/// todo file holds now; and how many are pasted.
+struct Holdings<'a> {
     ids: HashSet<Vec<u8>>,
-    left: HashMap<Vec<u8>, usize>,
+    left: HashMap<&'a [u8], (usize, usize)>,
 }
 
-impl Holdings {
-    fn of(tx: &Tx, lines: &[PasteLine]) -> Self {
-        let mut left: HashMap<Vec<u8>, usize> = (lines.iter())
-            .filter_map(|line| match line {
-                PasteLine::Own { raw, had, .. } if *had > 0 => {
-                    Some((raw.clone(), *had))
-                }
-                PasteLine::Own { .. } | PasteLine::Foreign(_) => None,
-            })
-            .collect();
+impl<'a> Holdings<'a> {
+    fn of(tx: &Tx, lines: &'a [PasteLine]) -> Self {
+        let own = lines.iter().filter_map(|line| match line {
+            PasteLine::Own { raw, had, .. } if *had > 0 => Some((raw, *had)),
+            PasteLine::Own { .. } | PasteLine::Foreign(_) => None,
+        });
+        let mut left: HashMap<&[u8], (usize, usize)> = HashMap::new();
+        for (raw, had) in own {
+            let (most, n) = left.entry(raw).or_default();
+            *n += 1;
+            *most = had.max(*most).max(*n);
+        }
         for line in &tx.snapshot().todo().lines {
-            if let Some(n) = left.get_mut(line.raw()) {
+            if let Some((n, _)) = left.get_mut(line.raw()) {
                 *n = n.saturating_sub(1);
             }
         }
@@ -102,7 +105,8 @@ impl Holdings {
                     || snap.tasks_with_id(id).next().is_some()
             }
             None => {
-                had == 0 || self.left.get(line.raw()).is_none_or(|n| *n == 0)
+                had == 0
+                    || self.left.get(line.raw()).is_none_or(|(n, _)| *n == 0)
             }
         }
     }
@@ -114,7 +118,7 @@ impl Holdings {
                 self.ids.insert(id.to_vec());
             }
             None => {
-                if let Some(n) = self.left.get_mut(line.raw()) {
+                if let Some((n, _)) = self.left.get_mut(line.raw()) {
                     *n -= 1;
                 }
             }
@@ -146,7 +150,7 @@ fn added_deps(
 struct Pasting<'a> {
     env: &'a Env<'a>,
     after: usize,
-    held: Holdings,
+    held: Holdings<'a>,
     /// The ids no new task may get.
     taken: Taken,
     /// The `dep:` ids the own lines bring, to be found in the list.
