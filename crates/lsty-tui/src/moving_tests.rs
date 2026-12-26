@@ -1341,14 +1341,15 @@ impl Hooks for Unsynced {
     }
 }
 
-/// A press whose last sync fails, and the todo file is then edited from
-/// outside before the list reads it.
+/// A press whose sync after its first file fails, and the todo file is then
+/// edited from outside before the list reads it.
 struct Edited;
 
 impl Hooks for Edited {
     fn after_rename(&self, target: &Path) -> io::Result<()> {
-        let text = fs::read_to_string(target)?;
-        fs::write(target, format!("New\n{text}"))?;
+        let todo = target.with_file_name("todo.txt");
+        let text = fs::read_to_string(&todo)?;
+        fs::write(todo, format!("New\n{text}"))?;
         Err(io::Error::other("unsynced"))
     }
 }
@@ -1917,15 +1918,20 @@ fn play(model: &mut Model, board: &Board, script: &[Do], row: &str) {
 // wrote.
 #[test]
 fn a_stopped_press_is_a_step() {
-    for (row, (list, script, want)) in STOPS.iter().enumerate() {
+    let stops = STOPS.iter().chain(stopped_undos::LINKED);
+    for (row, (list, script, want)) in stops.enumerate() {
         let dir = workdir(list);
         let config = Config {
             auto_archive: true,
             ..alone()
         };
-        let mut model = model_with(dir.path(), config);
+        let board = Board::default();
+        let mut model = started(Deps {
+            clipboard: Box::new(board.clone()),
+            ..deps(dir.path(), config)
+        });
         let row = format!("row {row}");
-        play(&mut model, &Board::default(), script, &row);
+        play(&mut model, &board, script, &row);
         let want = want.map(|f| f.as_bytes().to_vec());
         assert_eq!(files(dir.path()), want, "{row}");
     }

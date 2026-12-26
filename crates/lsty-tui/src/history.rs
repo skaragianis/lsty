@@ -140,6 +140,10 @@ pub(crate) struct History {
     pub(crate) redo: Vec<Step>,
     /// The steps this input let go of whose lines may be nowhere else.
     pub(crate) dropped: Vec<Step>,
+    /// The last write, when it stopped before it replaced the todo file: the
+    /// last yank follows it once a reading shows it whole. A later write
+    /// ends that, as the files may look so by chance after it.
+    pub(crate) owed: Option<Stepped>,
     /// Any other key, or a mouse press, ends it; a message neither ends nor
     /// extends it.
     pub(crate) stopped: Option<Stopped>,
@@ -180,18 +184,25 @@ impl History {
         self.undo.extend(step);
     }
 
-    /// The steps recorded since `step` was let go of: those it left on the
-    /// undo stack are older than it.
-    pub(crate) fn since(&self, step: &Step) -> impl Iterator<Item = &Step> {
-        self.undo.iter().filter(|s| s.id > step.id)
+    /// Notes that the files were read as `snap`, for the steps whose write
+    /// stopped ([`UndoRecord::seen`]). Gives the write the last yank is owed
+    /// when that shows it whole.
+    pub(crate) fn seen(&mut self, snap: &Snapshot) -> Option<Stepped> {
+        let steps = self.undo.iter_mut().chain(&mut self.redo);
+        let mut whole = None;
+        for step in steps.chain(&mut self.dropped) {
+            if step.rec.seen(snap) {
+                whole = self.owed.take_if(|by| by.id() == step.id).or(whole);
+            }
+        }
+        whole
     }
 
-    /// Notes that the files were read as `snap`, for the steps whose write
-    /// stopped ([`UndoRecord::seen`]).
-    pub(crate) fn seen(&mut self, snap: &Snapshot) {
-        for step in self.undo.iter_mut().chain(&mut self.redo) {
-            step.rec.seen(snap);
-        }
+    /// The record of the write `by`, while its step is held.
+    pub(crate) fn record_of(&self, by: Stepped) -> Option<&UndoRecord> {
+        let steps = self.undo.iter().chain(&self.redo).chain(&self.dropped);
+        let mut ours = steps.filter(|step| step.id == by.id());
+        ours.next().map(|step| &step.rec)
     }
 
     const fn stack(&mut self, way: Way) -> &mut Vec<Step> {
@@ -335,13 +346,15 @@ impl Model {
         clock: lsty_core::dates::Clock,
         way: Way,
     ) {
-        let step = self.hist.stack(way).pop();
-        let (Some(record), Some(step)) = (outcome.take_undo(), step) else {
-            return;
-        };
+        let record = outcome.take_undo();
         // what it says only as its own write finds it
         let own = outcome.take_said();
+        // What it read may show its own step whole, which is still held.
         let was = self.accept_read(outcome.read(), &clock);
+        let step = self.hist.stack(way).pop();
+        let (Some(record), Some(step)) = (record, step) else {
+            return;
+        };
         let touched = moves_of(&record, &step.pairs);
         let files = (outcome.read(), outcome.after());
         let retelling = Retelling::new(way, &step.rec, &record, files);

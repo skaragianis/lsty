@@ -10,10 +10,10 @@ use lsty_core::{
     conflicts,
     dates::Clock,
     discover::{self, FileState, Found},
-    errs::{self, Clause, Code, Fail, Failed, Nr, Screen, Status},
+    errs::{self, Clause, Code, Fail, Failed, Nr, Screen, Source, Status},
     list::{self, Params, Snapshot},
     lock::Cancel,
-    ops::Change,
+    ops::{Change, Landing},
     todotxt::File,
 };
 
@@ -179,6 +179,8 @@ pub(crate) struct Live {
     serial: u64,
     /// Whether the input being handled wrote the files.
     pub(crate) wrote: bool,
+    /// Whether the last yank already stands in the reading shown next.
+    pub(crate) landed: bool,
     /// Whether the input being handled is a `:` line typed without the
     /// range, which does not run over the tasks selected.
     pub(crate) unranged: bool,
@@ -332,10 +334,13 @@ impl Model {
     /// what is shown may still be the first to show a stopped write whole.
     pub(crate) fn accept(&mut self, snap: Snapshot, clock: Clock) {
         self.live.shown.busy = false;
-        self.hist.seen(&snap);
+        if let Some(whole) = self.hist.seen(&snap) {
+            self.live.landed = self.finish_links(whole);
+        }
         if !same_state(&snap, &self.snap) {
             self.install(snap, clock, None);
         }
+        self.live.landed = false;
     }
 
     /// Shows the lists read since the input wrote or was refused, as a
@@ -374,7 +379,9 @@ impl Model {
             && self.live.read.get_mut().is_none()
     }
 
-    /// Shows `snap`, the list `wrote` left, and has the last yank follow it.
+    /// Shows `snap`, the list `wrote` left, and has the last yank follow it:
+    /// one that stopped before it replaced the todo file did nothing there,
+    /// so the yank goes to the files as they were read again.
     /// Tells whether the write chose the row the cursor went to.
     pub(crate) fn land(
         &mut self,
@@ -391,11 +398,29 @@ impl Model {
         {
             self.live.left = w.moved().collect();
         }
+        self.hist.owed = wrote
+            .filter(|w| w.record.unwritten == Some(Source::Todo))
+            .map(|w| w.step);
+        let owed = self.hist.owed.is_some();
+        if owed {
+            self.reread_links();
+        }
         let landed = !unread && self.install(snap, clock, wrote);
-        if let Some(wrote) = wrote {
+        if let Some(wrote) = wrote.filter(|_| !owed) {
             self.keep_links(wrote);
         }
         landed
+    }
+
+    /// Has the last yank go to the files as they were read again.
+    fn reread_links(&mut self) {
+        let Some((now, _)) = self.live.read.get_mut() else {
+            return;
+        };
+        if let Some(yank) = &mut self.clip {
+            yank.read(&Landing::of(&self.snap, now));
+        }
+        self.live.landed = true;
     }
 
     /// Puts what a write said first, of a write that stopped, beside
@@ -728,9 +753,8 @@ impl AfterWrite<'_> {
         keep: fn(&Change) -> bool,
         nr: fn(&Change) -> Option<Nr>,
     ) -> HashSet<Place> {
-        let files = self.wrote.record.files.iter();
-        let own = files.flat_map(|f| f.changes.iter().map(|c| (f.source, c)));
-        own.filter(|(_, c)| c.own && keep(c))
+        let own = self.wrote.record.own();
+        own.filter(|(_, c)| keep(c))
             .filter_map(|(source, c)| Some(Place { source, nr: nr(c)? }))
             .collect()
     }
