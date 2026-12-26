@@ -116,17 +116,18 @@ const CASES: [Case; 24] = [
         said: &["moved 1 task"],
     },
     Case {
-        name: "an archived line is a copy, beside its twin that moves",
+        name: "an archived line is a copy, and lets no more twins move",
         todo: "x 2026-09-01 Old\nB\n",
         lines: &[
             ("x 2026-09-01 Old", Some(0)),
             ("x 2026-09-01 Old", Some(2)),
             ("x 2026-09-01 Old", Some(0)),
+            ("x 2026-09-01 Old", Some(2)),
         ],
         below: Some("2"),
         file: "x 2026-09-01 Old\nB\n2026-09-29 Old\nx 2026-09-01 Old\n\
-               2026-09-29 Old\n",
-        said: &["pasted 3 tasks (1 task moved)"],
+               2026-09-29 Old\n2026-09-29 Old\n",
+        said: &["pasted 4 tasks (1 task moved)"],
     },
     Case {
         name: "two identical cut lines both move",
@@ -137,12 +138,12 @@ const CASES: [Case; 24] = [
         said: &["moved 2 tasks"],
     },
     Case {
-        name: "of two lines of a text cut once, only the first moves",
+        name: "two lines of a text that count one each both move",
         todo: "\nB\n",
         lines: &[("A", Some(1)), ("A", Some(1))],
         below: Some("2"),
-        file: "\nB\nA\n2026-09-29 A\n",
-        said: &["pasted 2 tasks (1 task moved)"],
+        file: "\nB\nA\nA\n",
+        said: &["moved 2 tasks"],
     },
     Case {
         name: "the first of two own lines with one id moves",

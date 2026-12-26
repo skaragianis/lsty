@@ -251,6 +251,27 @@ pub(super) const ROWS: &[StoppedCut] = &[
         ],
         ["Alpha id:a\n\n\n", "\nx 2026-09-01 Archived\n"],
     ),
+    // Of one text, the line yanked from the done file goes in as a copy, and
+    // the one of the todo file that the refused undo adds is moved.
+    (
+        "A id:a\nx 2026-09-01 pri:B\nx 2026-09-01 pri:B\nC dep:a\n",
+        &[
+            Keys("ggVjjd", "3 tasks changed; unblocked 1", (1, 0)),
+            Keys("<Esc>Gkyy", "yanked 1 task", (1, 0)),
+            Write("C z\n"),
+            WriteDone("x 2026-09-01 Other\n"),
+            Keys(
+                "u",
+                "can't undo: the list changed — look again; yanked 3 tasks",
+                (0, 0),
+            ),
+            Keys("ggp", "pasted 3 tasks (2 tasks moved)", (1, 0)),
+        ],
+        [
+            "C z\n(B) 2026-09-29 id:t001\nA id:a\nx 2026-09-01 pri:B\n",
+            "x 2026-09-01 Other\n",
+        ],
+    ),
     // The task a refused undo gives back at the stop is in the files: only
     // the archived line is yanked, however its line then changes.
     (
