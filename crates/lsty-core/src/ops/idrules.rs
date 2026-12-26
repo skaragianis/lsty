@@ -48,7 +48,7 @@ impl Tx {
             if seen.contains(id) || !self.has_left(moved) {
                 continue;
             }
-            if !half || !self.keeps.is_whole(&self.snap, moved) {
+            if !half || !self.keeps.is_whole(&self.snap, moved, false) {
                 seen.insert(id);
                 self.check_not_twinned(moved, id)?;
             }
