@@ -288,10 +288,12 @@ fn refused_on_done(n: usize, id: fn(usize) -> String) -> Counted {
 }
 
 /// An edit refused for each `step`th of `n` lines of the done file, halves of
-/// moves of one id, each of its own day: each has its other half. As many
-/// lines of the todo file share an id that no line of the done file has.
-fn refused_on_halves(n: usize, step: usize) -> Counted {
+/// moves of one id, of `days` days in turn: each of a day of its own has its
+/// other half. As many lines of the todo file share an id that no line of the
+/// done file has.
+fn refused_on_halves(n: usize, step: usize, days: usize) -> Counted {
     let each = |i: usize| {
+        let i = i % days;
         format!(
             "x 2026-{:02}-{:02} wontdo:true id:u\n",
             i / 28 + 1,
@@ -941,7 +943,7 @@ const FLAT_ROWS: &[Flat] = &[
         },
     ),
     ("a refused edit of halves: facts asked", |n| {
-        refused_on_halves(n, 2).asked
+        refused_on_halves(n, 2, n).asked
     }),
     ("two tasks depending on a plain one: entered", |n| {
         plain_depended_on(n).entered
@@ -1096,10 +1098,11 @@ fn one_id_on_many_lines_costs_each_line_the_same() {
     );
     let one = refused_among_shared_ids(100).looked;
     assert!(one < 100, "one refused line looks at its own id, not {one}");
-    // many ask of every line in one go, one walks its own id
-    for (step, most) in [(2, 600), (100, 450)] {
-        let looked = refused_on_halves(100, step).looked;
-        assert!(looked < most, "halves, each {step}th: {looked}");
+    // many ask of every line in one go, one walks its own id, and the first
+    // lines tell of an id of one day
+    for (step, days, most) in [(2, 100, 600), (100, 100, 450), (2, 1, 300)] {
+        let looked = refused_on_halves(100, step, days).looked;
+        assert!(looked < most, "halves, each {step}th of {days}: {looked}");
     }
 }
 
