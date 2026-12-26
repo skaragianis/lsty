@@ -5,6 +5,7 @@ use std::fs;
 use crate::{
     deps::Deps,
     test_util::{Board, alone, deps, keys, started, workdir},
+    yank::FEW,
 };
 
 /// A press of keys, or what another writer does to todo.txt: leaves this
@@ -17,7 +18,7 @@ enum Step {
 use Step::{Append, Keys, Outside};
 
 /// A todo.txt, what is done to it, and the message after.
-type Row = (&'static str, &'static [Step], &'static str);
+type Row<'a> = (&'a str, &'a [Step], &'a str);
 
 const WAITING: &str = "C dep:b started:2026-09-29T0800Z\nB\n";
 
@@ -30,7 +31,7 @@ const DONE_P: &str =
 /// A removed task is named by its id only where the list read finds it by
 /// that id at each undo or redo: another line may have taken the id since,
 /// and stand on its line, or have let it go again.
-const ROWS: [Row; 9] = [
+const ROWS: [Row<'_>; 9] = [
     (
         "A id:b\nB\n",
         &[
@@ -138,7 +139,7 @@ const REPLACES: Step = Keys(":replace 1 New<CR>:replace 3 New<CR>");
 
 /// An undo or a redo that is refused for good drops its step: the key again
 /// takes the next one, and what only the step still held is the last yank.
-const REFUSED: [Row; 29] = [
+const REFUSED: [Row<'_>; 31] = [
     (
         LOOPED,
         &[UNDEP, LOOPED_NOW, Keys("u")],
@@ -295,6 +296,20 @@ const REFUSED: [Row; 29] = [
         &[Keys("jdd"), Keys("ggyy"), Outside("Old\nNew\n"), Keys("u")],
         "can't undo: the list changed — look again; yanked 1 task",
     ),
+    // every one of the same tasks a step held, of which the last yank has
+    // one; and none twice when a second step that held them is refused: the
+    // three cut, and the copy a paste gave an id of its own
+    (
+        "Old\nB id:b\nB\nB\nB dep:b\nE\n",
+        &[Keys("jVjjdpuggVjy"), Outside("Old\nNew\n"), Keys("<C-r>u")],
+        "can't undo: the list changed — look again; yanked 4 tasks",
+    ),
+    // of three the person yanked, the step held two
+    (
+        "B id:b\nB\nB\nB\nB\nB dep:b\n",
+        &[Keys("VjjdggVjjy"), Outside("New\n"), Keys("u")],
+        "can't undo: the list changed — look again; yanked 4 tasks",
+    ),
     // but the tags its keys write are not
     (
         "A id:a\nB id:b\n",
@@ -363,7 +378,7 @@ const REFUSED: [Row; 29] = [
     ),
 ];
 
-fn check(rows: &[Row]) {
+fn check(rows: &[Row<'_>]) {
     for (todo, steps, said) in rows {
         let dir = workdir(todo);
         let board = Board::default();
@@ -400,4 +415,28 @@ fn a_removed_task_is_named_by_its_id_only_where_that_id_finds_it() {
 #[test]
 fn a_refused_step_is_dropped_and_its_text_yanked() {
     check(&REFUSED);
+    // on both sides of where the texts are hashed: the last yank lacks `Q`
+    // and one `T0` of the step's, has its last `T` once more than the step,
+    // and in the second scene three tasks that the step did not hold
+    for n in FEW - 1..FEW + 3 {
+        let tasks: String = (0..n)
+            .flat_map(|i| ["T", &i.to_string(), "\n"].map(str::to_owned))
+            .collect();
+        let todo = format!("{tasks}T0\nQ\n{tasks}T{}\nX\nY\nZ\n", n - 1);
+        let said = format!(
+            "can't undo: the list changed — look again; yanked {} tasks",
+            n + 3
+        );
+        for more in [0, 3] {
+            let yank = format!("{}GV{}jy", n + 3, n + more);
+            let append = format!("ggV{}j:append foo<CR>", n + 1);
+            let steps = [
+                Keys(yank.leak()),
+                Keys(append.leak()),
+                Outside("New\n"),
+                Keys("u"),
+            ];
+            check(&[(&todo, &steps, &said)]);
+        }
+    }
 }

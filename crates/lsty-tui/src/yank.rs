@@ -40,6 +40,45 @@ struct YankLine {
     lost: bool,
 }
 
+/// Up to this many texts are compared one by one: most differ in length, and
+/// a hash of each line then costs more.
+pub(crate) const FEW: usize = 48;
+
+/// Texts that differ, each with its place.
+#[derive(Default)]
+struct Texts<'a> {
+    all: Vec<&'a [u8]>,
+    /// The places by text, once they are more than [`FEW`].
+    hashed: HashMap<&'a [u8], usize>,
+}
+
+impl<'a> Texts<'a> {
+    fn place(&self, raw: &[u8]) -> Option<usize> {
+        if self.hashed.is_empty() {
+            self.all.iter().position(|text| *text == raw)
+        } else {
+            self.hashed.get(raw).copied()
+        }
+    }
+
+    /// The place of `raw`, which is put in unless it is there.
+    fn put(&mut self, raw: &'a [u8]) -> usize {
+        let next = self.all.len();
+        let at = if self.hashed.is_empty() {
+            self.place(raw).unwrap_or(next)
+        } else {
+            *self.hashed.entry(raw).or_insert(next)
+        };
+        if at == next {
+            self.all.push(raw);
+            if next == FEW {
+                self.hashed = self.all.iter().copied().zip(0..).collect();
+            }
+        }
+        at
+    }
+}
+
 /// What a paste gave a line it put in: links a cut had left off. The undo
 /// of the paste leaves them off again, by that cut and not by the paste.
 #[derive(Clone, Debug)]
@@ -471,39 +510,41 @@ impl Yank {
         }
     }
 
-    /// Takes in the lines that only `rec`, a step now dropped, still holds:
-    /// those its undo would have put back that `here`, the list, lacks,
-    /// unless a line it itself wrote has their words; of a write that
-    /// stopped and was given up, those the stop left in neither file. Tells
-    /// whether there are any.
+    /// Takes in the lines that only `rec`, a step now dropped, still holds
+    /// ([`only_in`]). Tells whether there are any.
     fn take_in(&mut self, rec: &UndoRecord, here: &HashSet<&[u8]>) -> bool {
-        let gone = |(_, raw): &(Source, &[u8])| {
-            !trim(raw).is_empty() && !here.contains(raw)
-        };
-        let mut only: Vec<_> = if let Some(file) = rec.unwritten {
-            rec.lost(file).filter(gone).collect()
+        let mut only = only_in(rec, here);
+        if only.is_empty() {
+            return false;
+        }
+        // the places of the fewer lines, and where each of the yank is there
+        let mut texts = Texts::default();
+        let yanked = self.lines.iter().map(|l| &l.raw[..]);
+        let places: Vec<_> = if only.len() < self.lines.len() {
+            for (_, raw) in &only {
+                texts.put(raw);
+            }
+            yanked.map(|raw| texts.place(raw)).collect()
         } else {
-            // a cut wrote none: the words of its lines are then not read
-            let wrote = LazyCell::new(|| words_wrote(rec));
-            let had = rec.own().map(|(file, c)| (file, &c.before[..]));
-            had.filter(gone)
-                .filter(|(_, raw)| {
-                    wrote.is_empty() || !wrote.contains(&words_of(raw))
-                })
-                .collect()
+            yanked.map(|raw| Some(texts.put(raw))).collect()
         };
-        let any = !only.is_empty();
-        // the texts the yank has, and whether `rec` lost each
-        let mut has: HashMap<&[u8], bool> =
-            self.lines.iter().map(|l| (&l.raw[..], false)).collect();
+        // how many copies of each text the yank has, and whether `rec` lost it
+        let mut has = vec![(0_usize, false); texts.all.len()];
+        for at in places.iter().flatten() {
+            has[*at].0 += 1;
+        }
         only.retain(|(_, raw)| {
-            let lost = has.get_mut(raw);
-            lost.map(|lost| *lost = true).is_none()
+            let Some(at) = texts.place(raw) else {
+                return true;
+            };
+            let (n, lost) = &mut has[at];
+            *lost = true;
+            let lacks = *n == 0;
+            *n = n.saturating_sub(1);
+            lacks
         });
-        let lost: Vec<_> =
-            self.lines.iter().map(|l| has[&l.raw[..]]).collect();
-        for (line, lost) in self.lines.iter_mut().zip(lost) {
-            line.lost |= lost;
+        for (line, at) in self.lines.iter_mut().zip(places) {
+            line.lost |= at.is_some_and(|at| has[at].1);
         }
         self.lines
             .extend(only.into_iter().map(|(file, raw)| YankLine {
@@ -511,7 +552,7 @@ impl Yank {
                 had: file.pick(1, 0),
                 lost: true,
             }));
-        any
+        true
     }
 
     /// Lets go of the lines that are not lost, or that `here`, the list,
@@ -719,6 +760,31 @@ impl Yank {
 fn todo_changes(record: &UndoRecord) -> &[Change] {
     let todo = record.files.iter().find(|f| f.source == Source::Todo);
     todo.map_or(&[], |f| &f.changes)
+}
+
+/// The lines that only `rec` holds: those its undo would have put back that
+/// `here`, the list, lacks, unless a line it itself wrote has their words;
+/// of a write that stopped and was given up, those the stop left in neither
+/// file.
+fn only_in<'a>(
+    rec: &'a UndoRecord,
+    here: &HashSet<&[u8]>,
+) -> Vec<(Source, &'a [u8])> {
+    let has_text = |(_, raw): &(Source, &[u8])| !trim(raw).is_empty();
+    let mut only: Vec<_> = if let Some(file) = rec.unwritten {
+        rec.lost(file).filter(has_text).collect()
+    } else {
+        // a cut wrote none: the words of its lines are then not read
+        let wrote = LazyCell::new(|| words_wrote(rec));
+        let had = rec.own().map(|(file, c)| (file, &c.before[..]));
+        had.filter(has_text)
+            .filter(|(_, raw)| {
+                wrote.is_empty() || !wrote.contains(&words_of(raw))
+            })
+            .collect()
+    };
+    only.retain(|(_, raw)| !here.contains(raw));
+    only
 }
 
 /// The words of each line `rec` itself wrote; a blank one has none.
