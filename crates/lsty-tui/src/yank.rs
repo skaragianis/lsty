@@ -495,7 +495,7 @@ impl Yank {
                 .collect()
         };
         let mut stand: HashSet<Vec<u8>> = texts(|c| &c.after)
-            .filter(|(raw, _)| !rec.stopped || here.contains(raw))
+            .filter(|(raw, _)| rec.unwritten.is_none() || here.contains(raw))
             .map(|(raw, _)| words_of(raw))
             .collect();
         let mut only = lost(|c| &c.before, &stand);

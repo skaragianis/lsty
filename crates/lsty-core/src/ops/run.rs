@@ -374,8 +374,11 @@ impl Sealed {
             return Ok(self.report(env, action, &order));
         };
         let e = told(halted.error, self.tx.finished.as_ref());
-        if let Some(slot) = env.stopped.filter(|_| halted.wrote) {
-            slot.set(Some(self.report(env, action, &order).stopped()));
+        if let Some(slot) = env.stopped.filter(|_| halted.renamed > 0) {
+            // The report file goes last: a stop there left both lists whole.
+            let unwritten = order.get(halted.renamed).copied();
+            let ran = self.report(env, action, &order);
+            slot.set(Some(ran.stopped(unwritten)));
         }
         Err(e)
     }

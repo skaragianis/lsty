@@ -80,19 +80,16 @@ pub(crate) struct Planned<'a> {
 #[derive(Debug)]
 pub(crate) struct Halted {
     pub(crate) error: errs::Error,
-    /// Whether the files hold their new bytes, or will once the next write
-    /// has finished this one; else none was replaced.
-    pub(crate) wrote: bool,
+    /// How many of the files, in order, hold their new bytes; the rest will
+    /// once the next write has finished this one, unless none does.
+    pub(crate) renamed: usize,
 }
 
 impl Halted {
     /// `error`, which came before the first rename. There is no `From`, so
     /// that a failure after one says what stands.
     const fn unwritten(error: errs::Error) -> Self {
-        Self {
-            error,
-            wrote: false,
-        }
+        Self { error, renamed: 0 }
     }
 }
 
@@ -153,7 +150,7 @@ fn write_all_within<'a, H: Hooks + ?Sized>(
             replace_within(target, f.data, hooks, max)
                 .map_err(Halted::unwritten)?;
             settle(folder, f.kept.path, hooks)
-                .map_err(|error| Halted { error, wrote: true })?;
+                .map_err(|error| Halted { error, renamed: 1 })?;
         }
         return Ok(());
     }
@@ -283,9 +280,8 @@ impl<'a, H: Hooks + ?Sized> Several<'a, '_, H> {
     /// with the written ones as a field, and that the next write finishes
     /// it.
     fn stopped(&self, renamed: usize, error: errs::Error) -> Halted {
-        let wrote = renamed > 0;
-        if !wrote || renamed == self.files.len() {
-            return Halted { error, wrote };
+        if renamed == 0 || renamed == self.files.len() {
+            return Halted { error, renamed };
         }
         let (written, left) = self.files.split_at(renamed);
         let names = |files: &[Planned<'_>]| {
@@ -296,7 +292,7 @@ impl<'a, H: Hooks + ?Sized> Several<'a, '_, H> {
             .led_by(Clause::Stopped(names(written), names(left)))
             .with_field("written", Field::Strs(paths))
             .with_hint(Words::NextWrite);
-        Halted { error, wrote }
+        Halted { error, renamed }
     }
 
     fn drop_record(&self) {
