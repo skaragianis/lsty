@@ -162,7 +162,7 @@ const LINE_LOOP_LOST: &str = "can't undo: line 1 → 1 → line 1 would be a \
 
 /// An undo or a redo that is refused for good drops its step: the key again
 /// takes the next one, and what only the step still held is what `p` pastes.
-const REFUSED: [Row<'_>; 56] = [
+const REFUSED: [Row<'_>; 58] = [
     (
         LOOPED,
         &[UNDEP, LOOPED_NOW, Keys("u")],
@@ -360,6 +360,41 @@ const REFUSED: [Row<'_>; 56] = [
             Pastes("Now\nA id:a\n\nC\nD\n"),
         ],
         "2 deleted; unblocked 2",
+    ),
+    // and are let go: a later step that gives the yank that line has none
+    (
+        "B id:b\nC dep:b\nD\n",
+        &[
+            Keys("Gyy"),
+            Keys("ggV:append q<CR>"),
+            Shown("B id:b\nC dep:b\nD\n"),
+            Keys("u"),
+            Keys(":del 1<CR>"),
+            Copies("X"),
+            Pastes("\nC\n2026-09-29 X id:t001\nD\n"),
+            Shown("B id:b\nC\nD\n"),
+            Keys("ggV:append q<CR>"),
+            Shown("Other\nC\nD\n"),
+            Keys("u"),
+            Keys("p"),
+        ],
+        "moved 1 task",
+    ),
+    // of lines alike that the step lost, with the first
+    (
+        "B id:b\nA id:a\nB id:b\nC dep:b\nD dep:a\n",
+        &[
+            Keys("ggVjj:append q<CR>"),
+            Shown("Now\nNow\nNow\nC dep:b\nD dep:a\n"),
+            Keys("u"),
+            Shown("B id:b\nA id:a\nB id:b\nC dep:b\nD dep:a\n"),
+            Keys("ggVjj:del<CR>"),
+            Shown("\n\n\nC z\nD z\n"),
+            Keys("p"),
+        ],
+        "pasted 3 tasks (2 tasks moved); a dependent of b changed since; \
+         dep:b not restored; a dependent of a changed since; dep:a not \
+         restored",
     ),
     // of texts that differ only at their end
     (
@@ -927,5 +962,34 @@ fn a_refused_step_is_dropped_and_its_text_yanked() {
             ];
             check(&[(&todo, &steps, LOST)]);
         }
+    }
+    // the dependents of the step's lines, deleted since, go each with its
+    // line in one look over the yank, which one with none is spared: the
+    // other look is for the step's lines in the list
+    let linked = [(" dep:i", "; unblocked ", 2), (" ", "", 1)];
+    let sizes = linked.iter().flat_map(|row| [(row, 25), (row, 100)]);
+    for (&(dep, unblocked, looks), n) in sizes {
+        let rows = |text: &str, end: &str| {
+            let rows = (1..=n).map(|i| format!("{text}{i}{end}"));
+            rows.collect::<Vec<_>>().concat()
+        };
+        let held = rows("T id:i", "\n");
+        let waits = rows(&format!("D{dep}"), "\n");
+        let todo = format!("{held}{waits}");
+        let select = format!("ggV{}j", n - 1);
+        let (first, rest) = waits.split_once('\n').unwrap();
+        let pasted = format!("{}{first}\n{held}{rest}", "\n".repeat(n));
+        let steps = [
+            Keys(format!("{select}:append q<CR>").leak()),
+            Shown(format!("{}{waits}", rows("Other id:i", "\n")).leak()),
+            Keys("u"),
+            Shown(todo.clone().leak()),
+            Keys(format!("{select}:del<CR>").leak()),
+            Pastes(pasted.leak()),
+        ];
+        let unblocked = rows(unblocked, "").repeat(looks - 1);
+        let said = format!("{n} tasks changed{unblocked}");
+        check(&[(&todo, &steps, &said)]);
+        assert_eq!(SOUGHT.get(), looks * n, "{n} lines with{dep}");
     }
 }

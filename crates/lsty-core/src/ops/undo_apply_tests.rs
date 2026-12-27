@@ -1,4 +1,4 @@
-use std::{collections::HashMap, fs};
+use std::{collections::HashMap, fmt, fs};
 
 use super::{
     AddParams, Change, ChangeKind, ClaimOpts, DoOpts, Env, FileRecord,
@@ -99,21 +99,30 @@ pub(super) fn target(arg: &str) -> Vec<Target> {
     parse_refs(arg).expect("reference")
 }
 
-/// The files the undo renames over, in order.
-fn renamed_by_undo(dir: &Dir, rec: &UndoRecord) -> Vec<String> {
+/// The files the undo renames over, in order, and its record.
+fn renamed_by_undo(dir: &Dir, rec: &UndoRecord) -> (Vec<String>, UndoRecord) {
     let order = Order::default();
     let mut env = dir.env();
     env.hooks = &order;
-    undo_it(&env, rec).expect("undo");
-    order.seen.take()
+    let undone = undo(&env, rec).expect("undo").take_undo();
+    (order.seen.take(), undone.expect("record"))
+}
+
+/// All an undo of `rec` goes by.
+fn told(rec: &UndoRecord) -> (&str, Vec<impl PartialEq + fmt::Debug + '_>) {
+    let files = rec.files.iter().map(|f| {
+        let lines = [f.pre(), f.post(), &f.elsewhere];
+        (f.source, lines, &f.changes, f.open_end)
+    });
+    (&rec.action, files.collect())
 }
 
 #[test]
 fn an_undo_writes_the_file_the_lines_return_to_first() {
-    let mut auto = folder("A\n", None);
+    let mut auto = folder("A rec:1w\nB\n", None);
     auto.config.auto_archive = true;
     let mut outcome =
-        finish(&auto.env(), &target("1"), DoOpts::default()).expect("do");
+        finish(&auto.env(), &target("1,2"), DoOpts::default()).expect("do");
     let kept = folder("A\n", Some("x 2026-09-01 Old\n"));
     let mut restored =
         restore(&kept.env(), &target("done:1"), ClaimOpts::default())
@@ -124,8 +133,8 @@ fn an_undo_writes_the_file_the_lines_return_to_first() {
     let mut reopened =
         reopen(&half_kept.env(), &target("done:1,2"), ClaimOpts::default())
             .expect("reopen");
-    // a redo: beside the next occurrence, over an older half, and of a
-    // delete and a new id in both files
+    // a redo: beside the next occurrence, of two tasks in another order,
+    // over an older half, and of a delete and a new id in both files
     let redone = |todo, done, run: Run| {
         let mut dir = folder(todo, done);
         dir.config.auto_archive = true;
@@ -136,6 +145,10 @@ fn an_undo_writes_the_file_the_lines_return_to_first() {
     let done: Run =
         |env| finish(env, &target("1"), DoOpts::default()).expect("do");
     let (weekly, next) = redone("A rec:1w due:2026-09-29\nB\n", None, done);
+    let (waits, two) =
+        redone("A rec:1w due:2026-09-29 dep:c\nB dep:c\n", None, |env| {
+            finish(env, &target("2,1"), DoOpts::default()).expect("do")
+        });
     let (halved, half) = redone(
         "A id:a started:2026-09-29T0800Z\nB\n",
         Some("x 2026-09-29 A id:a\n"),
@@ -150,6 +163,7 @@ fn an_undo_writes_the_file_the_lines_return_to_first() {
         });
     let rows = [
         (&weekly, next, ["done.txt", "todo.txt"]),
+        (&waits, two, ["done.txt", "todo.txt"]),
         (&halved, half, ["done.txt", "todo.txt"]),
         (&cut, both, ["todo.txt", "done.txt"]),
         (&named, neither, ["todo.txt", "done.txt"]),
@@ -159,7 +173,11 @@ fn an_undo_writes_the_file_the_lines_return_to_first() {
     ];
     for (dir, rec, want) in rows {
         let rec = rec.expect("record");
-        assert_eq!(renamed_by_undo(dir, &rec), want);
+        let (order, undone) = renamed_by_undo(dir, &rec);
+        assert_eq!(order, want);
+        // turned back it is the step again, which is then not held beside it
+        assert_eq!(told(&undone.clone().turned_back()), told(&rec));
+        assert!(undone.keep_back(rec).is_none(), "{want:?}");
     }
 }
 

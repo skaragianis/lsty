@@ -16,7 +16,10 @@ use lsty_core::{
     todotxt::{File, Line},
 };
 
-use crate::history::{StepId, Way};
+use crate::{
+    actions::Stands,
+    history::{StepId, Way},
+};
 
 #[cfg(test)]
 thread_local! {
@@ -69,18 +72,20 @@ pub(crate) struct Moves<'a> {
     /// What the write of this session that made the new reading did, and
     /// which write that was.
     pub(crate) wrote: Option<(&'a UndoRecord, Stepped)>,
+    /// The file it stopped before, when the new reading is what stands.
+    pub(crate) stands: Option<&'a Stands<'a>>,
 }
 
 impl<'a> Moves<'a> {
-    /// The moves from `old` to `new`, which the write `wrote` made (its
-    /// record and which step it was), or an outside edit when there is
-    /// none.
+    /// The moves from `old` to `new`, which the write `wrote` made, or an
+    /// outside edit when there is none.
     pub(crate) fn new(
         old: &'a Snapshot,
         new: &Snapshot,
-        wrote: Option<(&'a UndoRecord, Stepped)>,
+        wrote: Option<&'a Wrote<'a>>,
     ) -> Self {
-        let record = wrote.map(|w| w.0);
+        let record = wrote.map(|w| w.record);
+        let stands = wrote.and_then(|w| w.stands.as_ref());
         let (landing, remap, paired) = match record {
             None => {
                 let Compared {
@@ -105,14 +110,17 @@ impl<'a> Moves<'a> {
                     Some(paired),
                 )
             }
-            Some(_) => (None, Remap::new(old, new, record), None),
+            Some(_) => {
+                (None, Remap::of_write((old, new), record, stands), None)
+            }
         };
         Self {
             remap,
             landing,
             paired,
             old,
-            wrote,
+            wrote: wrote.map(|w| (w.record, w.step)),
+            stands,
         }
     }
 
@@ -501,6 +509,8 @@ pub(crate) struct Wrote<'a> {
     pub(crate) touched: &'a [Touched],
     /// Which write it is, and whether it is an undo or a redo.
     pub(crate) step: Stepped,
+    /// The file it stopped before, when the list shown is what stands.
+    pub(crate) stands: Option<Stands<'a>>,
 }
 
 impl Wrote<'_> {
@@ -595,6 +605,16 @@ impl FileMap {
         }
     }
 
+    /// The map of a file that `file` was to be written as, and that stands
+    /// as it was: a line the write was to take out is not followed.
+    fn kept(file: &FileRecord) -> Self {
+        let lines = file.pre_to_post().into_iter();
+        let gone: Vec<_> = lines.map(|to| vanished(file, to)).collect();
+        let kept = (0..).zip(&gone).map(|(i, &out)| (!out).then_some(i));
+        let plain = Self::plain(kept.collect(), gone.len());
+        Self { gone, ..plain }
+    }
+
     /// The 0-based index of the line with 0-based `index` now: its own
     /// when it was followed, and otherwise the place just after the
     /// nearest earlier line that was (the first line when there is
@@ -622,10 +642,23 @@ impl Remap {
         new: &Snapshot,
         record: Option<&UndoRecord>,
     ) -> Self {
+        Self::of_write((old, new), record, None)
+    }
+
+    /// [`Self::new`], where `new` is what stands of an operation that
+    /// stopped before the file of `stands`.
+    fn of_write(
+        (old, new): (&Snapshot, &Snapshot),
+        record: Option<&UndoRecord>,
+        stands: Option<&Stands<'_>>,
+    ) -> Self {
         Self {
             files: [Source::Todo, Source::Done].map(|source| {
                 let (before, after) = (old.file(source), new.file(source));
                 walked(before.lines.len());
+                if let Some(s) = stands.filter(|s| s.source() == source) {
+                    return FileMap::kept(s.file);
+                }
                 match record
                     .and_then(|r| r.files.iter().find(|f| f.source == source))
                 {
@@ -736,9 +769,9 @@ pub(crate) fn same(lines: &[Line], kept: &[Arc<[u8]>]) -> bool {
     lines.iter().map(Line::raw).eq(kept.iter().map(|k| &**k))
 }
 
-/// Whether a line of the record went nowhere, or to a blank line.
-fn vanished(file: &FileRecord, to: Option<Nr>) -> bool {
-    let blank =
-        |t: Nr| file.post().get(t.index()).is_some_and(|l| l.is_empty());
-    to.is_none_or(blank)
+/// Whether a line of the record that went to `to` was taken out: it went
+/// nowhere, to a blank line, or, last with no line break, past the end.
+pub(crate) fn vanished(file: &FileRecord, to: Option<Nr>) -> bool {
+    let line = to.and_then(|t| file.post().get(t.index()));
+    line.is_none_or(|l| l.is_empty())
 }

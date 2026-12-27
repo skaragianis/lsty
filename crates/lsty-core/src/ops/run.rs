@@ -15,7 +15,7 @@ use super::{
     tx::{Finished, Read, Tx},
 };
 use crate::{
-    discover::{self, FileState},
+    discover::{self, FileState, Found},
     errs::{Error, Result, Settle, Source},
     fsio,
     list::Snapshot,
@@ -340,6 +340,15 @@ impl Tx {
     }
 }
 
+/// The files as a write that stopped left them.
+struct Standing {
+    found: Found,
+    todo: File,
+    done: File,
+    /// Whether no other program wrote since ([`Outcome::alone`]).
+    alone: bool,
+}
+
 impl Sealed {
     fn file(&self, source: Source) -> &SealedFile {
         source.pick(&self.todo, &self.done)
@@ -365,7 +374,7 @@ impl Sealed {
 
     /// Writes the files, none of them on a dry run, and tells what that
     /// did. What stands of a write that failed goes to [`Env::stopped`].
-    fn write(self, env: &Env<'_>, action: &str) -> Result<Outcome> {
+    fn write(mut self, env: &Env<'_>, action: &str) -> Result<Outcome> {
         if env.dry {
             return Ok(self.report(env, action, &[]));
         }
@@ -377,10 +386,55 @@ impl Sealed {
         if let Some(slot) = env.stopped.filter(|_| halted.renamed > 0) {
             // The report file goes last: a stop there left both lists whole.
             let unwritten = order.get(halted.renamed).copied();
+            let stands = self.stands(env, unwritten);
+            let alone = stands.as_ref().is_ok_and(|s| s.alone);
             let ran = self.report(env, action, &order);
-            slot.set(Some(ran.stopped(unwritten)));
+            slot.set(Some(ran.stopped(unwritten, alone)));
+            // Built once what the plan held is gone.
+            if let Ok(s) = stands {
+                let now =
+                    Snapshot::build(s.found, s.todo, s.done, &env.params());
+                env.give_back(now);
+            }
         }
         Err(e)
+    }
+
+    /// The files as a write that stopped left them, read under its lock: the
+    /// todo file, then the done file. One that holds what was planned, or
+    /// what was read, is not parsed again.
+    fn stands(
+        &mut self,
+        env: &Env<'_>,
+        unwritten: Option<Source>,
+    ) -> Result<Standing> {
+        let after = self.tx.snapshot_after(env);
+        let mut alone = unwritten.is_some();
+        let mut file = |source: Source| -> Result<File> {
+            let data = fsio::read(env.found.path(source))?.data;
+            let staged = source.pick(&self.tx.todo, &self.tx.done);
+            let left = unwritten == Some(source);
+            Ok(if data == self.file(source).bytes {
+                alone &= !left;
+                after.file(source).clone()
+            } else if staged.reads_as_read(&data) {
+                alone &= left;
+                self.tx.snap.file(source).clone()
+            } else {
+                alone = false;
+                File::parse(&data)
+            })
+        };
+        let (todo, done) = (file(Source::Todo)?, file(Source::Done)?);
+        let mut found = env.found.clone();
+        found.state = discover::locate(&found.todo)?.1;
+        alone &= found.state == after.found().state;
+        Ok(Standing {
+            found,
+            todo,
+            done,
+            alone,
+        })
     }
 
     /// Writes the files of `order`, then the report file.

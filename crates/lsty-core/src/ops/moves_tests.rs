@@ -4,7 +4,7 @@ use rustix::io::Errno;
 
 use super::{
     Actor, AddParams, ClaimOpts, DoOpts, Env, LIST_CHANGED, NextParams,
-    Outcome, Toggle, add, archive, archive_named, del, finish, id,
+    Outcome, Toggle, UndoRecord, add, archive, archive_named, del, finish, id,
     landing::{list_changed, same},
     lands, next_start, parse_refs, reopen, report, restore,
     run::{self, run},
@@ -12,10 +12,10 @@ use super::{
     tx::{Tx, gone},
 };
 use crate::{
-    discover::Found,
+    discover::{FileState, Found},
     errs::{self, Code, Error, Field, Lsty, Msg, Result, Source},
     fsio::{self, Hooks},
-    list::SortField,
+    list::{Snapshot, SortField},
     lock::{Mode, tests::held_lock},
     query::Query,
 };
@@ -1983,19 +1983,36 @@ fn says_the_next_write_finishes(row: &CrashRow, err: &Error) {
 
 /// `done`, what stands of the write that stopped, is given once a file was
 /// renamed, with the list not renamed; its undo lands only where the lists
-/// are as it leaves them.
-fn leaves_its_step(env: &Env<'_>, row: &CrashRow, done: Option<Outcome>) {
+/// are as it leaves them. Gives its record.
+fn leaves_its_step(
+    env: &Env<'_>,
+    row: &CrashRow,
+    done: Option<Outcome>,
+) -> Option<UndoRecord> {
     let renamed = row.at != Crash::BeforeFirst;
     assert_eq!(done.is_some(), renamed, "{}", row.name);
-    if let Some(mut rec) = done.and_then(|mut done| done.take_undo()) {
+    let mut rec = done.and_then(|mut done| done.take_undo());
+    if let Some(rec) = &mut rec {
         let whole = matches!(row.at, Crash::AfterSecond);
         let now = env.load().unwrap();
-        assert_eq!(lands(&rec, &now), whole, "{}", row.name);
+        assert_eq!(lands(rec, &now), whole, "{}", row.name);
         let mut files = rec.files.iter();
         let left = files.find(|f| !same(f.post(), &now.file(f.source).lines));
         assert_eq!(rec.unwritten, left.map(|f| f.source), "{}", row.name);
         // No reading so far is the first to show it whole.
         assert!(!rec.seen(&now), "{}", row.name);
+    }
+    rec
+}
+
+/// `read`, the lists a write that stopped gives back, is what the files hold
+/// now.
+fn gives_what_stands(env: &Env<'_>, row: &CrashRow, read: Option<Snapshot>) {
+    if let Some(read) = read {
+        let now = env.load().unwrap();
+        assert_eq!(read.todo(), now.todo(), "{}: read", row.name);
+        assert_eq!(read.done(), now.done(), "{}: read", row.name);
+        assert_eq!(read.found().state, FileState::Exists, "{}", row.name);
     }
 }
 
@@ -2007,12 +2024,18 @@ fn a_crash_after_a_rename_then_a_retry() {
         let mut env = dir.env();
         env.actor = Actor::named(row.agent).unwrap();
         env.hooks = &hooks;
-        let stopped = Cell::new(None);
-        env.stopped = Some(&stopped);
+        let (stopped, read) = (Cell::new(None), Cell::new(None));
+        (env.stopped, env.read_back) = (Some(&stopped), Some(&read));
+        // The todo file came since the list was found.
+        let mut found = dir.found.clone();
+        found.state = FileState::Missing;
+        env.found = &found;
         let err = apply(&env, row.op, row.refs).unwrap_err();
+        env.found = &dir.found;
+        gives_what_stands(&env, row, read.take());
         assert!(fsio::is_crash(&err), "{}: {err}", row.name);
         says_the_next_write_finishes(row, &err);
-        leaves_its_step(&env, row, stopped.take());
+        let left = leaves_its_step(&env, row, stopped.take());
         env.stopped = None;
         expect_files(&dir, row.after, row.name);
         env.hooks = &fsio::OsHooks;
@@ -2039,6 +2062,9 @@ fn a_crash_after_a_rename_then_a_retry() {
             env.actor = Actor::named(row.agent).unwrap();
             apply(&env, row.op, row.refs).expect(row.name);
             assert_eq!(files_of(&dir), files_of(&clean), "{}", row.name);
+            // It lands once the write is finished.
+            let now = clean.env().load().unwrap();
+            assert!(left.is_none_or(|r| lands(&r, &now)), "{}", row.name);
         }
     }
 }

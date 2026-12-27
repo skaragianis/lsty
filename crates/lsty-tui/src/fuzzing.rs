@@ -552,8 +552,9 @@ impl Side {
             }
             _ => {}
         }
-        self.remember(made, &press, (asked, unread.is_none()));
         self.hold(&press, &now, [&before.0, &wrote]);
+        press.keep_rows();
+        self.remember(made, &press, (asked, unread.is_none()));
     }
 
     /// Follows the undo and redo stacks through the press, and keeps on the

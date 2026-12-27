@@ -42,6 +42,7 @@ pub struct Outcome {
     heads: Vec<usize>,
     passes: Vec<Passed>,
     no_op: bool,
+    alone: bool,
     undo: Option<UndoRecord>,
     read: Arc<Snapshot>,
     after: Arc<Snapshot>,
@@ -192,6 +193,12 @@ impl Outcome {
         self.no_op
     }
 
+    /// Whether the write stopped between the files, and what stands is what
+    /// it was to leave of the one and what it read of the other.
+    pub const fn alone(&self) -> bool {
+        self.alone
+    }
+
     /// What an undo needs. `None` for a no-op, and for an operation
     /// that ran without [`Env::record_undo`](super::Env::record_undo).
     #[cfg(test)]
@@ -210,8 +217,13 @@ impl Outcome {
     }
 
     /// The outcome of a write that stopped before it replaced the file
-    /// `unwritten`, if it left one.
-    pub(super) fn stopped(mut self, unwritten: Option<Source>) -> Self {
+    /// `unwritten`, if it left one, and whether it is `alone`.
+    pub(super) fn stopped(
+        mut self,
+        unwritten: Option<Source>,
+        alone: bool,
+    ) -> Self {
+        self.alone = alone;
         if let Some(rec) = &mut self.undo {
             rec.unwritten = unwritten;
         }
@@ -308,6 +320,7 @@ impl Sealed {
             heads: tx.heads,
             passes: tx.passes,
             no_op,
+            alone: false,
             undo,
             read: tx.snap,
             after,

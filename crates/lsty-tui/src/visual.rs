@@ -196,7 +196,10 @@ fn shown(
 impl<I: Iterator<Item = Place>> Was<I> {
     fn follow(self, moves: &Moves<'_>, new: &Snapshot) -> Option<Held> {
         match moves.wrote {
-            Some((_, by)) => self.wrote(moves, new, by.id()),
+            // A stop leaves in the list what it did not get to take out.
+            Some((_, by)) => self
+                .wrote(moves, new, by.id())
+                .filter(|h| moves.stands.is_none() || h.out.is_empty()),
             None => self.edited(moves, new),
         }
     }
@@ -248,12 +251,17 @@ impl<I: Iterator<Item = Place>> Was<I> {
             self.moved(new, |at| moves.follow(at));
         // A new write is of a new step: it gives nothing back.
         if let Some(back) = out.pop_if(|took| took.step == step) {
+            let len = marks.on.len();
+            let stands = moves.stands;
             // An undo that leaves out a line numbers the rest anew.
-            if back.len != marks.on.len() {
+            if back.len != stands.map_or(len, |s| s.planned(len)) {
                 return None;
             }
-            marks.ends = back.ends;
-            back.lines.into_iter().for_each(|at| marks.mark(at));
+            let now = |at| stands.map_or(Some(at), |s| s.place(at));
+            marks.ends = now(back.ends.0).zip(now(back.ends.1))?;
+            for at in back.lines {
+                marks.mark(now(at)?);
+            }
         }
         if !lines.is_empty() {
             let len = files(moves.old).iter().sum();

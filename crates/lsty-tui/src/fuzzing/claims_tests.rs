@@ -566,7 +566,8 @@ fn a_press_says_only_what_it_did() {
 
 /// Another program rewrites a selected task and puts it back, with a line
 /// above it, before the list reads either: the list saw no task change, so
-/// the lit `gv` that selects them is true.
+/// the lit `gv` that selects them is true. So is one after a cut of a last
+/// line with no line break that its undo put back.
 #[test]
 fn a_task_put_back_before_the_list_reads_is_still_selected() {
     let mut side = Side::new(b"A\nB\nC", 0);
@@ -583,6 +584,13 @@ fn a_task_put_back_before_the_list_reads_is_still_selected() {
     drop(crate::test_util::reload(&mut side.model));
     side.checked("gv", &[]);
     assert_eq!(side.model.selected_rows(), Some((1, 2)));
+    for (typed, want) in [("GVdu", (2, 2)), ("GVkdu", (1, 2))] {
+        let mut side = Side::new(b"A\nB\nC", 0);
+        for key in typed.split("").filter(|k| !k.is_empty()).chain(["gv"]) {
+            side.checked(key, &[]);
+        }
+        assert_eq!(side.model.selected_rows(), Some(want), "{typed}");
+    }
 }
 
 /// An undo (`Way::Undo`) or a redo saying `clauses`.
@@ -1050,28 +1058,38 @@ fn a_clipboard_line_keeps_what_its_unlink_left() {
 /// A paste says `changed since` of a dependent `J` moved and a priority
 /// then changed, of one whose priority changed with its twins', which
 /// leaves the same lines in another order, of two with one text, each given
-/// a priority of its own, and of one below a line `O` added.
+/// a priority of its own, and of one below a line `O` added; and `is gone`
+/// of one that was the last line, with no line break, which `d` may also
+/// cut with the prerequisite.
 fn changes_are_said() {
     let five = "B id:b\nH dep:b\n(A) H\n(B) H\n(C) H\n(D) H\nX";
-    for (todo, pressed, said) in [
+    let three = "B id:b\nH dep:b\nX";
+    // the setup 16 archives done tasks
+    for ((setup, todo), pressed, said) in [
+        ((0, three), &["dd", "J", "+", "p"][..], "2 changed"),
+        ((0, five), &["dd", "5+", "p"], "1 changed"),
         (
-            "B id:b\nH dep:b\nX",
-            &["dd", "J", "+", "p"][..],
-            "2 changed",
-        ),
-        (five, &["dd", "5+", "p"], "1 changed"),
-        (
-            "B id:b\nH dep:b\nH dep:b\nX",
+            (0, "B id:b\nH dep:b\nH dep:b\nX"),
             &["dd", "+", "j", "+", "+", "p"],
             "1, 2 changed since; dep:b not restored",
         ),
         (
-            "B id:b\nH dep:b\nX",
+            (0, three),
             &["dd", "O", "A", "<CR>", "j", "+", "p"],
             "2 changed since",
         ),
+        (
+            (16, "B id:b\nH dep:b\nH dep:b"),
+            &["dd", "k", "G", "x", "u", "x", "p"],
+            "relinked 1; a dependent of b is gone",
+        ),
+        (
+            (0, "H dep:b\nB id:b\nC dep:b"),
+            &["j", "V", "j", "d"],
+            "2 tasks changed; unblocked 1",
+        ),
     ] {
-        let mut side = Side::new(todo.as_bytes(), 0);
+        let mut side = Side::new(todo.as_bytes(), setup);
         for key in pressed {
             side.checked(key, &[]);
         }

@@ -167,6 +167,27 @@ impl Model {
         }
     }
 
+    /// Lets go of the done line kept in sight of each task whose todo line
+    /// still shows, and puts the cursor there from it.
+    pub(crate) fn let_go_of_left(&mut self) {
+        let left = std::mem::take(&mut self.live.left);
+        // Most writes leave none: no row is gone through then.
+        if left.is_empty() {
+            return;
+        }
+        let on = self.cursor_place();
+        let back = left.iter().find(|(done, _)| on == Some(*done));
+        let at = back.map_or(on, |&(_, todo)| Some(todo));
+        for (done, _) in &left {
+            self.sticky.let_go(*done);
+        }
+        let view = self.view_offset();
+        let mut rows = std::mem::take(&mut self.rows);
+        rows.retain(|r| !r.sticky || self.sticky.has(r.place()));
+        self.list(rows);
+        self.follow(at, view);
+    }
+
     /// Puts the cursor on the touched task it stood on (`from`) when that
     /// is sticky: a write by keys leaves a task it archived in view, and
     /// the cursor stays with it.

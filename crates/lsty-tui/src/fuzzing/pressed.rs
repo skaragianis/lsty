@@ -347,6 +347,18 @@ impl<'a> Press<'a> {
             || went
     }
 
+    /// Puts no todo line past the end of the file, for a check that reads a
+    /// line by its row alone.
+    pub(super) fn keep_rows(&mut self) {
+        // a last line with no line break leaves no row when it goes
+        let end = lines(&self.files[1][0]).len();
+        if let [kept @ .., Some(to)] = self.moved[0]
+            && *to >= end
+        {
+            self.moved[0] = kept;
+        }
+    }
+
     /// Whether the key moves a task up or down its file.
     pub(super) const fn moves(&self) -> bool {
         matches!(self.aim, Some(Action::MoveTaskDown | Action::MoveTaskUp))

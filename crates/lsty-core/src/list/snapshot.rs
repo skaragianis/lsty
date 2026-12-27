@@ -1,6 +1,7 @@
 use std::{
     collections::HashSet,
     ops::Range,
+    path::Path,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicU32, Ordering},
@@ -15,8 +16,10 @@ use crate::{
     config::Config,
     dates::{Clock, format_elapsed},
     discover::Found,
-    errs::{LineRef, Name, Nr, Place, Ref, Source, StagedRow},
-    todotxt::{File, Line, Tags},
+    errs::{self, LineRef, Name, Nr, Place, Ref, Source, StagedRow},
+    fsio,
+    lock::{self, Cancel, Mode, Want},
+    todotxt::{BOM, File, Line, Tags},
 };
 
 /// Where a task stands in its life.
@@ -446,7 +449,41 @@ fn blank() -> &'static Line {
     BLANK.get_or_init(|| Line::parse([]))
 }
 
+/// The file at `path`, read again; `None` when it holds the bytes of `was`.
+fn read_new(path: &Path, was: &File) -> errs::Result<Option<File>> {
+    let data = fsio::read(path)?.data;
+    let lines = was.lines.iter().map(|l| (l.raw(), l.eol.as_bytes()));
+    let same = fsio::reads_as(&data, if was.bom { &BOM } else { &[] }, lines);
+    Ok((!same).then(|| File::parse(&data)))
+}
+
 impl Snapshot {
+    /// Reads both files again, as [`super::load()`] does; `None` when
+    /// they hold the bytes this snapshot has of them.
+    pub fn read_again(
+        &self,
+        timeout: Duration,
+        cancel: &Cancel,
+        params: &Params,
+    ) -> errs::Result<Option<Self>> {
+        let Found { todo, done, .. } = &self.found;
+        let wants = [todo, done].map(|file| Want {
+            file: file.clone(),
+            mode: Mode::Shared,
+        });
+        let mut held = lock::acquire(&wants, timeout, cancel)?;
+        let todo = read_new(todo, &self.todo);
+        let done = read_new(done, &self.done);
+        held.release()?;
+        let (todo, done) = match (todo?, done?) {
+            (None, None) => return Ok(None),
+            read => read,
+        };
+        let todo = todo.unwrap_or_else(|| self.todo.clone());
+        let done = done.unwrap_or_else(|| self.done.clone());
+        Ok(Some(Self::build(self.found.clone(), todo, done, params)))
+    }
+
     /// The number that tells this snapshot from every other one of the
     /// process.
     pub const fn serial(&self) -> u32 {

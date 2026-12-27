@@ -51,28 +51,19 @@ pub fn redo(env: &Env<'_>, rec: &UndoRecord) -> Result<Outcome> {
 }
 
 /// Whether an undo or redo of `rec` from the reading `snap` would put it
-/// back: every line it wrote still stands there as it left it.
+/// back: every line it wrote still stands there as it left it. A write that
+/// stopped may have been given up, so it stands only where every line is as
+/// it was to leave it.
 #[must_use]
 pub fn lands(rec: &UndoRecord, snap: &Snapshot) -> bool {
+    if rec.unwritten.is_some() {
+        return rec.whole(snap);
+    }
     rec.files.iter().all(|f| {
         let now = &snap.file(f.source).lines;
         let kept = kept_in(f.post(), now).map(|k| k.lines);
-        !rec.stale(f, now, kept.as_deref())
+        !f.stale(now, kept.as_deref())
     })
-}
-
-impl UndoRecord {
-    /// Whether `file`, one of its files, no longer stands in `now` as
-    /// [`FileRecord::stale`] asks. A write that stopped may have been given
-    /// up, so it stands only where every line is as it was to leave it.
-    fn stale(
-        &self,
-        file: &FileRecord,
-        now: &[Line],
-        kept: Option<&[Option<usize>]>,
-    ) -> bool {
-        (self.unwritten.is_some() && kept.is_some()) || file.stale(now, kept)
-    }
 }
 
 impl FileRecord {
@@ -152,14 +143,7 @@ fn apply(env: &Env<'_>, rec: &UndoRecord, way: Way) -> Result<Outcome> {
         Error::new(Code::ExpectMismatch, said)
     };
     let out = run_with(env, &rec.action, true, Rules::Skip, |tx| {
-        let mut plans: Vec<Plan<'_>> =
-            rec.files.iter().map(|f| Plan::new(tx, f)).collect();
-        if plans.iter().any(|p| {
-            let now = &tx.snap.file(p.rec.source).lines;
-            rec.stale(p.rec, now, p.kept.as_deref())
-        }) {
-            return Err(refused());
-        }
+        let mut plans = Plan::all(tx, rec).ok_or_else(refused)?;
         let mut changes = rec.files.iter().flat_map(|f| &f.changes);
         if changes.any(|c| c.from.is_some()) {
             moved_from(tx, &mut plans);
@@ -345,6 +329,21 @@ struct Plan<'a> {
 }
 
 impl<'a> Plan<'a> {
+    /// The plan of each file of `rec`, or `None` when a line it wrote no
+    /// longer stands as [`lands`] asks.
+    fn all(tx: &Tx, rec: &'a UndoRecord) -> Option<Vec<Self>> {
+        // asked first, as a plan compares each line
+        if rec.unwritten.is_some() && !rec.whole(&tx.snap) {
+            return None;
+        }
+        let plans = rec.files.iter().map(|f| {
+            let plan = Self::new(tx, f);
+            let now = &tx.snap.file(f.source).lines;
+            (!f.stale(now, plan.kept.as_deref())).then_some(plan)
+        });
+        plans.collect()
+    }
+
     fn new(tx: &Tx, rec: &'a FileRecord) -> Self {
         let now = &tx.snap.file(rec.source).lines;
         let kept = kept_in(rec.post(), now).map(|k| k.lines);

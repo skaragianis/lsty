@@ -17,6 +17,22 @@ pub fn non_empty(vars: &Vars<'_>, name: &str) -> Option<std::ffi::OsString> {
     vars(name).filter(|v| !v.is_empty())
 }
 
+/// Whether `data` is `start` and then each of `lines`: its text, then its
+/// ending.
+pub(crate) fn reads_as<'a>(
+    data: &[u8],
+    start: &[u8],
+    mut lines: impl Iterator<Item = (&'a [u8], &'a [u8])>,
+) -> bool {
+    data.strip_prefix(start)
+        .and_then(|rest| {
+            lines.try_fold(rest, |rest, (text, ending)| {
+                rest.strip_prefix(text)?.strip_prefix(ending)
+            })
+        })
+        .is_some_and(<[u8]>::is_empty)
+}
+
 mod hooks;
 mod names;
 mod read;

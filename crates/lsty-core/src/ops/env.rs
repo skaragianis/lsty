@@ -147,7 +147,8 @@ pub struct Env<'a> {
     /// What `do` and `wontdo` make of an open line of the done file.
     pub unmarked: Unmarked,
     /// Where a refusal leaves the lists it read under the lock, so that
-    /// the caller can show them and name its tasks by them.
+    /// the caller can show them and name its tasks by them; and a write
+    /// that stopped the lists as it left them, when they can be read.
     pub read_back: Option<&'a Cell<Option<Snapshot>>>,
     /// Where a refusal leaves the todo and done files as its write staged
     /// them when it refused, for a check to read the refusal against.
@@ -165,8 +166,8 @@ impl<'a> Env<'a> {
         Params::new(self.clock.clone(), self.config)
     }
 
-    /// Leaves `snap`, the reading a refusal was made on, for the caller to
-    /// show, when it asked for one.
+    /// Leaves `snap`, the reading a refusal was made on or a stopped write
+    /// left, for the caller to show, when it asked for one.
     pub fn give_back(&self, snap: Snapshot) {
         if let Some(slot) = self.read_back {
             slot.set(Some(snap));
