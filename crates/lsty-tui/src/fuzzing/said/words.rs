@@ -180,6 +180,7 @@ impl Count {
                 )
             }
             errs::Count::Yanked(n) => (n, Self::Yanked),
+            errs::Count::Dropped => return Kind::Owes,
             errs::Count::Tasks(_, Tasks::NotDone | Tasks::AlreadyArchived)
             | errs::Count::Archived(..)
             | errs::Count::Blanks(_)

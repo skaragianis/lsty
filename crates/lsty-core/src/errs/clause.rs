@@ -549,6 +549,8 @@ pub enum Count {
     Pasted(usize, usize, usize),
     /// Tasks yanked.
     Yanked(usize),
+    /// A dropped step may have held text no line has.
+    Dropped,
 }
 
 /// What a count of tasks says of them.

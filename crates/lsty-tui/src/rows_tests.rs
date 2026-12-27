@@ -3,11 +3,15 @@ use lsty_core::{
     theme::{Parts, Slot},
     todotxt::Line,
 };
+use ratatui::{
+    buffer::{Buffer, Cell},
+    layout::Rect,
+};
 
 use crate::{
     rows::{Inline, base_slot, marker, text_spans},
     test_util::{alone, keys, model_of, snapshot, workdir, workdir_model},
-    text::{Span, width_of},
+    text::{Span, put, width_of},
 };
 
 fn joined(spans: &[Span<'_>]) -> String {
@@ -79,6 +83,14 @@ fn a_tag_shows_muted_and_counts_in_the_width() {
     let muted = Some(Slot::Muted);
     assert_eq!(slots, [Some(Slot::Text), Some(Slot::Text), muted]);
     assert_eq!(spans.iter().map(|s| width_of(&s.text)).sum::<usize>(), 10);
+    // drawn never past the cells it is given, nor the edge of the screen
+    let (_dir, model) = workdir_model("", Config::default());
+    for (limit, want) in [(3, " Cal    "), (6, " Call d "), (9, " Call de")] {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 8, 1));
+        put(&mut buf, (1, 0), limit, &spans, &model.styles);
+        let drawn: String = buf.content.iter().map(Cell::symbol).collect();
+        assert_eq!(drawn, want);
+    }
 }
 
 #[test]

@@ -7,7 +7,10 @@ use lsty_core::{
     theme::Slot,
     visible::{is_raw, visible},
 };
-use ratatui::buffer::{Buffer, CellWidth as _};
+use ratatui::{
+    buffer::{Buffer, CellWidth as _},
+    style::Style,
+};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 
@@ -203,8 +206,30 @@ pub(crate) fn put(
             return;
         }
         let style = styles.get(span.slot);
-        x = buf.set_stringn(x, y, &span.text, room, style).0;
+        x = if span.text.is_ascii() {
+            let fits = room.min(span.text.len());
+            put_ascii(buf, (x, y), &span.text[..fits], style)
+        } else {
+            buf.set_stringn(x, y, &span.text, room, style).0
+        };
     }
+}
+
+/// What [`Buffer::set_stringn`] does for an ASCII `text` with no control
+/// character, as a span has none: each character is a cell.
+fn put_ascii(
+    buf: &mut Buffer,
+    (mut x, y): (u16, u16),
+    mut text: &str,
+    style: Style,
+) -> u16 {
+    let right = usize::from(buf.area.right().saturating_sub(x));
+    for _ in 0..right.min(text.len()) {
+        let (one, more) = text.split_at(1);
+        buf[(x, y)].set_symbol(one).set_style(style);
+        (x, text) = (x + 1, more);
+    }
+    x
 }
 
 /// The cells `text` is drawn in: each grapheme cluster counted on its own,

@@ -62,7 +62,7 @@ impl Said {
     /// nothing.
     pub(crate) fn put(&mut self, said: Vec<Msg>, selected: bool) {
         let text = render_all(&said, shown, &Lsty::TUI, selected);
-        let text = Some(lossy(&text)).filter(|t| !t.is_empty());
+        let text = Some(owned(text)).filter(|t| !t.is_empty());
         if text.is_some() && text != self.text {
             self.count += 1;
         }
@@ -119,6 +119,16 @@ impl Said {
         self.rename(said, self.selected);
     }
 
+    /// Adds `note` to the text the input put up, which counted it.
+    pub(crate) fn push(&mut self, note: impl Into<Msg>) {
+        let note = [note.into()];
+        let text = render_all(&note, shown, &Lsty::TUI, self.selected);
+        let mut all = self.text.take().map_or_default(|up| up + "; ");
+        all.push_str(&owned(text));
+        self.text = Some(all);
+        self.msgs.extend(note);
+    }
+
     /// Clears the message and its tone.
     pub(crate) fn clear(&mut self) {
         self.count += 1;
@@ -127,6 +137,11 @@ impl Said {
         self.tone = Tone::Notice;
         self.looks = false;
     }
+}
+
+/// `text` as [`lossy`] gives it, not copied when it is whole.
+fn owned(text: Vec<u8>) -> String {
+    String::from_utf8(text).unwrap_or_else(|e| lossy(e.as_bytes()))
 }
 
 /// How the status line names a task: as the list shows it, once the

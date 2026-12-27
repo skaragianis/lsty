@@ -550,7 +550,7 @@ fn a_refused_press_leaves_the_rows_in_sight() {
     assert_ne!(model.cut.1, 0);
     let shown = screen(&model, 40, 12);
     keys(&mut model, "u");
-    assert_eq!(model.message.text(), Some(CANNOT));
+    assert_eq!(model.message.text(), Some(LOST));
     assert_eq!(screen(&model, 40, 12)[..11], shown[..11]);
 }
 
@@ -1396,6 +1396,8 @@ const REDONE: &str = "redid: 1 done: A; archived to done.txt; hides at the \
 const DONE: &str = "1 done: A; archived to done.txt; hides at the next key \
                     or in 2 seconds";
 const CANNOT: &str = "can't undo: the list changed — look again";
+const LOST: &str = "can't undo: the list changed — look again; p pastes the \
+    lost text, if any";
 
 /// What happens in a row of [`a_stopped_press_is_a_step`].
 enum Do {
@@ -2037,8 +2039,9 @@ const STOPPED_CUTS: &[StoppedCut] = &[
             WriteDone("x 2026-09-01 pri:B\nx 2026-09-01 Other\n"),
             Keys(
                 "<Esc>u",
-                "can't undo: the list changed — look again; did not finish \
-                 the write that stopped: done.txt changed since",
+                "can't undo: the list changed — look again; p pastes the \
+                 lost text, if any; did not finish the write that stopped: \
+                 done.txt changed since",
                 (0, 0),
             ),
             Keys("p", "pasted 3 tasks (2 tasks moved)", (1, 0)),
@@ -2063,7 +2066,7 @@ const STOPPED_CUTS: &[StoppedCut] = &[
                 (2, 0),
             ),
             Keys("u", "undid: 1 started", (1, 1)),
-            Keys("u", CANNOT, (0, 1)),
+            Keys("u", LOST, (0, 1)),
             Keys("p", "pasted 3 tasks (2 tasks moved)", (1, 0)),
         ],
         [

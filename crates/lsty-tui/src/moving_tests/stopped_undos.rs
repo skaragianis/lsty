@@ -4,18 +4,18 @@
 use super::{
     DONE_LIST,
     Do::{Copied, Hold, Keys, Read, Write, WriteDone},
-    Edited, Held, LINKS, StoppedCut, Stops, TEXT, TODO_HELD,
+    Edited, Held, LINKS, LOST, StoppedCut, Stops, TEXT, TODO_HELD,
 };
 
 const ON_LOOP: &str = "Alpha id:a dep:b\nBeta id:b dep:a\nC\n";
-const LOOP_YANKED: &str = "can't undo: 1 → 2 → 1 would be a dependency \
-    cycle; yanked 1 task";
+const LOOP_LOST: &str = "can't undo: 1 → 2 → 1 would be a dependency \
+    cycle; p pastes the lost text, if any";
 const UNDO_HELD: &str = "todo.txt was written, done.txt was not; held \
     — the next write finishes it";
 
 pub(super) const ROWS: &[StoppedCut] = &[
-    // An undo that stopped, given up: the archived line only its step holds
-    // is yanked when a redo of it is refused, and when a new write ends it.
+    // An undo that stopped, given up: `p` pastes the archived line only its
+    // step holds when a redo of it is refused, and when a new write ends it.
     (
         TEXT,
         &[
@@ -27,10 +27,12 @@ pub(super) const ROWS: &[StoppedCut] = &[
             Keys("<Esc>ggyy", "yanked 1 task", (0, 1)),
             Keys(
                 "<C-r>",
-                "can't redo: the list changed — look again; yanked 1 task; \
-                 did not finish the write that stopped: done.txt changed since",
+                "can't redo: the list changed — look again; p pastes the \
+                 lost text, if any; did not finish the write that stopped: \
+                 done.txt changed since",
                 (0, 0),
             ),
+            Copied("Old"),
             Keys("p", "pasted 1 task", (1, 0)),
         ],
         [
@@ -49,16 +51,60 @@ pub(super) const ROWS: &[StoppedCut] = &[
             Keys(
                 "<Esc>ggyyt",
                 "did not finish the write that stopped: done.txt changed \
-                 since; 1 started; yanked 1 task",
+                 since; 1 started; p pastes the lost text, if any",
                 (1, 0),
             ),
+            Keys("p", "pasted 1 task", (2, 0)),
         ],
         [
-            "Old started:2026-09-29T0900Z\nAlpha id:a\nBeta dep:a\n",
+            "Old started:2026-09-29T0900Z\n(B) 2026-09-29 id:t001\nAlpha \
+             id:a\nBeta dep:a\n",
             "x 2026-09-01 Other\n",
         ],
     ),
-    // Not one that an outside edit put back.
+    // A `p` that ends it pastes the yank as it was; the next has the line.
+    (
+        TEXT,
+        &[
+            Keys("jVjjd", "3 tasks changed", (1, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("<Esc>u", UNDO_HELD, (0, 1)),
+            Hold(None),
+            WriteDone("x 2026-09-01 Other\n"),
+            Keys("<Esc>ggyy", "yanked 1 task", (0, 1)),
+            Keys(
+                "p",
+                "did not finish the write that stopped: done.txt changed \
+                 since; pasted 1 task; p pastes the lost text, if any",
+                (1, 0),
+            ),
+            Copied("Old"),
+            Keys("p", "pasted 1 task", (2, 0)),
+            Copied("x 2026-09-01 pri:B"),
+        ],
+        [
+            "Old\n2026-09-29 Old id:t001\n(B) 2026-09-29 id:t002\nAlpha \
+             id:a\nBeta dep:a\n",
+            "x 2026-09-01 Other\n",
+        ],
+    ),
+    // A line that stood in the done file when its step was refused is not
+    // lost, whatever takes it out of there later.
+    (
+        "Old\nx 2026-09-01 D\n",
+        &[
+            Keys(":append 2 q<CR>", "2 x 2026-09-01 D q", (1, 0)),
+            Keys("ggyy", "yanked 1 task", (1, 0)),
+            Write("New\n"),
+            WriteDone("x 2026-09-01 D\n"),
+            Keys("u", LOST, (0, 0)),
+            WriteDone("x 2026-09-01 Other\n"),
+            Keys("p", "moved 1 task", (1, 0)),
+            Copied("Old"),
+        ],
+        ["New\nOld\n", "x 2026-09-01 Other\n"],
+    ),
+    // Not one that an outside edit put back: then it pastes the last yank.
     (
         TEXT,
         &[
@@ -71,18 +117,20 @@ pub(super) const ROWS: &[StoppedCut] = &[
             Keys(
                 "t",
                 "did not finish the write that stopped: done.txt changed \
-                 since; 1 started",
+                 since; 1 started; p pastes the lost text, if any",
                 (1, 0),
             ),
+            Keys("p", "moved 1 task", (2, 0)),
             Copied("Old"),
         ],
         [
-            "Old started:2026-09-29T0900Z\nAlpha id:a\nBeta dep:a\n",
+            "Old started:2026-09-29T0900Z\nOld\nAlpha id:a\nBeta dep:a\n",
             "x 2026-09-01 Other\nx 2026-09-01 pri:B\n",
         ],
     ),
-    // A delete that ends it is the last yank, with that line after it; one
-    // of its tasks that undo gave back, and its dependent stays in the list.
+    // A delete that ends it is the last yank, and `p` pastes that line after
+    // it; one of its tasks that undo gave back, and its dependent stays in
+    // the list.
     (
         TEXT,
         &[
@@ -94,18 +142,20 @@ pub(super) const ROWS: &[StoppedCut] = &[
             Keys(
                 "<Esc>gg2dd",
                 "did not finish the write that stopped: done.txt changed \
-                 since; 1 deleted; 2 deleted; unblocked 1; yanked 3 tasks",
+                 since; 1 deleted; 2 deleted; unblocked 1; p pastes the \
+                 lost text, if any",
                 (1, 0),
             ),
-            Copied("Old\nAlpha id:a\nx 2026-09-01 pri:B"),
+            Copied("Old\nAlpha id:a"),
             Keys("p", "pasted 3 tasks (2 tasks moved); relinked 1", (2, 0)),
+            Copied("Old\nAlpha id:a\nx 2026-09-01 pri:B"),
         ],
         [
             "\n\nBeta dep:a\nOld\nAlpha id:a\n(B) 2026-09-29 id:t001\n",
             "x 2026-09-01 Other\n",
         ],
     ),
-    // One that stops too says why, then what it yanked.
+    // One that stops too says why first.
     (
         TEXT,
         &[
@@ -117,20 +167,21 @@ pub(super) const ROWS: &[StoppedCut] = &[
             Keys(
                 "<Esc>ggVGd",
                 "todo.txt was written, done.txt was not; held — the next \
-                 write finishes it; yanked 5 tasks; did not finish the write \
-                 that stopped: done.txt changed since",
+                 write finishes it; p pastes the lost text, if any; did not \
+                 finish the write that stopped: done.txt changed since",
                 (1, 0),
             ),
-            Copied(
-                "Old\nAlpha id:a\nBeta dep:a\nx 2026-09-01 pri:C\nx \
-                 2026-09-01 pri:B",
-            ),
+            Copied("Old\nAlpha id:a\nBeta dep:a\nx 2026-09-01 pri:C"),
             Hold(None),
             Keys(
                 "p",
                 "finished the write that stopped: done.txt; pasted 5 tasks \
                  (3 tasks moved)",
                 (2, 0),
+            ),
+            Copied(
+                "Old\nAlpha id:a\nBeta dep:a\nx 2026-09-01 pri:C\nx \
+                 2026-09-01 pri:B",
             ),
         ],
         [
@@ -140,7 +191,7 @@ pub(super) const ROWS: &[StoppedCut] = &[
         ],
     ),
     // What the write that ends it changed itself was in the files: only the
-    // archived line is yanked, and `p` doubles no task.
+    // archived line is lost, and `p` doubles no task.
     (
         TEXT,
         &[
@@ -153,11 +204,11 @@ pub(super) const ROWS: &[StoppedCut] = &[
             Keys(
                 "jt",
                 "did not finish the write that stopped: done.txt changed \
-                 since; 2 started; yanked 1 task",
+                 since; 2 started; p pastes the lost text, if any",
                 (1, 0),
             ),
-            Copied("x 2026-09-01 pri:B"),
             Keys("p", "pasted 1 task", (2, 0)),
+            Copied("x 2026-09-01 pri:B"),
         ],
         [
             "Old\nAlpha started:2026-09-29T0900Z id:a\n(B) 2026-09-29 \
@@ -177,11 +228,12 @@ pub(super) const ROWS: &[StoppedCut] = &[
             Keys(
                 ":del 2<CR>",
                 "did not finish the write that stopped: done.txt changed \
-                 since; 2 deleted; unblocked 2; yanked 1 task",
+                 since; 2 deleted; unblocked 2; p pastes the lost text, if \
+                 any",
                 (1, 0),
             ),
-            Copied("x 2026-09-01 pri:B"),
             Keys("p", "pasted 1 task", (2, 0)),
+            Copied("x 2026-09-01 pri:B"),
         ],
         [
             "Old\n(B) 2026-09-29 id:t001\n\nBeta\n",
@@ -205,7 +257,7 @@ pub(super) const ROWS: &[StoppedCut] = &[
                 (0, 2),
             ),
             Keys("ggyy", "yanked 1 task", (0, 2)),
-            Keys("t", "1 started; yanked 1 task", (1, 0)),
+            Keys("t", "1 started; p pastes the lost text, if any", (1, 0)),
             Keys("p", "pasted 1 task", (2, 0)),
         ],
         [
@@ -224,7 +276,7 @@ pub(super) const ROWS: &[StoppedCut] = &[
             Hold(Some(&Held("done.txt"))),
             Keys("<Esc>u", UNDO_HELD, (1, 1)),
             Hold(None),
-            Keys("u", LOOP_YANKED, (0, 1)),
+            Keys("u", LOOP_LOST, (0, 1)),
             Keys("p", "pasted 1 task", (1, 0)),
         ],
         [
@@ -243,12 +295,12 @@ pub(super) const ROWS: &[StoppedCut] = &[
             WriteDone("x 2026-09-01 Other\n"),
             Keys(
                 "u",
-                "can't undo: 1 → 2 → 1 would be a dependency cycle; yanked 1 \
-                 task; did not finish the write that stopped: done.txt \
-                 changed since",
+                "can't undo: 1 → 2 → 1 would be a dependency cycle; p pastes \
+                 the lost text, if any; did not finish the write that \
+                 stopped: done.txt changed since",
                 (0, 1),
             ),
-            Keys("ggt", "1 started; yanked 2 tasks", (1, 0)),
+            Keys("ggt", "1 started; p pastes the lost text, if any", (1, 0)),
             Keys("p", "pasted 2 tasks", (2, 0)),
         ],
         [
@@ -257,7 +309,7 @@ pub(super) const ROWS: &[StoppedCut] = &[
             "x 2026-09-01 Other\n",
         ],
     ),
-    // One that is refused itself once it is finished: all it took is yanked.
+    // One that is refused itself once it is finished: all it took is lost.
     (
         ON_LOOP,
         &[
@@ -267,12 +319,18 @@ pub(super) const ROWS: &[StoppedCut] = &[
             Keys("<Esc>ggyy", "yanked 1 task", (1, 0)),
             Keys(
                 "u",
-                "can't undo: 1 → line 2 → 1 would be a dependency cycle; yanked 3 tasks",
+                "can't undo: 1 → line 2 → 1 would be a dependency cycle; p \
+                 pastes the lost text, if any",
                 (0, 0),
             ),
+            Copied("Alpha id:a"),
+            Keys("p", "pasted 3 tasks (2 tasks moved)", (1, 0)),
             Copied("Beta id:b dep:a\nC\nx 2026-09-01 pri:B"),
         ],
-        ["Alpha id:a\n\n\n", "\nx 2026-09-01 Archived\n"],
+        [
+            "Alpha id:a\nBeta id:b dep:a\nC\n(B) 2026-09-29 id:t001\n\n\n",
+            "\nx 2026-09-01 Archived\n",
+        ],
     ),
     // Of one text, the line yanked from the done file goes in as a copy, and
     // the one of the todo file that the refused undo adds is moved.
@@ -283,11 +341,7 @@ pub(super) const ROWS: &[StoppedCut] = &[
             Keys("<Esc>Gkyy", "yanked 1 task", (1, 0)),
             Write("C z\n"),
             WriteDone("x 2026-09-01 Other\n"),
-            Keys(
-                "u",
-                "can't undo: the list changed — look again; yanked 3 tasks",
-                (0, 0),
-            ),
+            Keys("u", LOST, (0, 0)),
             Keys("ggp", "pasted 3 tasks (2 tasks moved)", (1, 0)),
         ],
         [
@@ -296,7 +350,7 @@ pub(super) const ROWS: &[StoppedCut] = &[
         ],
     ),
     // The task a refused undo gives back at the stop is in the files: only
-    // the archived line is yanked, however its line then changes.
+    // the archived line is lost, however its line then changes.
     (
         TEXT,
         &[
@@ -313,9 +367,9 @@ pub(super) const ROWS: &[StoppedCut] = &[
                 (0, 2),
             ),
             Keys("ggyy", "yanked 1 task", (0, 2)),
-            Keys("t", "1 started; yanked 1 task", (1, 0)),
-            Copied("x 2026-09-01 pri:B"),
+            Keys("t", "1 started; p pastes the lost text, if any", (1, 0)),
             Keys("p", "pasted 1 task", (2, 0)),
+            Copied("x 2026-09-01 pri:B"),
         ],
         [
             "Old started:2026-09-29T0900Z\n(B) 2026-09-29 id:t001\nAlpha \
@@ -336,13 +390,15 @@ pub(super) const ROWS: &[StoppedCut] = &[
             Keys(
                 "t",
                 "did not finish the write that stopped: todo.txt, done.txt \
-                 changed since; 1 started; yanked 1 task",
+                 changed since; 1 started; p pastes the lost text, if any",
                 (1, 0),
             ),
+            Keys("p", "pasted 1 task", (2, 0)),
             Copied("x 2026-09-01 pri:B"),
         ],
         [
-            "Old started:2026-09-29T0900Z\n(A) Alpha id:a\nBeta dep:a\n",
+            "Old started:2026-09-29T0900Z\n(B) 2026-09-29 id:t001\n(A) Alpha \
+             id:a\nBeta dep:a\n",
             "x 2026-09-01 Other\n",
         ],
     ),
@@ -359,13 +415,15 @@ pub(super) const ROWS: &[StoppedCut] = &[
             Keys(
                 "t",
                 "did not finish the write that stopped: done.txt changed \
-                 since; 1 started; yanked 1 task",
+                 since; 1 started; p pastes the lost text, if any",
                 (1, 0),
             ),
+            Keys("p", "pasted 1 task", (2, 0)),
             Copied("x 2026-09-01 pri:B"),
         ],
         [
-            "Old started:2026-09-29T0900Z\nx 2026-09-01 pri:C\n",
+            "Old started:2026-09-29T0900Z\n(B) 2026-09-29 id:t001\nx \
+             2026-09-01 pri:C\n",
             "x 2026-09-01 Other\n",
         ],
     ),
@@ -402,14 +460,15 @@ pub(super) const ROWS: &[StoppedCut] = &[
             Keys("<Esc>ggyy", "yanked 1 task", (1, 0)),
             Keys(
                 "u",
-                "can't undo: the list changed — look again; yanked 2 tasks; \
-                 did not finish the write that stopped: done.txt changed \
-                 since",
+                "can't undo: the list changed — look again; p pastes the \
+                 lost text, if any; did not finish the write that stopped: \
+                 done.txt changed since",
                 (0, 0),
             ),
+            Keys("p", "moved 2 tasks", (1, 0)),
             Copied("Alpha id:a\nBeta"),
         ],
-        ["Old\n\n\n", "x 2026-09-01 Other\n"],
+        ["Old\nAlpha id:a\nBeta\n\n\n", "x 2026-09-01 Other\n"],
     ),
     // Nor is one that is in neither file now, as it was or as it was to be.
     (

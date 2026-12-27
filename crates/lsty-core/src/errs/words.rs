@@ -512,6 +512,7 @@ fn counting(count: &Count) -> String {
             }
         }
         Count::Yanked(n) => format!("yanked {}", tasks(*n)),
+        Count::Dropped => "p pastes the lost text, if any".into(),
     }
 }
 
