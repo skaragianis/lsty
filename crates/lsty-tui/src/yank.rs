@@ -510,13 +510,9 @@ impl Yank {
         }
     }
 
-    /// Takes in the lines that only `rec`, a step now dropped, still holds
-    /// ([`only_in`]). Tells whether there are any.
-    fn take_in(&mut self, rec: &UndoRecord, here: &HashSet<&[u8]>) -> bool {
-        let mut only = only_in(rec, here);
-        if only.is_empty() {
-            return false;
-        }
+    /// Takes in `only`, the lines that only a step now dropped still holds
+    /// ([`only_in`]).
+    fn take_in(&mut self, mut only: Vec<(Source, &[u8])>) {
         // the places of the fewer lines, and where each of the yank is there
         let mut texts = Texts::default();
         let yanked = self.lines.iter().map(|l| &l.raw[..]);
@@ -552,7 +548,6 @@ impl Yank {
                 had: file.pick(1, 0),
                 lost: true,
             }));
-        true
     }
 
     /// Lets go of the lines that are not lost, or that `here`, the list,
@@ -917,17 +912,19 @@ impl Model {
         let files = [self.snap.todo(), self.snap.done()];
         let here: HashSet<&[u8]> =
             files.iter().flat_map(|f| &f.lines).map(Line::raw).collect();
-        let mut yank = self.clip.clone().unwrap_or_default();
+        let only = dropped.iter().map(|step| only_in(&step.rec, &here));
+        let mut only = only.filter(|lines| !lines.is_empty()).peekable();
+        if only.peek().is_none() {
+            return Vec::new();
+        }
+        let yank = self.clip.get_or_insert_default();
         let had = yank.lines.len();
-        let took = dropped.iter().filter(|s| yank.take_in(&s.rec, &here));
-        if took.count() == 0 {
+        only.for_each(|lines| yank.take_in(lines));
+        let same = yank.lines.len() == had;
+        if same && self.paste_source().is_some_and(|p| p.used) {
             return Vec::new();
         }
-        let pastes = || self.paste_source().is_some_and(|p| p.used);
-        if yank.lines.len() == had && pastes() {
-            self.clip = Some(yank);
-            return Vec::new();
-        }
+        let yank = self.clip.get_or_insert_default();
         if !cut {
             // what was just taken in is known to be gone
             let new = yank.lines.split_off(had);
@@ -937,7 +934,6 @@ impl Model {
         let raws: Vec<_> = yank.lines.iter().map(|l| &l.raw[..]).collect();
         let (text, n) = (raws.join(&b'\n'), raws.len());
         yank.text.clone_from(&text);
-        self.clip = Some(yank);
         self.note(Count::Yanked(n));
         self.copy_out(text)
     }
