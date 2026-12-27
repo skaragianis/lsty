@@ -58,6 +58,29 @@ pub(super) const ROWS: &[StoppedCut] = &[
             "x 2026-09-01 Other\n",
         ],
     ),
+    // Not one that an outside edit put back.
+    (
+        TEXT,
+        &[
+            Keys("jVjjd", "3 tasks changed", (1, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("<Esc>u", UNDO_HELD, (0, 1)),
+            Hold(None),
+            WriteDone("x 2026-09-01 Other\nx 2026-09-01 pri:B\n"),
+            Keys("<Esc>ggyy", "yanked 1 task", (0, 1)),
+            Keys(
+                "t",
+                "did not finish the write that stopped: done.txt changed \
+                 since; 1 started",
+                (1, 0),
+            ),
+            Copied("Old"),
+        ],
+        [
+            "Old started:2026-09-29T0900Z\nAlpha id:a\nBeta dep:a\n",
+            "x 2026-09-01 Other\nx 2026-09-01 pri:B\n",
+        ],
+    ),
     // A delete that ends it is the last yank, with that line after it; one
     // of its tasks that undo gave back, and its dependent stays in the list.
     (
