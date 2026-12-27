@@ -534,6 +534,24 @@ fn a_refused_press_leaves_the_rows_in_sight() {
         assert_eq!(shown, rows, "{first} {then}");
         assert_eq!(model.cursor, cursor, "{rows}");
     }
+    // in sight too: the task at the top, cut, over a list already read
+    let tall = format!("{}\n", ["word"; 14].join(" ")).repeat(8);
+    let config = Config {
+        list_lines: 1,
+        ..alone()
+    };
+    let (dir, mut model) = workdir_model(&tall, config);
+    model.update(Msg::Resize(40, 12));
+    keys(&mut model, ":append 8 more<CR>");
+    fs::write(dir.path().join("todo.txt"), format!("{tall}New\n")).unwrap();
+    reload(&mut model);
+    keys(&mut model, "6G");
+    model.more_lines();
+    assert_ne!(model.cut.1, 0);
+    let shown = screen(&model, 40, 12);
+    keys(&mut model, "u");
+    assert_eq!(model.message.text(), Some(CANNOT));
+    assert_eq!(screen(&model, 40, 12)[..11], shown[..11]);
 }
 
 type Input = fn(&mut Model);

@@ -363,6 +363,10 @@ impl Model {
     /// still shows, and puts the cursor there from it.
     fn let_go_of_left(&mut self) {
         let left = std::mem::take(&mut self.live.left);
+        // Most writes leave none, and each row is made again below.
+        if left.is_empty() {
+            return;
+        }
         let on = self.cursor_place();
         let back = left.iter().find(|(done, _)| on == Some(*done));
         let at = back.map_or(on, |&(_, todo)| Some(todo));
