@@ -1126,29 +1126,37 @@ fn a_dependent_the_undo_of_an_older_step_gave_back_is_not_said_gone() {
 // A write is walked once for all the dependents of a cut line: when it
 // takes them out, puts them back, or changes as many others while they are
 // out. Four times the lines walk about four times the lines, not sixteen.
+// So does the redo that archives them, alike but for their owners, as it
+// looks for where each done line stood.
 #[test]
 fn a_write_is_walked_once_for_all_kept_dependents() {
-    let walked = |out: &str, key: &str, n: usize| {
-        let waiting = "B dep:a\n".repeat(n);
+    const CHANGED: &str = "# tasks changed";
+    let walked = |[own, out, key, ends]: [&str; 4], n: usize| {
+        let nth = |text: &str, i: usize| text.replace('#', &i.to_string());
+        let waiting = (1..=n).map(|i| format!("B dep:a{}\n", nth(own, i)));
+        let waiting = waiting.collect::<Vec<_>>().concat();
         let dir = workdir(format!("A id:a\n{waiting}{}", "C\n".repeat(n)));
         let mut model = model_with(dir.path(), &Board::default());
         keys(&mut model, &format!("ggddggV{}j{out}", n - 1));
         crate::track::WALKED.set(0);
         keys(&mut model, key);
         let said = model.message.text().unwrap_or_default();
-        assert!(
-            said.ends_with(&format!("{n} tasks changed")),
-            "{key}: {said}"
-        );
+        assert!(said.ends_with(&nth(ends, n)), "{key}: {said}");
         crate::track::WALKED.get()
     };
-    for (out, key) in [
-        ("", ":del<CR>"),
-        (":del<CR>", "u"),
-        (":del<CR>ggVG", ":pri A<CR>"),
+    for row in [
+        ["", "", ":del<CR>", CHANGED],
+        ["", ":del<CR>", "u", CHANGED],
+        ["", ":del<CR>ggVG", ":pri A<CR>", CHANGED],
+        [
+            " owner:o#",
+            "<Esc>:set auto_archive<CR>gvxu",
+            "<C-r>",
+            "redid: # tasks changed; hides at the next key or in 2 seconds",
+        ],
     ] {
-        let (small, large) = (walked(out, key, 25), walked(out, key, 100));
-        assert!(large < 5 * small, "{key}: {small} lines, then {large}");
+        let (small, large) = (walked(row, 25), walked(row, 100));
+        assert!(large < 5 * small, "{}: {small}, then {large}", row[2]);
     }
 }
 

@@ -1,7 +1,11 @@
 //! The keys that write: each one runs the single command it resolves to,
 //! as the human.
 
-use std::cell::{Cell, OnceCell};
+use std::{
+    borrow::Cow,
+    cell::{Cell, OnceCell},
+    collections::HashMap,
+};
 
 use lsty_cli::{Inline, Places};
 use lsty_core::{
@@ -13,7 +17,8 @@ use lsty_core::{
     keys::Action,
     list::{Claim, Snapshot, TaskId},
     ops::{
-        self, ClaimOpts, DoOpts, Env, Outcome, Pass, PriPair, Target, Unmarked,
+        self, ClaimOpts, DoOpts, Env, FileRecord, Outcome, Pass, PriPair,
+        Target, UndoRecord, Unmarked,
     },
     todotxt::{Line, Priority},
 };
@@ -23,13 +28,62 @@ use crate::{
     hint::Hint,
     history::{Again, Heard, Step, StepId, pairs_of},
     line::LineKind,
-    live::fetch,
+    live::same_state,
     messages::{self, Tone},
     model::{Lost, Model},
     press::{self, Answer, Command, Refusal},
     prompt::summarize,
-    track::{Moves, Place, Stepped, Touched, Wrote, place_of},
+    track::{Moves, Place, Stepped, Touched, Wrote, place_of, vanished},
 };
+
+/// The file a write stopped before, which stands as it was read.
+pub(crate) struct Stands<'a> {
+    pub(crate) file: &'a FileRecord,
+    /// Where each line it was to hold is, once asked for.
+    lines: OnceCell<HashMap<Nr, Nr>>,
+}
+
+impl<'a> Stands<'a> {
+    fn of(record: &'a UndoRecord) -> Option<Self> {
+        let source = record.unwritten?;
+        let file = record.files.iter().find(|f| f.source == source)?;
+        Some(Self {
+            file,
+            lines: OnceCell::new(),
+        })
+    }
+
+    pub(crate) const fn source(&self) -> Source {
+        self.file.source
+    }
+
+    /// Where the line at `at` of the list the write was to leave is in the
+    /// one that stands; `None` for a line it was to put in, or the blank of
+    /// one it was to take out.
+    pub(crate) fn place(&self, at: Place) -> Option<Place> {
+        if at.source != self.file.source {
+            return Some(at);
+        }
+        let lines = self.lines.get_or_init(|| {
+            let to = self.file.pre_to_post().into_iter().enumerate();
+            to.filter(|&(_, to)| !vanished(self.file, to))
+                .filter_map(|(i, to)| Some((to?, Nr::from_index(i)?)))
+                .collect()
+        });
+        let nr = *lines.get(&at.nr)?;
+        Some(Place { nr, ..at })
+    }
+
+    /// Whether the file holds a line that the write was to change.
+    pub(crate) fn holds_more(&self) -> bool {
+        self.file.changes.iter().any(|c| c.nr_before.is_some())
+    }
+
+    /// How many lines the files were to hold, which hold `now`.
+    pub(crate) fn planned(&self, now: usize) -> usize {
+        now - self.file.pre().len() + self.file.post().len()
+    }
+}
 
 /// Names a task by its place in the list shown, or in `was` when the write
 /// removed it; a task with no row by its `id:`, else its line, and by its
@@ -234,7 +288,7 @@ impl Model {
         let moves = result.as_ref().map_or(0, |(outcome, _)| {
             outcome.said().iter().filter(|m| moved(m).is_some()).count()
         });
-        let reworded = !left.why.is_empty();
+        let reworded = self.rewords(&left);
         let Some(said) = self.settle(result, reworded).filter(|_| passes)
         else {
             self.message.tone = Tone::Alert;
@@ -250,6 +304,12 @@ impl Model {
         }
         self.scroll();
         true
+    }
+
+    /// Whether the message of the write under way counts the tasks it passed
+    /// over: that of one that stopped is not put up.
+    fn rewords(&mut self, left: &Left) -> bool {
+        !left.why.is_empty() && self.live.halted.get_mut().is_none()
     }
 
     /// Adds `tail`, the count of the tasks that were already as asked, to
@@ -338,9 +398,6 @@ impl Model {
         }
         let mut ran = match (ran, stopped.take()) {
             (Err(e), Some(outcome)) => {
-                let (found, config) = (self.snap.found(), &self.deps.config);
-                let now = fetch(found, config, &clock, &self.cancel).ok();
-                self.live.read.set(now.map(|snap| (snap, clock.clone())));
                 self.live.halted.set(Some(e));
                 Ok(T::wrote(outcome))
             }
@@ -410,9 +467,16 @@ impl Model {
         &mut self,
         (mut outcome, clock): (Outcome, Clock),
         keep: bool,
-        then: impl FnOnce(&mut Self, Option<(&ops::UndoRecord, StepId)>),
+        then: impl FnOnce(&mut Self, Option<(&UndoRecord, StepId)>),
     ) -> Vec<Msg> {
-        let was = self.accept_read(outcome.read(), &clock);
+        // Why it stopped is said in place of what it did.
+        let halted = self.live.halted.get_mut().is_some();
+        let rows = if halted {
+            Places::default()
+        } else {
+            self.lines()
+        };
+        let was = self.accept_from(rows, outcome.read(), &clock);
         if outcome.no_op() {
             let msgs = outcome.take_said();
             then(self, None);
@@ -425,20 +489,24 @@ impl Model {
         let made = step_of(&mut outcome, step, &touched);
         let record = made.as_ref().map(|made| &made.rec);
         let msgs = outcome.take_said();
-        let snap = outcome.into_after();
+        let (snap, touched, stands) = self.stands(outcome, touched, record);
         let wrote = record.map(|record| Wrote {
             record,
             touched: &touched,
             step: Stepped::New(step),
+            stands,
         });
         let from = self.cursor_place();
         let landed = self.land(snap, clock, wrote.as_ref());
         then(self, record.map(|record| (record, step)));
+        let msgs = if halted { Vec::new() } else { msgs };
         let said = self.put_said(msgs, &was, keep);
         if !landed {
             self.stick_cursor(&touched, from);
         }
-        self.keep_sticky(&touched);
+        if !halted {
+            self.keep_sticky(&touched);
+        }
         self.hist.record(made);
         said
     }
@@ -484,17 +552,89 @@ impl Model {
         read: &Snapshot,
         clock: &Clock,
     ) -> Places {
+        self.accept_from(self.lines(), read, clock)
+    }
+
+    /// `accept_read`, where the lines had `rows` at the press.
+    pub(crate) fn accept_from(
+        &mut self,
+        rows: Places,
+        read: &Snapshot,
+        clock: &Clock,
+    ) -> Places {
         if read.serial() == self.snap.serial() {
-            return self.lines();
+            return rows;
         }
-        let moves = Moves::new(&self.snap, read, None);
-        let at =
-            |(place, row): (Place, usize)| Some((moves.follow(place)?, row));
-        let was = self.lines().into_iter().filter_map(at).collect();
+        let follow = |rows: Places| -> Places {
+            let moves = Moves::new(&self.snap, read, None);
+            let at = |(place, row)| Some((moves.follow(place)?, row));
+            rows.into_iter().filter_map(at).collect()
+        };
         // `accept` works the moves out again: not both held at once.
-        drop(moves);
-        self.accept(read.clone(), clock.clone());
+        let was = if rows.is_empty() { rows } else { follow(rows) };
+        self.accept(Cow::Borrowed(read), clock.clone());
         was
+    }
+
+    /// Shows a reading: of the watch, or the one an operation made under
+    /// the lock, so that its write lands as on that reading. One that finds
+    /// what is shown may still be the first to show a stopped write whole.
+    pub(crate) fn accept(&mut self, snap: Cow<'_, Snapshot>, clock: Clock) {
+        if same_state(&snap, &self.snap) {
+            return self.read_as_shown();
+        }
+        self.live.shown.busy = false;
+        self.settle_steps(Some(&snap));
+        self.install(snap.into_owned(), clock, None);
+        self.live.landed = false;
+    }
+
+    /// Takes in that the files were read and are as the list shown has them.
+    pub(crate) fn read_as_shown(&mut self) {
+        self.live.shown.busy = false;
+        self.settle_steps(None);
+        self.live.landed = false;
+    }
+
+    /// Settles the steps whose write stopped by `read`, or by the list shown,
+    /// and has the last yank follow them.
+    fn settle_steps(&mut self, read: Option<&Snapshot>) {
+        if let Some(whole) = self.hist.seen(read.unwrap_or(&self.snap)) {
+            self.live.landed = self.finish_links(whole);
+        }
+        for step in self.hist.unmade(read.unwrap_or(&self.snap)) {
+            self.unmake_links(step);
+        }
+        // before the write of the same key takes its room
+        self.end_unmaking();
+    }
+
+    /// The list to show of the write of `record`, and where the lines of
+    /// `touched` are in it: the one it was to leave, but for a write that
+    /// stopped before one of the files the one that stands, and that file.
+    /// When another program wrote since ([`Outcome::alone`]) the one it was
+    /// to leave is shown first and what stands as an outside edit of it.
+    pub(crate) fn stands<'a>(
+        &mut self,
+        outcome: Outcome,
+        touched: Vec<Touched>,
+        record: Option<&'a UndoRecord>,
+    ) -> (Snapshot, Vec<Touched>, Option<Stands<'a>>) {
+        let alone = record.filter(|_| outcome.alone());
+        let stands = alone.and_then(Stands::of);
+        let after = outcome.into_after();
+        let read = self.live.read.get_mut().take_if(|_| stands.is_some());
+        let (Some(stands), Some((now, _))) = (stands, read) else {
+            return (after, touched, None);
+        };
+        self.live.stood = Some(Vec::new());
+        drop(after);
+        let stood = |t: Touched| {
+            let now = stands.place(t.now)?;
+            Some(Touched { now, ..t })
+        };
+        let touched = touched.into_iter().filter_map(stood).collect();
+        (now, touched, Some(stands))
     }
 
     /// Names the tasks of the message of a refusal, while it shows, and

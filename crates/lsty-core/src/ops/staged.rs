@@ -13,6 +13,7 @@ use std::{
 pub(super) use crate::errs::LineRef;
 use crate::{
     errs::{Nr, Source},
+    fsio,
     list::{Snapshot, Task, TaskId},
     todotxt::{BOM, Eol, File, Line},
 };
@@ -727,24 +728,10 @@ impl StagedFile {
 
     /// Whether `bytes` are the file as it was read: its byte order mark,
     /// then the text and ending of each line read, in the order read.
-    fn reads_as_read(&self, bytes: &[u8]) -> bool {
-        let mut rest = bytes;
-        if self.bom {
-            let Some(after) = rest.strip_prefix(&BOM) else {
-                return false;
-            };
-            rest = after;
-        }
-        for row in self.all.iter().take(self.orig_len) {
-            let Some(after) = rest
-                .strip_prefix(&*row.orig)
-                .and_then(|r| r.strip_prefix(row.eol.as_bytes()))
-            else {
-                return false;
-            };
-            rest = after;
-        }
-        rest.is_empty()
+    pub(super) fn reads_as_read(&self, bytes: &[u8]) -> bool {
+        let rows = self.all.iter().take(self.orig_len);
+        let lines = rows.map(|row| (&*row.orig, row.eol.as_bytes()));
+        fsio::reads_as(bytes, if self.bom { &BOM } else { &[] }, lines)
     }
 
     /// Whether the last line written ends without a newline.

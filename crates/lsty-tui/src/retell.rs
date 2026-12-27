@@ -17,7 +17,7 @@ use lsty_core::{
 };
 
 use crate::{
-    history::Way,
+    history::{Heard, Pair, Way},
     track::{Place, Remap, same, walked},
 };
 
@@ -91,6 +91,24 @@ impl<'a> Retelling<'a> {
                 self.turned(source, p, held).unwrap_or(p)
             });
         });
+    }
+
+    /// What of `said`, said of the step, the undo or redo says again, with
+    /// the tasks it finds no more put in `missing` and room for `more`.
+    pub(crate) fn told(
+        &self,
+        said: &[Heard],
+        missing: &mut Missing,
+        more: usize,
+    ) -> Vec<Msg> {
+        let mut told = Vec::with_capacity(said.len() + more);
+        told.extend(
+            (said.iter())
+                .filter(|h| self.way == Way::Redo || !h.redo_only)
+                .filter_map(|h| self.refound(&h.msg, missing))
+                .map(|msg| self.said_now(self.claim_now(msg).into_owned())),
+        );
+        told
     }
 
     /// `msg`, said of the step, without the id of a task the undo or redo
@@ -397,6 +415,55 @@ fn through(
             .and_then(VecDeque::pop_front);
         if let (Some(now), Some(nr)) = (put_back, change.nr_before) {
             lines.pre[nr.index()] = Some(now);
+        }
+    }
+}
+
+/// Lines of text.
+type Texts<'a> = Vec<&'a [u8]>;
+
+/// Where the todo lines that moved to the done file stood.
+pub(crate) struct Origins<'a> {
+    /// The todo texts paired with a done text that have places left, the
+    /// first of them last.
+    todo_of: HashMap<&'a [u8], Texts<'a>>,
+    /// The places of the todo lines the record emptied, by their text, in
+    /// file order. A place is taken once.
+    emptied: HashMap<&'a [u8], VecDeque<Place>>,
+}
+
+impl<'a> Origins<'a> {
+    pub(crate) fn new(rec: &'a UndoRecord, pairs: &'a [Pair]) -> Self {
+        let mut todo_of: HashMap<&[u8], Texts<'_>> = HashMap::new();
+        for pair in pairs.iter().rev() {
+            todo_of.entry(&*pair.done).or_default().push(&*pair.todo);
+        }
+        let mut emptied: HashMap<&[u8], VecDeque<Place>> = HashMap::new();
+        let mut empty = |nr: Option<Nr>, text| {
+            let source = Source::Todo;
+            let at = nr.map(|nr| Place { source, nr });
+            emptied.entry(text).or_default().extend(at);
+        };
+        let todo = rec.files.iter().find(|f| f.source == Source::Todo);
+        let gone = todo.into_iter().flat_map(|f| &f.changes);
+        gone.filter(|c| c.after.is_empty())
+            .for_each(|c| empty(c.nr_before, &*c.before));
+        Self { todo_of, emptied }
+    }
+
+    /// The place of the first todo line the record emptied that was
+    /// paired with the done line `text`, if no line took it before.
+    pub(crate) fn of(&mut self, text: &[u8]) -> Option<Place> {
+        let todos = self.todo_of.get_mut(text)?;
+        loop {
+            walked(1);
+            let places = self.emptied.get_mut(todos.last()?);
+            let place = places.and_then(VecDeque::pop_front);
+            if place.is_some() {
+                return place;
+            }
+            // a text with no place left has none for a later line either
+            todos.pop();
         }
     }
 }

@@ -1,7 +1,7 @@
 //! What an undo needs to know about an operation.
 
 use std::{
-    collections::HashSet,
+    collections::HashMap,
     sync::{Arc, OnceLock},
 };
 
@@ -41,13 +41,75 @@ impl UndoRecord {
     /// the first reading to show the write whole after it stopped: they hold
     /// every line as it was to leave them.
     pub fn seen(&mut self, snap: &Snapshot) -> bool {
-        let whole = self.unwritten.is_some()
-            && (self.files.iter())
-                .all(|f| same(&f.post, &snap.file(f.source).lines));
+        let whole = self.unwritten.is_some() && self.whole(snap);
         if whole {
             self.unwritten = None;
         }
         whole
+    }
+
+    /// Whether every line of its files stands in `snap` as the write left it.
+    pub(super) fn whole(&self, snap: &Snapshot) -> bool {
+        let mut files = self.files.iter();
+        files.all(|f| same(&f.post, &snap.file(f.source).lines))
+    }
+
+    /// Whether the write, stopped before it replaced a file, is undone, as
+    /// the files were read as `snap`: a file it replaced has no more lines of
+    /// a text it put there than before it, and each line it found to change
+    /// stands in its file, so that the write it turned back lands again.
+    #[must_use]
+    pub fn unmade(&self, snap: &Snapshot) -> bool {
+        self.files.iter().all(|f| {
+            let wrote = Some(f.source) != self.unwritten;
+            let put = f.changes.iter().filter(|_| wrote);
+            let put = put.map(|c| &c.after[..]);
+            let held = f.changes.iter().filter_map(|c| c.nr_before);
+            shows(&f.pre, &snap.file(f.source).lines, put, held)
+        })
+    }
+
+    /// Whether the write, of which only one file stood, is whole in `snap`:
+    /// no file has a line back that it took out, and each it left stands.
+    #[must_use]
+    pub fn stands_again(&self, snap: &Snapshot) -> bool {
+        self.files.iter().all(|f| {
+            let took = f.changes.iter().map(|c| &c.before[..]);
+            let held = f.changes.iter().filter_map(|c| c.nr_after);
+            shows(&f.post, &snap.file(f.source).lines, took, held)
+        })
+    }
+
+    /// `was`, the record of the write that this one turned back, unless
+    /// [`Self::turned_back`] says the same: no line is then held twice.
+    #[must_use]
+    pub fn keep_back(&self, was: Self) -> Option<Self> {
+        let first = self.undone_first();
+        let mut files: Vec<_> = self.files.iter().collect();
+        files.sort_by_key(|f| f.source != first);
+        let mut files = was.files.iter().zip(files);
+        let same = files.all(|(w, f)| !w.open_end && f.post == w.pre);
+        (!same).then_some(was)
+    }
+
+    /// The record of the write that this one turned back: one of both files,
+    /// which moves no line within either. Its files are in the order an undo
+    /// of this one writes them, that in which that write wrote them.
+    #[must_use]
+    pub fn turned_back(mut self) -> Self {
+        let first = self.undone_first();
+        self.files.sort_by_key(|f| f.source != first);
+        let moved: Vec<_> =
+            self.files.iter().map(|f| (f.source, f.moved())).collect();
+        let turn = |f: FileRecord| {
+            let mut others = moved.iter().filter(|(s, _)| *s != f.source);
+            let from = others.next().map_or(&[][..], |(_, from)| from);
+            let changes = turned(f.changes, from);
+            FileRecord::new(f.source, f.post, f.pre, Vec::new(), changes)
+        };
+        self.files = self.files.into_iter().map(turn).collect();
+        self.unwritten = None;
+        self
     }
 
     /// Whether the operation writes no text but tags, marks and dates of
@@ -119,6 +181,116 @@ impl UndoRecord {
     }
 }
 
+/// Whether the file read as `now` is again as when it held the lines `then`,
+/// but for changes that touch neither the texts `gone` nor the lines `held`
+/// of `then`: it has no more lines of one of `gone`, and each task of `held`
+/// stands, told from its twins as [`lineid::kept`] tells it.
+fn shows<'a>(
+    then: &'a [Arc<[u8]>],
+    now: &'a [Line],
+    gone: impl Iterator<Item = &'a [u8]> + Clone,
+    held: impl Iterator<Item = Nr> + Clone,
+) -> bool {
+    let gone = gone.filter(is_task);
+    // a last line without a newline, once blank, is none of the file
+    let task = |nr: &Nr| then.get(nr.index()).is_some_and(|l| is_task(&&**l));
+    let mut held = held.filter(task);
+    // most writes that stand are told by the first line they put in
+    let more_of = |text: &[u8]| {
+        let then = then.iter().filter(|l| ***l == *text).count();
+        now.iter().filter(|l| l.raw() == text).count() > then
+    };
+    if gone.clone().next().is_some_and(more_of) {
+        return false;
+    }
+    let went = then.iter().map(|l| &**l).filter(is_task);
+    let came = now.iter().map(Line::raw).filter(is_task);
+    let (went, came) = past_same(went, came);
+    let (went, came) = past_same(went.rev(), came.rev());
+    let text = |nr: Nr| &*then[nr.index()];
+    let asked = gone.clone().chain(held.clone().map(text));
+    if !meet(went.clone().chain(came.clone()), asked) {
+        return true;
+    }
+    let mut more: HashMap<_, isize> = gone.map(|l| (l, 0)).collect();
+    for line in went {
+        more.entry(line).and_modify(|n| *n -= 1);
+    }
+    for line in came {
+        more.entry(line).and_modify(|n| *n += 1);
+    }
+    let kept = lineid::kept(then, now).lines;
+    more.into_values().all(|n| n <= 0)
+        && held.all(|nr| kept[nr.index()].is_some())
+}
+
+/// Whether the line `raw` is a task: a blank one that came or went changes
+/// nothing.
+fn is_task(raw: &&[u8]) -> bool {
+    !Line::is_blank_text(raw)
+}
+
+/// The lines of `a` and of `b` from the first that differs.
+fn past_same<'a, A, B>(mut a: A, mut b: B) -> (A, B)
+where
+    A: Iterator<Item = &'a [u8]> + Clone,
+    B: Iterator<Item = &'a [u8]> + Clone,
+{
+    loop {
+        let (mut rest, mut other) = (a.clone(), b.clone());
+        if rest.next().is_none_or(|l| Some(l) != other.next()) {
+            return (a, b);
+        }
+        (a, b) = (rest, other);
+    }
+}
+
+/// Whether a text of `a` is one of `b`: only the fewer are sorted.
+fn meet<'a>(
+    a: impl Iterator<Item = &'a [u8]> + Clone,
+    mut b: impl Iterator<Item = &'a [u8]> + Clone,
+) -> bool {
+    if a.clone().count() > b.clone().count() {
+        return meet(b, a);
+    }
+    let mut few: Vec<_> = a.collect();
+    few.sort_unstable();
+    b.any(|l| few.binary_search(&l).is_ok())
+}
+
+/// The changes of the write that one with `changes`, whose other file took
+/// the lines `from` it, turned back, as its own record would hold them.
+fn turned(mut changes: Vec<Change>, from: &[(Nr, Option<Nr>)]) -> Vec<Change> {
+    let at = |c: &Change| (c.nr_after.is_none(), c.nr_after);
+    // most are in that order, and the sort takes room for half of them
+    if !changes.is_sorted_by_key(at) {
+        changes.sort_by_key(at);
+    }
+    let turn = |c: Change| {
+        let kind = match (c.nr_after, c.nr_before) {
+            (None, _) => ChangeKind::Added,
+            (_, None) => ChangeKind::Removed,
+            _ if c.before.is_empty() => ChangeKind::Blanked,
+            _ => ChangeKind::Changed,
+        };
+        let came = c.nr_before.and_then(|nr| {
+            let at = from.binary_search_by_key(&nr, |&(nr, _)| nr).ok()?;
+            from[at].1
+        });
+        Change {
+            kind,
+            before: c.after,
+            after: c.before,
+            nr_before: c.nr_after,
+            nr_after: c.nr_before,
+            own: c.own,
+            over: c.over,
+            from: came,
+        }
+    };
+    changes.into_iter().map(turn).collect()
+}
+
 /// The id the undo of `c`, a change of the file `source`, gives back to
 /// `read`, the task it was read as: its own, when another line shared it.
 fn given_back<'a>(
@@ -180,6 +352,16 @@ impl FileRecord {
         }
     }
 
+    /// The lines of the other file it took, in order, each with its line
+    /// here.
+    fn moved(&self) -> Vec<(Nr, Option<Nr>)> {
+        let moved = self.changes.iter();
+        let mut moved: Vec<_> =
+            moved.filter_map(|c| Some((c.from?, c.nr_after))).collect();
+        moved.sort_unstable();
+        moved
+    }
+
     /// The changes of the lines read, in their order: those the step
     /// added stand last.
     fn read(&self) -> &[Change] {
@@ -237,9 +419,12 @@ fn unstaged(
     lines: &[Arc<[u8]>],
     staged: impl Iterator<Item = Option<Nr>>,
 ) -> Unstaged<'_> {
-    let skip: HashSet<usize> = staged.flatten().map(Nr::index).collect();
+    let mut skip: Vec<usize> = staged.flatten().map(Nr::index).collect();
+    skip.sort_unstable();
+    skip.dedup();
+    let mut skip = skip.into_iter().peekable();
     let (at, lines) = (0..lines.len())
-        .filter(|i| !skip.contains(i))
+        .filter(|i| skip.next_if_eq(i).is_none())
         .map(|i| (i, &lines[i]))
         .unzip();
     Unstaged { at, lines }

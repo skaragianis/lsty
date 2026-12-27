@@ -1,4 +1,8 @@
-use std::{fs, io, path::Path, time::SystemTime};
+use std::{
+    fs, io, mem,
+    path::Path,
+    time::{Duration, SystemTime},
+};
 
 use lsty_core::{
     clip::Pasteboard,
@@ -17,8 +21,9 @@ use crate::{
     model::Model,
     msg::Msg,
     test_util::{
-        Board, alone, click, deps, expiry, files, keys, load_of, model_with,
-        press, reload, screen, started, todo_of, workdir, workdir_model,
+        Board, alone, click, deps, expiry, files, held_lock, keys, load_of,
+        model_with, press, reload, screen, started, todo_of, workdir,
+        workdir_model,
     },
 };
 
@@ -752,20 +757,34 @@ fn a_priority_that_leaves_the_filter_stays() {
     assert_eq!(todo_of(dir.path()), "(C) X +r\nY\n");
 }
 
-// An archived task stays among the todo rows.
+// An archived task stays among the todo rows. So do lines alike but for
+// their owners, done alike, when the step is redone: each where it stood.
 #[test]
 fn an_archived_task_keeps_its_place_in_manual_order() {
-    let dir = workdir("A\nB\nC\n");
-    let config = Config {
+    let config = || Config {
         auto_archive: true,
         ..alone()
     };
-    let mut model = model_with(dir.path(), config);
+    let dir = workdir("A\nB\nC\n");
+    let mut model = model_with(dir.path(), config());
     press(&mut model, "jx");
     assert_eq!(rows_of(&model), ["A", "x 2026-09-29 B*", "C"]);
     assert_eq!(todo_of(dir.path()), "A\n\nC\n");
     press(&mut model, "s");
     assert_eq!(rows_of(&model), ["A", "C"]);
+    let dir = workdir("T owner:a\nT owner:b\nC\n");
+    let mut model = model_with(dir.path(), config());
+    keys(&mut model, "Vjxu<C-r>");
+    let kept = ["x 2026-09-29 T*", "x 2026-09-29 T*", "C"];
+    assert_eq!(rows_of(&model), kept);
+    // One that went over a copy in the done file takes no place when the
+    // step is redone: the other is drawn where the first stood.
+    let dir = workdir("T id:t owner:a\nx 2026-09-28 K\nT id:t owner:b\n");
+    fs::write(dir.path().join("done.txt"), "x 2026-09-29 T id:t\n").unwrap();
+    let mut model = model_with(dir.path(), config());
+    keys(&mut model, "VGxu<C-r>");
+    let [t, k] = ["x 2026-09-29 T id:t*", "x 2026-09-28 K"];
+    assert_eq!(rows_of(&model), [t, t, k]);
 }
 
 // Each task of one action is sticky.
@@ -1372,6 +1391,21 @@ impl Hooks for Edited {
     }
 }
 
+/// Another program that puts both files back as they were before an undo
+/// that stopped, once the next press has finished that.
+struct BackAgain;
+
+impl Hooks for BackAgain {
+    fn after_rename(&self, target: &Path) -> io::Result<()> {
+        if target.ends_with("done.txt") {
+            let todo = target.with_file_name("todo.txt");
+            fs::write(todo, "\nB started:2026-09-29T0900Z\n")?;
+            fs::write(target, "x 2026-09-29 A\n")?;
+        }
+        Ok(())
+    }
+}
+
 /// A press that stops after its first file, where a folder has taken the
 /// place of the done file, so that no reading succeeds.
 struct Taken;
@@ -1409,9 +1443,13 @@ enum Do {
     WriteDone(&'static str),
     /// The watch reads the files.
     Read,
+    /// What the list shows, a line kept in sight with a `*`.
+    Rows(&'static [&'static str]),
     /// A folder comes to the record's name, or goes: while it is there
     /// nothing can be kept to finish a write by.
     Folder(bool),
+    /// Another writer takes the lock of the files, or lets go of it.
+    Lock(bool),
     /// The clipboard takes nothing from here on.
     NoBoard,
     /// Keys, what is said then, and how many steps undo and redo hold.
@@ -1423,7 +1461,8 @@ enum Do {
 }
 
 use Do::{
-    Blocked, Copied, Folder, Hold, Keys, NoBoard, Read, Write, WriteDone,
+    Blocked, Copied, Folder, Hold, Keys, Lock, NoBoard, Read, Rows, Write,
+    WriteDone,
 };
 
 /// The todo file, what happens, and the todo and the done file then.
@@ -1442,6 +1481,17 @@ const STOPS: &[Stops] = &[
             Keys("u", "undid: 1 done: A", (0, 1)),
         ],
         ["A\nB\n", ""],
+    ),
+    // The line of an earlier key that was kept in sight stays so.
+    (
+        "A\nB\nC\n",
+        &[
+            Keys("x", DONE, (1, 0)),
+            Hold(Some(&Held("todo.txt"))),
+            Keys("x", TODO_HELD, (2, 0)),
+            Rows(&["x 2026-09-29 A*", "B", "C"]),
+        ],
+        ["\nB\nC\n", "x 2026-09-29 A\nx 2026-09-29 B\n"],
     ),
     // `u` while it cannot be finished yet keeps the step.
     (
@@ -1881,6 +1931,12 @@ const STOPS: &[Stops] = &[
     ),
 ];
 
+/// `u` has as many steps as the first of `steps`, `<C-r>` as the second.
+fn holds_steps(model: &Model, steps: (usize, usize), name: &str) {
+    let held = (model.hist.undo.len(), model.hist.redo.len());
+    assert_eq!(held, steps, "{name}");
+}
+
 /// Runs `script` in `model`, whose terminal fills `board`.
 fn play(model: &mut Model, board: &Board, script: &[Do], row: &str) {
     let dir = model.snap.found().todo.with_file_name("");
@@ -1891,12 +1947,17 @@ fn play(model: &mut Model, board: &Board, script: &[Do], row: &str) {
         }
         fs::write(path, text).unwrap_or_else(|e| panic!("{e}"));
     };
+    let mut lock = None;
     for step in script {
         match step {
             Hold(hooks) => model.live.hooks = *hooks,
+            Lock(held) => {
+                drop(mem::replace(&mut lock, held.then(|| held_lock(&dir))));
+            }
             Write(text) => write("todo.txt", text),
             WriteDone(text) => write("done.txt", text),
             Read => drop(reload(model)),
+            Rows(want) => assert_eq!(rows_of(model), *want, "{row}"),
             Folder(there) => {
                 let at = dir.join(".todo.txt.lsty-pending");
                 let done = if *there {
@@ -1914,8 +1975,7 @@ fn play(model: &mut Model, board: &Board, script: &[Do], row: &str) {
                 let at = ".todo.txt.lsty-pending: file exists";
                 assert!(said.ends_with(at), "{name}: {said}");
                 assert_eq!(files(&dir), before, "{name}");
-                let held = (model.hist.undo.len(), model.hist.redo.len());
-                assert_eq!(held, *steps, "{name}");
+                holds_steps(model, *steps, &name);
             }
             NoBoard => board.fail_writes("no clipboard"),
             Copied(text) => {
@@ -1926,8 +1986,7 @@ fn play(model: &mut Model, board: &Board, script: &[Do], row: &str) {
                 board.take(&keys(model, typed));
                 let name = format!("{row}: {typed}");
                 assert_eq!(model.message.text(), Some(*said), "{name}");
-                let held = (model.hist.undo.len(), model.hist.redo.len());
-                assert_eq!(held, *steps, "{name}");
+                holds_steps(model, *steps, &name);
             }
         }
     }
@@ -1943,6 +2002,7 @@ fn a_stopped_press_is_a_step() {
         let dir = workdir(list);
         let config = Config {
             auto_archive: true,
+            lock_timeout: Duration::from_millis(30),
             ..alone()
         };
         let board = Board::default();
@@ -1954,6 +2014,39 @@ fn a_stopped_press_is_a_step() {
         play(&mut model, &board, script, &row);
         let want = want.map(|f| f.as_bytes().to_vec());
         assert_eq!(files(dir.path()), want, "{row}");
+    }
+}
+
+// A dependent that an undo put back is out again once that is given up,
+// wherever its line stood in between: the next undo gives it its link.
+#[test]
+fn a_dependent_goes_out_again_with_an_undo_given_up() {
+    let rows = stopped_undos::GIVEN_UP.iter().enumerate();
+    for (row, &(list, done, [edit, back], said, want)) in rows {
+        let dir = workdir(list);
+        let config = Config {
+            auto_archive: true,
+            ..alone()
+        };
+        let board = Board::default();
+        let mut model = started(Deps {
+            clipboard: Box::new(board.clone()),
+            ..deps(dir.path(), config)
+        });
+        board.take(&keys(&mut model, "jdd"));
+        board.take(&keys(&mut model, done));
+        let hold = Hold(Some(&Held("done.txt")));
+        let stop = Keys("u", stopped_undos::UNDO_HELD, (1, 1));
+        let edits = [Write(edit), Read, Write(back), Read];
+        let name = format!("row {row}");
+        play(&mut model, &board, &[hold, stop, Hold(None)], &name);
+        play(&mut model, &board, &edits, &name);
+        for (key, said) in ["u", "p"].into_iter().zip(said) {
+            board.take(&keys(&mut model, key));
+            assert_eq!(model.message.text(), Some(said), "{name}: {key}");
+        }
+        let todo = files(dir.path())[0].clone();
+        assert_eq!(String::from_utf8_lossy(&todo), want, "{name}");
     }
 }
 

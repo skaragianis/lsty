@@ -314,3 +314,35 @@ pub(crate) fn framed<'a>(
     spans.push(Span::new(format!("{rest}{right}"), line));
     spans
 }
+
+/// How many bytes `a` and `b` start with alike.
+pub(crate) fn shared(a: &[u8], b: &[u8]) -> usize {
+    if a.first() != b.first() {
+        return 0;
+    }
+    // most edits add to the line, or take that off again
+    if b.starts_with(a) || a.starts_with(b) {
+        return a.len().min(b.len());
+    }
+    let (whole, _) = a.as_chunks::<16>();
+    let whole = whole.iter().zip(b.as_chunks::<16>().0);
+    let whole = 16 * whole.take_while(|(a, b)| a == b).count();
+    let rest = a[whole..].iter().zip(&b[whole..]);
+    whole + rest.take_while(|(a, b)| a == b).count()
+}
+
+/// How many bytes `a` and `b` end with alike.
+pub(crate) fn shared_end(a: &[u8], b: &[u8]) -> usize {
+    if a.last() != b.last() {
+        return 0;
+    }
+    if b.ends_with(a) || a.ends_with(b) {
+        return a.len().min(b.len());
+    }
+    let (_, whole) = a.as_rchunks::<16>();
+    let whole = whole.iter().rev().zip(b.as_rchunks::<16>().1.iter().rev());
+    let whole = 16 * whole.take_while(|(a, b)| a == b).count();
+    let (a, b) = (&a[..a.len() - whole], &b[..b.len() - whole]);
+    let rest = a.iter().rev().zip(b.iter().rev());
+    whole + rest.take_while(|(a, b)| a == b).count()
+}

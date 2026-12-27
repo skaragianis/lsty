@@ -1,13 +1,17 @@
-use std::time::Duration;
+use std::{fs, time::Duration};
 
 use allocation_counter::measure;
 use jiff::Timestamp;
 
 use super::{
-    Claim, ENTERED, REACHED, Snapshot, State, Task, TaskId, cycle,
-    test_util::{clock, snapshot},
+    Claim, ENTERED, REACHED, Snapshot, State, Task, TaskId, cycle, load,
+    test_util::{clock, found, params, snapshot},
 };
-use crate::errs::{Nr, Ref, Source};
+use crate::{
+    errs::{Code, Nr, Ref, Source},
+    fsio::test_util::dir,
+    lock::{Cancel, Mode, tests::held_lock},
+};
 
 fn nr(n: u32) -> Nr {
     Nr::new(n).expect("nr")
@@ -799,4 +803,64 @@ fn the_time_a_done_task_took_is_beside_its_end() {
         );
         assert_eq!(task.ended_text(&clock).as_deref(), *ended, "{name}");
     }
+}
+
+/// The todo and the done file as a list was read from them, and as they are
+/// now.
+type Again = ([&'static [u8]; 2], [&'static [u8]; 2]);
+
+const ODD: &[u8] = b"\xef\xbb\xbfA id:a\r\n\n\xff B\nTwin\nTwin";
+const C_DONE: &[u8] = b"x 2026-09-28 C\n";
+
+/// Files that read as before, to the byte.
+const AS_BEFORE: &[[&[u8]; 2]] =
+    &[[ODD, C_DONE], [C_DONE, ODD], [b"", b""], [b"\n", b"A"]];
+
+/// Files with one byte or more that is new.
+const NEW: &[Again] = &[
+    ([b"A\nB", b""], [b"A\nB\n", b""]),
+    ([b"A\nB\n", b""], [b"A\nB", b""]),
+    ([b"A\n", C_DONE], [b"A\n", b"x 2026-09-28 C"]),
+    ([b"A\n", C_DONE], [b"A\n", b""]),
+    ([b"A\nB\n", b""], [b"A\r\nB\n", b""]),
+    ([b"A\nB\n", b""], [b"A\n\nB\n", b""]),
+    ([b"A\n\nB\n", b""], [b"A\nB\n", b""]),
+    ([b"A\nB\n\n", b""], [b"A\nB\n", b""]),
+    ([b"\xef\xbb\xbfA\n", b""], [b"A\n", b""]),
+    ([b"A\n", b""], [b"\xef\xbb\xbfA\n", b""]),
+    ([b"A \xff\n", b""], [b"A \xfe\n", b""]),
+    ([b"Twin\nTwin\n", b""], [b"Twin\nTwin\nTwin\n", b""]),
+    ([b"Twin\nTwin\n", b""], [b"Twin\n", b""]),
+    ([b"A\n", C_DONE], [C_DONE, b"A\n"]),
+];
+
+// Files read again are a new list only when a byte of them is, and that is
+// the list a first reading makes.
+#[test]
+fn files_read_again_are_new_by_their_bytes() {
+    let same = AS_BEFORE.iter().map(|&files| (files, files));
+    let (_tmp, dir) = dir();
+    let (found, soon) = (found(dir), Duration::from_millis(50));
+    let put = |[todo, done]: [&[u8]; 2]| {
+        fs::write(&found.todo, todo).expect("todo");
+        fs::write(&found.done, done).expect("done");
+    };
+    let read = || load(&found, soon, &Cancel::new(), &params());
+    for (was, now) in same.chain(NEW.iter().copied()) {
+        put(was);
+        let shown = read().expect("shown");
+        put(now);
+        let again = shown.read_again(soon, &Cancel::new(), &params());
+        let again = again.expect("read").map(Snapshot::into_files);
+        let new = (was != now).then(|| read().expect("new").into_files());
+        assert_eq!(again, new, "{was:?} {now:?}");
+    }
+    let shown = read().expect("shown");
+    let busy = held_lock(&found.done, Mode::Exclusive);
+    let again = || shown.read_again(soon, &Cancel::new(), &params());
+    assert_eq!(again().expect_err("busy").code(), Code::LockTimeout);
+    drop(busy);
+    fs::remove_file(&found.done).expect("remove");
+    fs::create_dir(&found.done).expect("folder");
+    assert_eq!(again().expect_err("a folder").code(), Code::Io);
 }

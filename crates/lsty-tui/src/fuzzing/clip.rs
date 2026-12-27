@@ -470,7 +470,7 @@ impl Links {
         let now = self.stacks[0];
         let ours = |d: &Vec<u8>| *d == self.id || self.was.contains(d);
         let off = |q: usize, to: usize| {
-            let left = deps(w[to]);
+            let left = deps(left_at(&w, to));
             deps(r[q]).iter().any(|d| ours(d) && !left.contains(d))
         };
         let mut free: Vec<usize> = (0..r.len())
@@ -485,7 +485,7 @@ impl Links {
         for since in order {
             let row = stood(since);
             let its = |to: &usize| {
-                w[*to] == since.left && row.is_none_or(|r| r == *to)
+                left_at(&w, *to) == since.left && row.is_none_or(|r| r == *to)
             };
             if let Some(n) = free.iter().position(its) {
                 let to = free.remove(n);
@@ -785,6 +785,12 @@ fn count(lines: &[&[u8]], line: &[u8]) -> usize {
     lines.iter().filter(|l| **l == line).count()
 }
 
+/// The line a write left on the row `to` of its lines `wrote`: blank past
+/// the end, where a last line with no line break is put when it goes.
+fn left_at<'a>(wrote: &[&'a [u8]], to: usize) -> &'a [u8] {
+    wrote.get(to).copied().unwrap_or_default()
+}
+
 /// The row `moved` puts the row `r` on, if any.
 fn at(moved: &Moved, r: usize) -> Option<usize> {
     moved.get(r).copied().flatten()
@@ -844,7 +850,7 @@ fn redepped(
     let [b, w] = [before, wrote].map(|f| lines(&f[0]));
     let pair = |(r, was): (usize, &&[u8])| {
         let row = at(moved, r)?;
-        let now = w[row];
+        let now = left_at(&w, row);
         let redepped = but_deps(was) == but_deps(now) && keep(was, now);
         redepped.then(|| (row, [was.to_vec(), now.to_vec()]))
     };

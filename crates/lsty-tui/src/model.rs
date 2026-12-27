@@ -6,7 +6,7 @@ use lsty_core::{
     config::{DetailPosition, Warning},
     dates::Clock,
     discover::FileState,
-    errs::{self, Clause, Failed, Screen},
+    errs::{self, Clause, Failed, Screen, Source},
     keys::{Action, Category, Fed, Matcher, Mode, Mods, Outcome, Stroke},
     list::{Params, Snapshot, SortField},
     lock::Cancel,
@@ -45,7 +45,7 @@ use crate::{
     store::Store,
     styles::Styles,
     themes::ThemePicker,
-    track::Place,
+    track::{Moves, Place, Remap},
     visual::Last,
     watch::Sink,
     yank::Yank,
@@ -398,6 +398,14 @@ impl Model {
         let mut cmds = self.acting(msg.take(), |m| m.dispatch(msg));
         self.show_read();
         self.hold_dropped(false);
+        self.end_unmaking();
+        #[cfg(debug_assertions)]
+        {
+            // asked as if a step had ended, it finds no more to let go of
+            self.hist.ended = true;
+            let kept = self.end_unmaking();
+            assert!(kept.is_none(), "its step ended: {kept:?}");
+        }
         self.note_candidates();
         cmds.extend(self.refilter.timer(step));
         if input {
@@ -847,24 +855,77 @@ impl Model {
 
     /// Lists the rows again.
     pub(crate) fn rebuild_rows(&mut self) {
+        let rows = self.build_rows();
+        self.list(rows);
+    }
+
+    /// Lets go of what goes with the rows, and builds them again to be
+    /// listed.
+    pub(crate) fn build_rows(&mut self) -> Vec<Row> {
         self.release_matched();
+        if let Some(aside) = &mut self.live.stood {
+            aside.clear();
+        }
         self.cut = (0, 0);
         self.refilter.owed = false;
         if let Some(last) = &mut self.last_visual {
             last.settle(&self.rows, &self.snap);
         }
-        let ctx = self.context();
+        let (scope, ctx) = (self.scope(), self.context());
+        rows::build(&self.snap, &scope, ctx, self.sort, &self.sticky)
+    }
+
+    /// Lists `rows`, in the order of the sort and the lines held.
+    pub(crate) fn list(&mut self, rows: Vec<Row>) {
         self.ordered =
             self.sort == SortField::File && self.sticky.keeps_order();
-        self.rows = rows::build(
-            &self.snap,
-            &self.scope(),
-            ctx,
-            self.sort,
-            &self.sticky,
-        );
+        self.rows = rows;
         self.natural = Natural::of(&self.rows);
         self.reshow_prompt();
+    }
+
+    /// Lists the rows of the reading `moves` made, and gives the places of
+    /// those before, which are let go of first: the new may need their room.
+    pub(crate) fn list_again(&mut self, moves: &Moves<'_>) -> Vec<Place> {
+        let old = std::mem::take(&mut self.rows);
+        let places = old.iter().map(Row::place).collect();
+        drop(old);
+        match moves.stands {
+            Some(stands) => self.put_aside(stands.source(), &moves.remap),
+            None => self.rebuild_rows(),
+        }
+        places
+    }
+
+    /// Lists the rows again without those of the lines a write was to take
+    /// out of `file`, which it stopped before: the cursor and the view land as
+    /// if they were gone, until [`Self::show_aside`].
+    fn put_aside(&mut self, file: Source, remap: &Remap) {
+        let mut listed = self.build_rows();
+        let left =
+            |r: &Row| r.source == file && remap.exact(r.place()).is_none();
+        let each = listed.iter().enumerate().filter(|(_, r)| left(r));
+        let at: Vec<_> = each.map(|(at, _)| at).collect();
+        let mut aside = Vec::with_capacity(at.len());
+        let rows = listed.extract_if(.., |r| left(r));
+        aside.extend(at.into_iter().zip(rows));
+        self.list(listed);
+        self.live.stood = Some(aside);
+    }
+
+    /// Shows the rows put aside, the cursor on its row of the screen.
+    pub(crate) fn show_aside(&mut self, aside: Vec<(usize, Row)>) {
+        let (place, view) = (self.cursor_place(), self.view_offset());
+        let shown = std::mem::take(&mut self.rows);
+        let mut listed = Vec::with_capacity(shown.len() + aside.len());
+        let mut shown = shown.into_iter();
+        for (at, row) in aside {
+            listed.extend(shown.by_ref().take(at - listed.len()));
+            listed.push(row);
+        }
+        listed.extend(shown);
+        self.list(listed);
+        self.follow(place, view);
     }
 
     /// Today and the days that count as soon.
