@@ -124,7 +124,7 @@ impl Span {
 
 /// Tasks of one list: a bit per index into [`Snapshot::tasks`]. Nothing
 /// is allocated before the first task goes in.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct TaskSet(Vec<u64>);
 
 impl TaskSet {
@@ -141,6 +141,16 @@ impl TaskSet {
     #[inline]
     pub(crate) fn is_empty(&self) -> bool {
         self.0.is_empty()
+    }
+
+    /// The tasks `has` says yes to, by what `all` holds for each, in the
+    /// order of the list.
+    pub(super) fn which<T>(all: &[T], has: impl Fn(&T) -> bool) -> Self {
+        let word = |some: &[T]| {
+            let bits = some.iter().rev().map(|one| u64::from(has(one)));
+            bits.fold(0, |word, bit| word << 1 | bit)
+        };
+        Self(all.chunks(64).map(word).collect())
     }
 
     /// Whether `id` is in the set.
@@ -167,10 +177,24 @@ impl TaskSet {
     /// Puts `id` in the set, of a list of `tasks` tasks, and says whether
     /// it was not in it yet. The first sizes the set for them all.
     pub fn insert(&mut self, id: TaskId, tasks: usize) -> bool {
-        let (word, bit) = (id.index() / 64, id.index() % 64);
-        if word >= self.0.len() {
-            self.0.resize(word.max(tasks / 64) + 1, 0);
+        if id.index() / 64 >= self.0.len() {
+            self.fit(tasks.max(id.index() + 1));
         }
+        self.mark(id)
+    }
+
+    /// Makes room for the tasks of a list of `tasks`.
+    pub(super) fn fit(&mut self, tasks: usize) {
+        if self.0.len() * 64 < tasks {
+            self.0.resize(tasks.div_ceil(64), 0);
+        }
+    }
+
+    /// Puts `id` in the set, which has room for it, and says whether it was
+    /// not in it yet.
+    #[inline]
+    pub(super) fn mark(&mut self, id: TaskId) -> bool {
+        let (word, bit) = (id.index() / 64, id.index() % 64);
         self.0.get_mut(word).is_some_and(|w| {
             let fresh = *w >> bit & 1 == 0;
             *w |= 1 << bit;
@@ -590,6 +614,61 @@ impl Snapshot {
         self.tasks.get(id.index())
     }
 
+    /// The tasks `these` of this list as a set.
+    pub(crate) fn set_of(&self, these: &[TaskId]) -> TaskSet {
+        let mut set = TaskSet::default();
+        for &task in these {
+            set.insert(task, self.tasks.len());
+        }
+        set
+    }
+
+    /// Whether a walk from `starts` meets a link, of the first task to the
+    /// second, that `met` says yes to. It only marks what it reaches, in
+    /// `seen`, and goes on from no task marked there.
+    pub(crate) fn meets(
+        &self,
+        seen: &mut TaskSet,
+        starts: &[TaskId],
+        met: impl Fn(&Task, TaskId) -> bool,
+    ) -> bool {
+        seen.fit(self.tasks.len());
+        let (mut queue, mut at) = (Vec::with_capacity(starts.len().max(8)), 0);
+        queue.extend_from_slice(starts);
+        queue.retain(|&start| seen.mark(start));
+        while let Some(from) = queue.get(at).and_then(|&t| self.task(t)) {
+            at += 1;
+            #[cfg(test)]
+            let reached = queue.len();
+            let mut found = false;
+            let waits = self.waits(from).iter().copied();
+            let waits = waits.inspect(|&to| found = found || met(from, to));
+            queue.extend(waits.filter(|&to| seen.mark(to)));
+            #[cfg(test)]
+            super::cycle::REACHED
+                .with(|n| n.set(n.get() + queue.len() - reached));
+            if found {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether `task` waits for `to`, at any depth, done tasks on the way
+    /// counted.
+    pub(crate) fn leads_to(&self, task: &Task, to: TaskId) -> bool {
+        let (seen, from) = (&mut TaskSet::default(), [task.task_id()]);
+        self.meets(seen, &from, |_, met| met == to)
+    }
+
+    /// The tasks of `set`, in the order of the list.
+    pub(crate) fn tasks_in(
+        &self,
+        set: &TaskSet,
+    ) -> impl Iterator<Item = &Task> {
+        set.indexes().filter_map(|at| self.tasks.get(at))
+    }
+
     /// The tasks `task` waits for, in order; an id that names no task is
     /// skipped.
     pub fn blockers_of<'a>(
@@ -722,6 +801,11 @@ impl Snapshot {
         let places = index(task.dangling.start)..index(task.dangling.end);
         let places = self.dangling.get(places).unwrap_or_default();
         places.iter().filter_map(|r| raw.get(r.clone()))
+    }
+
+    /// Whether a `dep:` of any line names an id found in neither file.
+    pub(crate) const fn names_in_vain(&self) -> bool {
+        !self.dangling.is_empty()
     }
 
     /// Catches an id that belongs to another snapshot.

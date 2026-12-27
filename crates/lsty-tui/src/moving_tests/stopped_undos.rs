@@ -1172,7 +1172,7 @@ pub(super) const LINKED: &[Stops] = &[
             Hold(None),
             Keys(
                 "<Esc>ggu",
-                "can't undo: 3 → 2 → 3 would be a dependency cycle",
+                "can't undo: 3 → 2 → 3 is a dependency cycle",
                 (1, 0),
             ),
             Keys(":undep 2 on 3<CR>", "2 no longer waits for 3", (2, 0)),

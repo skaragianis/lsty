@@ -7,6 +7,7 @@ use super::{
     del, dep,
     env::Env,
     finish, id,
+    ids::seeded,
     moves::{HASHED, UNFILED},
     moves_tests::held::{lit, refused_on_done},
     parse_refs, reopen, reorder, restore,
@@ -246,11 +247,11 @@ fn claim(i: usize, n: usize) -> String {
     if i % 2 == 1 { claim } else { String::new() }
 }
 
-/// `n` plain tasks, the first two `dep` on the third: a write that asks
-/// twice about links that reach one task.
+/// `n` plain tasks, the first two `dep` on all the others: a write that asks
+/// twice about links to tasks that wait for none.
 fn plain_depended_on(n: usize) -> Counted {
     let dir = folder(plain(n), None);
-    let (waiting, prereq) = (target("1,2"), target("3"));
+    let (waiting, prereq) = (target("1,2"), target(&nrs(3..=n)));
     counted(|| {
         dep(&dir.env(), &waiting, &prereq, None).expect("dep");
     })
@@ -666,6 +667,48 @@ fn ids_of_chained_twins(n: usize) -> Counted {
     })
 }
 
+/// The write `end` of the todo file `first` with `n` lines after it that
+/// `rest` gives.
+fn beside(
+    first: &str,
+    n: usize,
+    rest: impl Fn(usize) -> String,
+    end: impl Fn(&Env<'_>) -> Result<Outcome>,
+) -> Counted {
+    let rest: String = (0..n).map(rest).collect();
+    let dir = folder(format!("{first}{rest}"), None);
+    counted(|| {
+        end(&dir.env()).expect("a write");
+    })
+}
+
+/// A chain of done tasks, each waiting for the next, after a task that
+/// waits for itself, for the second line and for the chain, and one that
+/// waits for an id no line has.
+const LOOPED: &str = "A id:a/k dep:a/k dep:b dep:t0\nB id:b\nC dep:new\n";
+const CHAINED: fn(usize) -> String =
+    |i| format!("x 2026-09-01 T{i} id:t{i} dep:t{}\n", i + 1);
+
+/// The tasks reached by the write `end` of two tasks on loops of their own,
+/// the first before a chain that ends, and the line `third`: with it, no
+/// line names an id in vain.
+fn none_in_vain(
+    n: usize,
+    third: &str,
+    end: impl Fn(&Env<'_>) -> Result<Outcome>,
+) -> usize {
+    let first =
+        format!("A id:a/k dep:a/k dep:t0\nB id:b/k dep:b/k\n{third}\n");
+    let ends = |i| {
+        if i < n {
+            CHAINED(i)
+        } else {
+            format!("T id:t{n}\n")
+        }
+    };
+    beside(&first, n + 1, ends, end).reached
+}
+
 /// `n` tasks, each with an id of its own, all ended by one write `end`:
 /// each id it took off is asked whether a line still carries it.
 fn ended_with_ids(
@@ -883,6 +926,24 @@ const GROWTH_ROWS: &[Growth] = &[
     ("undep of one on many", undep_on_many),
     ("untag of many names with marks", untag_marked),
     ("ids given to chained twins", ids_of_chained_twins),
+    // a walk for each of all it leads to would walk the list
+    ("ids given to every second task of a chain both ways", |n| {
+        // even: the last, whose one link is in vain, waits for a new id
+        let n = 2 * n;
+        let each = |i: usize| {
+            format!("A{i} id:a/{i} dep:a/{} dep:a/{}\n", i + 1, i.max(1) - 1)
+        };
+        let odd = (1..=n).step_by(2).map(|i| i.to_string());
+        let odd = target(&odd.collect::<Vec<_>>().join(","));
+        beside("", n, each, |env| id(env, &odd, None))
+    }),
+    ("an id given to a task on many loops", |n| {
+        let dep = |i: usize| format!(" dep:t{i}");
+        let deps: String = (0..n).map(dep).collect();
+        let each = |i| format!("T{i} id:t{i} dep:a/k\n");
+        let new = |env: &Env<'_>| id(env, &target("1"), None);
+        beside(&format!("A id:a/k{deps}\n"), n, each, new)
+    }),
     ("ids given to plain lines between twins", ids_between_twins),
     ("many with ids removed", |n| {
         ended_with_ids(n, |env, all| del(env, all, ClaimOpts::default()))
@@ -902,8 +963,8 @@ const LINEAR_ROWS: &[Flat] =
     })];
 
 /// The writes that count the same however many lines there are: the tasks
-/// a class search enters, of one that asks about links reaching one task
-/// and of one that asks once; the tasks a refused `dep` walks to its loop;
+/// a class search enters, of one that asks about links to plain tasks and
+/// of one that asks once; the tasks a refused `dep` walks to its loop;
 /// the lines a refused edit looks at past the two that naming a line with
 /// an id no other shares takes;
 /// the calls that naming blockers by id makes past naming them by number,
@@ -945,7 +1006,59 @@ const FLAT_ROWS: &[Flat] = &[
     ("a refused edit of halves: facts asked", |n| {
         refused_on_halves(n, 2, n).asked
     }),
-    ("two tasks depending on a plain one: entered", |n| {
+    ("del of a task many wait for: reached", |n| {
+        let gone = target("1");
+        let del = |env: &Env<'_>| del(env, &gone, ClaimOpts::default());
+        beside("A id:a/k\n", n, |_| "W dep:a/k\n".into(), del).reached
+    }),
+    ("del of one a task on a loop waits for: reached", |n| {
+        let gone = target("2");
+        let del = |env: &Env<'_>| del(env, &gone, ClaimOpts::default());
+        beside(LOOPED, n, CHAINED, del).reached
+    }),
+    (
+        "an id given to a task on a loop beside a chain: entered",
+        |n| {
+            let new = |env: &Env<'_>| id(env, &target("1"), Some("new"));
+            beside(LOOPED, n, CHAINED, new).entered
+        },
+    ),
+    // of two ids drawn, only one a line named in vain is walked from; one
+    // alone and two typed are, with no pass over the list before
+    (
+        "ids given on loops beside a chain: reached, past those drawn",
+        |n| {
+            let reached = |vain: &str, write: &dyn Fn(&Env<'_>) -> _| {
+                let loops = format!(
+                    "A id:a/k dep:a/k dep:t0\nB id:b/k dep:b/k\nC dep:{vain}\n"
+                );
+                beside(&loops, n, CHAINED, write).reached
+            };
+            let draw = |on| move |env: &Env<'_>| id(env, &target(on), None);
+            let both = reached("m", &draw("1,2")) + n;
+            both.abs_diff(reached(&seeded(b"a/k")(4), &draw("1,2")))
+                + both.abs_diff(reached("m", &draw("1")))
+                + both.abs_diff(reached(
+                    "m",
+                    &adding(&["A id:o", "B id:p"], true),
+                ))
+        },
+    ),
+    // where no line names an id in vain, none is walked from
+    ("an id given on a loop, none in vain: reached", |n| {
+        none_in_vain(n, "C", |env| id(env, &target("1"), None))
+    }),
+    (
+        "ids given, none in vain, the first draw taken: reached",
+        |n| {
+            let taken = format!("C id:{}", seeded(b"a/k")(4));
+            none_in_vain(n, &taken, |env| id(env, &target("1,2"), None))
+        },
+    ),
+    ("typed ids given, none in vain: reached", |n| {
+        none_in_vain(n, "C", adding(&["A id:o", "B id:p"], true))
+    }),
+    ("two tasks depending on plain ones: entered", |n| {
         plain_depended_on(n).entered
     }),
     ("one task depending on the end of a chain: entered", |n| {

@@ -1,15 +1,16 @@
 use std::{collections::HashMap, fmt, fs};
 
 use super::{
-    AddParams, Change, ChangeKind, ClaimOpts, DoOpts, Env, FileRecord,
+    AddParams, Change, ChangeKind, ClaimOpts, DoOpts, Env, FileRecord, Grant,
     Outcome, PriPair, Target, Toggle, UndoRecord, add, archive, del, dep,
     down, finish, id, parse_refs, pri, redo, reopen, replace, restore,
     test_util::{Dir, Order, folder, lines, shared},
     undep, undo, up,
 };
 use crate::{
-    errs::{Code, Error, Lsty, Nr, Result, Source, Way},
-    todotxt::Priority,
+    errs::{Code, Error, FoundId, Lsty, Nr, Result, Source, Way},
+    list::Task,
+    todotxt::{Id, Priority},
 };
 
 pub(super) fn undo_it(env: &Env<'_>, rec: &UndoRecord) -> Result<()> {
@@ -588,7 +589,22 @@ type Outside = (
 
 const DONE_BD: &str = "x 2026-09-01 B id:b\nx 2026-09-01 D id:x\n";
 
-fn outside_writes() -> [Outside; 13] {
+/// Adds a task that waits for each of the first lines, as many as `at`, by
+/// an id the same write gives it: `n`, then `m`.
+fn granted(env: &Env<'_>, at: &[Target], _: ClaimOpts) -> Result<Outcome> {
+    let snap = env.load()?;
+    let new = |id| FoundId::new(Id::new(id).expect("an id"));
+    let to = |(task, id)| Grant::new(&snap, task, new(id)).expect("a grant");
+    let tasks = snap.tasks().iter().map(Task::task_id);
+    let params = AddParams {
+        texts: vec![["N dep:n", "N dep:n dep:m"][at.len() - 1].into()],
+        grants: tasks.zip(["n", "m"]).take(at.len()).map(to).collect(),
+        ..AddParams::default()
+    };
+    add(env, &params)
+}
+
+fn outside_writes() -> [Outside; 14] {
     let ab = "A id:a dep:b\nB id:b\n";
     let twins =
         "x 2026-09-01 B id:b\nx 2026-09-01 D id:x\nx 2026-09-01 E id:x\n";
@@ -645,6 +661,15 @@ fn outside_writes() -> [Outside; 13] {
             ["\nE id:e dep:f\nF id:f dep:e\n", ""],
             None,
         ),
+        // the same beside a link to J: the later of the two, now to a twin
+        // above that waits for E, closes a second loop
+        (
+            del,
+            "A id:k\nB id:k\nJ id:j\nE id:e dep:j dep:k dep:f\nF id:f\n",
+            "1,2,3",
+            ["Z id:k dep:e\n\n\n\nE id:e dep:f\nF id:f dep:e\n", ""],
+            Some("5 → 1 → 5"),
+        ),
         // C's link put back, whatever holds the id now
         (id_c, "C dep:c\n", "1", ["C id:c\n", ""], None),
         (id_c, "C dep:c\n", "1", ["C id:c\nB id:c\n", ""], None),
@@ -690,6 +715,90 @@ fn outside_redos() -> [Outside; 6] {
     ]
 }
 
+const GRANT_HELD: &str = "T id:k dep:b\nD id:k\nB id:b dep:k\n";
+
+/// As [`outside_writes`], for a step that gave tasks ids: the undo gives a
+/// task on a loop the id it had, which is written on that loop alone;
+/// another that closes is named.
+fn undone_grants() -> [Outside; 4] {
+    [
+        // L's link put back finds Z, which waits for L; F's closes none
+        (
+            granted,
+            "T id:k\nD id:k\nF id:f dep:f dep:k\nL id:l dep:l dep:k\n",
+            "1",
+            [
+                "Z id:k dep:l\nT id:n\nD id:k\nF id:f dep:f dep:n\n\
+                 L id:l dep:l dep:n\n2026-09-29 N dep:n id:aaaa\n",
+                "",
+            ],
+            Some("5 → 1 → 5"),
+        ),
+        // T's id put back, which B's link follows: the old loop alone
+        (
+            granted,
+            GRANT_HELD,
+            "1",
+            [
+                "T id:n dep:b\nD id:k +t\nB id:b dep:n\n\
+                 2026-09-29 N dep:n id:aaaa\n",
+                "",
+            ],
+            None,
+        ),
+        // T's id put back above D, which C's link found: a second loop
+        (
+            granted,
+            "T id:k dep:b dep:c\nD id:k\nC id:c\nB id:b\n",
+            "1",
+            [
+                "T id:n dep:b dep:c\nD id:k\nC id:c dep:k\nB id:b dep:n\n\
+                 2026-09-29 N dep:n id:aaaa\n",
+                "",
+            ],
+            Some("1 → 3 → 1"),
+        ),
+        // T's id closes 2 → 6 → 7 → 8 → 2, its link the shorter one
+        (
+            granted,
+            "T id:a/k dep:b/k dep:c\nU id:b/k\nV id:b/k\nW id:w dep:a/k\n\
+             C id:c\nD id:d\nE id:e\n",
+            "1,2",
+            [
+                "Z id:b/k dep:w\nT id:n dep:m dep:c\nU id:m\nV id:b/k\n\
+                 W id:w dep:n\nC id:c dep:w dep:d\nD id:d dep:e\n\
+                 E id:e dep:a/k\n2026-09-29 N dep:n dep:m id:aaaa\n",
+                "",
+            ],
+            Some("2 → 1 → 5 → 2"),
+        ),
+    ]
+}
+
+/// As [`undone_grants`], for the redo of such a step.
+fn redone_grants() -> [Outside; 2] {
+    [
+        (
+            granted,
+            GRANT_HELD,
+            "1",
+            ["T id:k dep:b\nD id:k +t\nB id:b dep:k\n", ""],
+            None,
+        ),
+        // T gets n again, which C waits for since, and leaves k to D
+        (
+            granted,
+            "T id:k dep:b dep:c\nD id:k\nC id:c\nB id:b\n",
+            "1",
+            [
+                "T id:k dep:b dep:c\nD id:k\nC id:c dep:n\nB id:b dep:k\n",
+                "",
+            ],
+            Some("1 → 3 → 1"),
+        ),
+    ]
+}
+
 /// An undo puts back what was there, but never makes shared a line's own
 /// id that was on at most one line before the step, another writer having
 /// put it on a line since: it is refused, nothing written, the hint naming
@@ -698,10 +807,10 @@ fn outside_redos() -> [Outside; 6] {
 /// line, is not that. Of the rules, only that no write leaves a loop holds.
 #[test]
 fn an_undo_does_not_run_the_rules() {
-    for row in outside_writes() {
+    for row in outside_writes().into_iter().chain(undone_grants()) {
         refused_after(row, Way::Undo);
     }
-    for row in outside_redos() {
+    for row in outside_redos().into_iter().chain(redone_grants()) {
         refused_after(row, Way::Redo);
     }
 }

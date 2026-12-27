@@ -1,10 +1,11 @@
 //! The loop check of the rule layer: a write that would leave a task it
 //! wrote on a loop, or name one on a loop by its id, is refused.
 
-use std::cell::LazyCell;
+use std::cell::{LazyCell, RefCell};
 
 use super::{
     env::Env,
+    ids::seeded,
     lifecycle::{cut_step, for_actor},
     run::Rules,
     staged::{LineRef, Path, Row},
@@ -12,7 +13,7 @@ use super::{
 };
 use crate::{
     errs::{Clause, Code, Error, Field, Name, Ref, Result, Source},
-    list::{Loops, Snapshot, Task, TaskId},
+    list::{Loops, Snapshot, Task, TaskId, TaskSet},
     todotxt::{FEW, Line, scan},
 };
 
@@ -25,7 +26,7 @@ impl Tx {
         rules: Rules,
     ) -> Result<()> {
         let after = self.snapshot_after(env);
-        let Some(path) = self.left_on(&after) else {
+        let Some(path) = self.left_on(&after, rules) else {
             return Ok(());
         };
         let human = env.actor.is_human();
@@ -41,9 +42,10 @@ impl Tx {
 
     /// The loop the write is refused for: the first a row it wrote is on
     /// ([`Look::own`]), or the first twin that an id it took off a row, or
-    /// moved with one, names now and did not before. A list without links
-    /// costs next to nothing.
-    fn left_on(&self, after: &Snapshot) -> Option<Vec<TaskId>> {
+    /// moved with one, names now and did not before; else the one a rule
+    /// closed on a task that was on one already ([`Look::closed`]). A list
+    /// without links costs next to nothing.
+    fn left_on(&self, after: &Snapshot, rules: Rules) -> Option<Vec<TaskId>> {
         if !after.has_links() {
             return None;
         }
@@ -52,18 +54,19 @@ impl Tx {
             tx: self,
             after,
             loops,
+            gives_back: rules != Rules::Apply,
+            ruled: RefCell::default(),
         };
         // the positions are filled once a row asks for one
         let task_at = LazyCell::new(|| self.task_after(after));
         let mut rows = self.rows_where(|row| row.moved || row.changed());
         rows.find_map(|(at, row)| look.row(row, task_at(at)))
+            .or_else(|| look.closed())
     }
 
     /// Whether `task`, as read, was on a loop, through tasks open or done.
     fn was_on_loop(&self, task: &Task) -> bool {
-        let waits = self.snap.waits(task).iter().copied();
-        let loops = self.snap.loops(Snapshot::waits);
-        loops.through(task.task_id(), waits).is_some()
+        task.cycle() || self.snap.leads_to(task, task.task_id())
     }
 
     /// The task `task` of the list the write leaves as the write read it, in
@@ -82,6 +85,27 @@ impl Tx {
     fn read_as(&self, task: &Task) -> Option<&Task> {
         let row = self.row_of(task)?;
         self.snap.task(row.task.or(row.origin)?)
+    }
+
+    /// Whether `from` waited for a task as the write read them, whatever
+    /// ids they had: both are tasks of the list it leaves.
+    fn stood<'t>(
+        &'t self,
+        after: &'t Snapshot,
+        from: TaskId,
+    ) -> impl Fn(TaskId) -> bool + 't {
+        let from = after.task(from).and_then(|t| self.read_as(t));
+        let waits = from.map_or_default(|t| self.snap.waits(t));
+        let many = LazyCell::new(move || self.snap.set_of(waits));
+        let was = move |t| match waits.len() {
+            ..=FEW => waits.contains(&t),
+            _ => many.contains(t),
+        };
+        move |to| {
+            let row = after.task(to).and_then(|t| self.row_of(t));
+            let read = row.map(|row| [row.task, row.origin]);
+            read.into_iter().flatten().flatten().any(&was)
+        }
     }
 
     /// The row of the task `task` of the list the write leaves.
@@ -114,8 +138,8 @@ impl Tx {
 
     /// The refusal: each task named, for the `human` or the agent, by its
     /// line as read and the id it was read with, or, one the write would
-    /// add, by the line it would have. The loop is there, or the write would
-    /// close it.
+    /// add, by the line it would have. The loop is there when each of its
+    /// links stood, whatever ids they had, else the write would close it.
     pub(super) fn cycle_error(
         &self,
         after: &Snapshot,
@@ -123,8 +147,8 @@ impl Tx {
         human: bool,
     ) -> Error {
         let tasks = path.iter().filter_map(|id| after.task(*id));
-        let there = path.windows(2).all(|l| self.held(after, l).is_some())
-            && tasks.clone().all(|task| self.led(task).is_some());
+        let mut links = path.iter().zip(path.iter().skip(1));
+        let there = links.all(|(&a, &b)| self.stood(after, a)(b));
         let (names, refs): (Vec<_>, Vec<_>) =
             tasks.map(|task| self.name_read(after, task, human)).unzip();
         let mut err = Error::new(Code::Cycle, Clause::Cycle(names, there));
@@ -235,11 +259,16 @@ struct Look<'a> {
     tx: &'a Tx,
     after: &'a Snapshot,
     loops: Loops<'a>,
+    /// Whether the write puts texts back, with links they had: an undo, a
+    /// redo or a paste.
+    gives_back: bool,
+    /// The tasks a rule wrote that are on a loop and were on one.
+    ruled: RefCell<Vec<&'a Task>>,
 }
 
-impl Look<'_> {
+impl<'a> Look<'a> {
     /// The loop the write is refused for by `row`, which is the task `now`.
-    fn row(&self, row: &Row, now: Option<&Task>) -> Option<Vec<TaskId>> {
+    fn row(&self, row: &Row, now: Option<&'a Task>) -> Option<Vec<TaskId>> {
         let (tx, after) = (self.tx, self.after);
         let read = row.was().and_then(|t| tx.snap.task(t));
         let had = read.and_then(|t| tx.snap.id_text(t));
@@ -265,11 +294,11 @@ impl Look<'_> {
     /// The loop the write leaves `task` on, which is `row` now and was
     /// `read`, when the write is of it: any loop for an id (`named`) or a
     /// `dep:` the action itself gave it, else one of open tasks, which the
-    /// list shows. One a rule wrote counts when it was on none before.
+    /// list shows.
     fn own(
         &self,
         (row, read): (&Row, Option<&Task>),
-        task: &Task,
+        task: &'a Task,
         named: bool,
     ) -> Option<Vec<TaskId>> {
         let (tx, after) = (self.tx, self.after);
@@ -277,9 +306,7 @@ impl Look<'_> {
             return None;
         }
         if row.path < Path::Action {
-            let found = self.any(task);
-            let was = |_: &_| tx.led(task).is_some_and(|t| tx.was_on_loop(t));
-            return found.filter(|path| !was(path));
+            return self.by_rule(task);
         }
         // a text put back as it was read is no write, where it was read: one
         // archived without its mark comes back as it is, and is open there
@@ -301,5 +328,169 @@ impl Look<'_> {
         };
         let new = after.waits(task).iter().copied().filter(gained);
         self.loops.through(task.task_id(), new)
+    }
+
+    /// The loop the write leaves `task`, which a rule wrote, on: it counts
+    /// when the task was on none before, else the task is kept in `ruled`.
+    fn by_rule(&self, task: &'a Task) -> Option<Vec<TaskId>> {
+        let tx = self.tx;
+        if !self.loops.any(task) {
+            return None;
+        }
+        if !tx.led(task).is_some_and(|t| tx.was_on_loop(t)) {
+            return self.any(task);
+        }
+        self.ruled.borrow_mut().push(task);
+        None
+    }
+
+    /// The loop a rule closed on a task that was on one: the shortest over a
+    /// link the rules made, of the first `ruled` that is an end of one. Each
+    /// link they made has a task a rule wrote at one end, and one that was on
+    /// no loop is refused before, so with none in `ruled` they closed none:
+    /// most writes end there, and most others where they made none.
+    ///
+    /// The classes of all but the first task asked about are searched, or
+    /// would have been for the path of each. The first was answered by a walk
+    /// that ends early, so it gets one that only marks, past what the classes
+    /// hold: no task is gone over twice.
+    fn closed(&self) -> Option<Vec<TaskId>> {
+        let on = self.ruled.take();
+        let first = *on.first()?;
+        let news = self.renewed(&on);
+        // a rule links only by an id the list named in vain ([`Look::made`])
+        let snap = &self.tx.snap;
+        let none = || !snap.names_in_vain() || self.made_none(&on, &news);
+        if !self.gives_back && none() {
+            return None;
+        }
+        let ids: Vec<TaskId> = on.iter().map(|t| t.task_id()).collect();
+        let walked = self.loops.first() == Some(first.task_id());
+        let rest = ids.iter().copied().skip(usize::from(walked));
+        self.loops.search(rest);
+        let reached = self.loops.reached();
+        let end = if !reached.contains(first.task_id())
+            && self.closes(first, reached.clone(), &news)
+        {
+            first.task_id()
+        } else {
+            self.first_end(&ids, &news, &reached)?
+        };
+        self.loops.over(end, |from| self.tx.stood(self.after, from))
+    }
+
+    /// Whether the rules are known to have made no link, of the tasks `on`,
+    /// those of them with a new id being `news`. The list is gone over for
+    /// it only where that is likely to save the walk: for one task the walk
+    /// costs little more, and an id typed is one a line may well name.
+    fn made_none(&self, on: &[&Task], news: &TaskSet) -> bool {
+        if on.len() > 1 && self.drawn(news) {
+            !self.in_vain(news)
+        } else {
+            news.is_empty()
+        }
+    }
+
+    /// Whether the first of `news` has the id drawn from the one it had.
+    fn drawn(&self, news: &TaskSet) -> bool {
+        let (tx, after) = (self.tx, self.after);
+        after.tasks_in(news).next().is_some_and(|new| {
+            let was = tx.read_as(new).and_then(|t| tx.snap.id_text(t));
+            let is = after.id_text(new).unwrap_or_default();
+            was.is_some_and(|was| seeded(was)(is.len()).as_bytes() == is)
+        })
+    }
+
+    /// Whether a line that named an id in vain when read waits for one of
+    /// `news`: with none, no id a rule gave made a link ([`Look::made`]).
+    fn in_vain(&self, news: &TaskSet) -> bool {
+        let (tx, after) = (self.tx, self.after);
+        let waits =
+            |t: &&Task| after.waits(t).iter().any(|&to| news.contains(to));
+        let vain = |t| tx.read_as(t).is_some_and(Task::has_dangling);
+        after.tasks().iter().filter(waits).any(vain)
+    }
+
+    /// Whether a link the rules made from or to `task`, which no class
+    /// searched holds, closes a loop. One to it does when the task leads to
+    /// the one it is of, so the walk meets each that does.
+    fn closes(&self, task: &Task, mut seen: TaskSet, news: &TaskSet) -> bool {
+        let (after, at) = (self.after, task.task_id());
+        let to = self.made(task, news, |_| true);
+        let to_it = |from: &Task, to| {
+            to == at && !self.made(from, news, |t| t == at).is_empty()
+        };
+        after.meets(&mut seen, &to, |_, t| t == at)
+            || news.contains(at) && after.meets(&mut seen, &[at], to_it)
+    }
+
+    /// The first of `on` that is an end of a link the rules made that closes
+    /// a loop, by the classes searched, which hold the `reached`: the link is
+    /// of one of `on` or leads to one with a new id.
+    fn first_end(
+        &self,
+        on: &[TaskId],
+        news: &TaskSet,
+        reached: &TaskSet,
+    ) -> Option<TaskId> {
+        let (after, together) = (self.after, self.loops.together());
+        let ruled = after.set_of(on);
+        let mut ends = Vec::new();
+        let may = |from: &&Task| {
+            after.waits(from).iter().any(|&to| news.contains(to))
+                || self.gives_back && ruled.contains(from.task_id())
+        };
+        for from in after.tasks_in(reached).filter(may) {
+            let at = from.task_id();
+            let mut made = self.made(from, news, |to| {
+                (news.contains(to) || ruled.contains(at)) && together(at, to)
+            });
+            if !made.is_empty() {
+                ends.push(at);
+                ends.append(&mut made);
+            }
+        }
+        let ends = self.after.set_of(&ends);
+        on.iter().copied().find(|&t| ends.contains(t))
+    }
+
+    /// Where the links of `from` the rules made lead to, of those that are
+    /// `within`. A rule cuts a `dep:` or has one follow its task, so it makes
+    /// a link in one way: the id it gives a task is one a line named in vain
+    /// when read. A write that gives texts back links them to whatever holds
+    /// their ids now.
+    fn made(
+        &self,
+        from: &Task,
+        news: &TaskSet,
+        within: impl Fn(TaskId) -> bool,
+    ) -> Vec<TaskId> {
+        let links = self.after.waits(from).iter().copied();
+        let may = |&to: &TaskId| {
+            (self.gives_back || news.contains(to)) && within(to)
+        };
+        let mut to: Vec<TaskId> = links.filter(may).collect();
+        if to.is_empty() {
+            return to;
+        }
+        let vain = || self.tx.read_as(from).is_some_and(Task::has_dangling);
+        if !(self.gives_back || vain()) {
+            return Vec::new();
+        }
+        let stood = self.tx.stood(self.after, from.task_id());
+        to.retain(|&to| !stood(to));
+        to
+    }
+
+    /// Those of the tasks `on` whose id is a new one.
+    fn renewed(&self, on: &[&Task]) -> TaskSet {
+        let (tx, after) = (self.tx, self.after);
+        let new = |t: &&&Task| {
+            let read = tx.read_as(t).and_then(|t| tx.snap.id_text(t));
+            after.id_text(t) != read
+        };
+        let news: Vec<TaskId> =
+            on.iter().filter(new).map(|t| t.task_id()).collect();
+        after.set_of(&news)
     }
 }

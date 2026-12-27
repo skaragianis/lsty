@@ -1,12 +1,14 @@
 //! Dependency cycles among open tasks.
 
+#[cfg(test)]
+use std::cell::Cell;
 use std::{
-    cell::{Cell, OnceCell, RefCell},
+    cell::{OnceCell, RefCell},
     collections::{HashMap, VecDeque, hash_map::Entry},
     hash::{BuildHasherDefault, Hasher},
 };
 
-use super::snapshot::{Snapshot, Task, TaskId};
+use super::snapshot::{Snapshot, Task, TaskId, TaskSet};
 
 /// Which links of a task a walk follows: `Snapshot::waits` or
 /// `Snapshot::blockers`.
@@ -257,36 +259,15 @@ impl Snapshot {
         }
     }
 
-    /// Whether `task` waits for `to`, at any depth, done tasks on the way
-    /// counted. A mark for each task, where [`Loops`] keeps the path.
-    pub(crate) fn leads_to(&self, task: &Task, to: TaskId) -> bool {
-        let mut seen = vec![false; self.tasks.len()];
-        let mut later = Vec::new();
-        let mut next = Some(task);
-        while let Some(at) = next {
-            let mut is_new = |wait: &TaskId| {
-                let mark = seen.get_mut(wait.index());
-                mark.is_some_and(|seen| !std::mem::replace(seen, true))
-            };
-            let mut waits = self.waits(at).iter().copied();
-            // a long walk is a chain: its one link takes no turn in `later`
-            let first = waits.next().filter(&mut is_new);
-            if waits.len() > 0 {
-                later.extend(waits.filter(is_new));
-            }
-            next = first.or_else(|| later.pop()).and_then(|t| self.task(t));
-        }
-        seen.get(to.index()).copied().unwrap_or_default()
-    }
-
     /// The loops that links of `links` close in this list: one walk, or
     /// several each kept within its class.
     pub(crate) fn loops(&self, links: Links) -> Loops<'_> {
         Loops {
             snap: self,
             links,
-            walked: Cell::new(false),
+            first: OnceCell::new(),
             search: OnceCell::new(),
+            closed: OnceCell::new(),
         }
     }
 }
@@ -587,7 +568,7 @@ impl Walk {
                 found |= n == goal;
             }
         }
-        Some(path_back(snap, &self.came, goal))
+        Some(path_back(snap, &self.came, goal, 1))
     }
 
     /// Reaches `at` from `from`, unless the walk reached it already.
@@ -642,11 +623,14 @@ impl Hasher for Spread {
 pub(crate) struct Loops<'a> {
     snap: &'a Snapshot,
     links: Links,
-    walked: Cell<bool>,
+    /// The first task it was asked about, answered by a walk.
+    first: OnceCell<TaskId>,
     search: OnceCell<RefCell<Tarjan<'a, Links>>>,
+    /// Whether a closed task waits for others.
+    closed: OnceCell<bool>,
 }
 
-impl Loops<'_> {
+impl<'a> Loops<'a> {
     /// The shortest loop a link from `task` to one of `pres` closes along
     /// the links of the kind: `task`, then the tasks around back to it. A
     /// task that waits for itself closes one. Of loops as short, the one
@@ -656,49 +640,142 @@ impl Loops<'_> {
         task: TaskId,
         pres: impl Iterator<Item = TaskId>,
     ) -> Option<Vec<TaskId>> {
-        if !self.walked.replace(true) {
+        if self.is_first(task) {
             let mut walk = Walk::new(pres, self.links);
             return walk.loop_to(self.snap, task, |_| true);
         }
-        let search = self
-            .search
-            .get_or_init(|| RefCell::new(Tarjan::new(self.snap, self.links)));
         // A `pre` of another class, or one that does not reach `task`,
-        // closes none; the rest is walked within the class of `task`. One
-        // with no link reaches none: a search for it would hold room for
-        // the whole list.
-        let leads = |&p: &TaskId| {
-            let task = self.snap.task(p);
-            task.is_some_and(|p| !(self.links)(self.snap, p).is_empty())
-        };
-        let pres = pres.filter(leads).filter(|&p| {
-            let mut search = search.borrow_mut();
-            enter(&mut search, p);
-            search.together(p.index(), task.index())
+        // closes none; the rest is walked within the class of `task`.
+        let within = |t: TaskId| self.together()(t, task);
+        let pres = pres.filter(|&p| self.leads(p)).filter(|&p| {
+            self.search(std::iter::once(p));
+            within(p)
         });
-        let within =
-            |t: TaskId| search.borrow().together(t.index(), task.index());
         Walk::new(pres, self.links).loop_to(self.snap, task, within)
+    }
+
+    /// Whether `task` waits for others. One that waits for none leads
+    /// nowhere: a search for it would hold room for the whole list.
+    fn leads(&self, task: TaskId) -> bool {
+        self.snap.task(task).is_some_and(|t| t.links.waits > 0)
+    }
+
+    /// Whether `task` is the first one asked about, while no class is
+    /// searched.
+    fn is_first(&self, task: TaskId) -> bool {
+        self.search.get().is_none() && *self.first.get_or_init(|| task) == task
+    }
+
+    /// The first task it was asked about.
+    pub(crate) fn first(&self) -> Option<TaskId> {
+        self.first.get().copied()
+    }
+
+    /// Whether `task` is on a loop, for less than its path: the list knows
+    /// the open tasks on a loop of open tasks, so it is searched only where a
+    /// closed task waits for others.
+    pub(crate) fn any(&self, task: &Task) -> bool {
+        let at = task.task_id();
+        let first = self.is_first(at);
+        let waits = |t: &Task| t.links.waits > 0 && !t.is_open();
+        let closed = || self.snap.tasks.iter().any(waits);
+        if task.cycle() || !*self.closed.get_or_init(closed) {
+            return task.cycle();
+        }
+        if first {
+            return self.snap.leads_to(task, at);
+        }
+        let waits = (self.links)(self.snap, task).iter().copied();
+        let waits = waits.filter(|&p| self.leads(p));
+        self.search(waits.clone());
+        let (mut waits, together) = (waits, self.together());
+        waits.any(|to| together(to, at))
+    }
+
+    /// Searches the classes of all that `these` lead to, unless a search
+    /// reached them. Its stacks are empty after, and let go, so that a
+    /// write's searches of both kinds of link do not hold them at once.
+    pub(crate) fn search(&self, these: impl Iterator<Item = TaskId>) {
+        let mut these = these.peekable();
+        // the classes hold room for every task
+        if these.peek().is_none() {
+            return;
+        }
+        let mut search = self.classes().borrow_mut();
+        #[cfg(test)]
+        let before = search.next;
+        these.for_each(|task| search.search(task.index()));
+        (search.stack, search.work) = (Vec::new(), Vec::new());
+        #[cfg(test)]
+        ENTERED.with(|n| n.set(n.get() + (search.next - before) as usize));
+    }
+
+    /// The tasks a class search reached: with each, all it leads to.
+    pub(crate) fn reached(&self) -> TaskSet {
+        let search = self.search.get().map(RefCell::borrow);
+        search.map_or_default(|s| {
+            TaskSet::which(&s.nodes, |node| node[NUMBER] != UNSEEN)
+        })
+    }
+
+    /// Whether some loop holds both of two tasks, by the classes searched.
+    pub(crate) fn together(&self) -> impl Fn(TaskId, TaskId) -> bool + '_ {
+        let search = self.search.get().map(RefCell::borrow);
+        move |a, b| {
+            let search = search.as_ref();
+            search.is_some_and(|s| s.together(a.index(), b.index()))
+        }
+    }
+
+    /// The shortest way round from `task` back to it over a link that
+    /// `stood`, asked for the task it starts from, does not take: `task` was
+    /// an end of one that closes a loop. Where the way meets itself first it
+    /// is a loop: all of it, or a part, which then holds the link, as the way
+    /// without the part would be shorter.
+    pub(crate) fn over<F: Fn(TaskId) -> bool>(
+        &self,
+        task: TaskId,
+        stood: impl Fn(TaskId) -> F,
+    ) -> Option<Vec<TaskId>> {
+        self.search(std::iter::once(task));
+        let together = self.together();
+        // each task twice: before such a link, and, one up, after it
+        let key = |t: TaskId| slot(t) * 2;
+        let (start, goal) = (key(task), key(task) + 1);
+        let mut walk = Walk::new([].into_iter(), self.links);
+        walk.reach(start, NONE);
+        while !walk.came.contains_key(&goal) {
+            let at = walk.queue.pop_front()?;
+            let from = self.snap.tasks.get(at as usize / 2)?;
+            let stood = stood(from.task_id());
+            let within = |t: &&TaskId| together(**t, task);
+            for &to in (self.links)(self.snap, from).iter().filter(within) {
+                let after = at % 2 == 1 || !stood(to);
+                walk.reach(key(to) + u32::from(after), at);
+            }
+        }
+        let way = path_back(self.snap, &walk.came, goal, 2);
+        let mut met = HashMap::new();
+        let twice = |(at, &t): (usize, &TaskId)| {
+            met.insert(t, at).map(|first| first..=at)
+        };
+        let round = way.iter().enumerate().find_map(twice)?;
+        way.get(round).map(<[_]>::to_vec)
+    }
+
+    fn classes(&self) -> &RefCell<Tarjan<'a, Links>> {
+        self.search
+            .get_or_init(|| RefCell::new(Tarjan::new(self.snap, self.links)))
     }
 }
 
-/// Searches from `task` unless a search reached it. Its stacks are empty
-/// after, and let go, so that a write's searches of both kinds of link do
-/// not hold them at once.
-fn enter(search: &mut Tarjan<'_, Links>, task: TaskId) {
-    #[cfg(test)]
-    let before = search.next;
-    search.search(task.index());
-    (search.stack, search.work) = (Vec::new(), Vec::new());
-    #[cfg(test)]
-    ENTERED.with(|n| n.set(n.get() + (search.next - before) as usize));
-}
-
-/// The path the walk took to `to`, from its start.
-fn path_back(snap: &Snapshot, came: &Came, to: u32) -> Vec<TaskId> {
+/// The path the walk took to `to`, from its start, where the walk has
+/// `per` places for each task.
+fn path_back(snap: &Snapshot, came: &Came, to: u32, per: u32) -> Vec<TaskId> {
     let back = |t: &u32| came.get(t).copied();
     let mut path: Vec<_> = std::iter::successors(Some(to), back)
-        .filter_map(|i| snap.tasks.get(i as usize).map(Task::task_id))
+        .filter_map(|i| snap.tasks.get((i / per) as usize))
+        .map(Task::task_id)
         .collect();
     path.reverse();
     path
