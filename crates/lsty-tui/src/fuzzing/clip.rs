@@ -35,11 +35,18 @@ pub(super) struct Clip {
     copies: usize,
     pub(super) links: Vec<Links>,
     pub(super) had: Vec<usize>,
-    /// Whether a refused undo or redo wrote it: a line its step held may be
-    /// of either file, so that a paste of it is a move or a copy.
+    /// Whether it holds the lines of dropped steps: one may be of either
+    /// file, so that a paste of it is a move or a copy.
     pub(super) dropped: bool,
-    /// Its lines that only a dropped step held, until a paste takes them.
-    lost: Vec<Vec<u8>>,
+    /// Another program's text is on it since the list last wrote it: a paste
+    /// is given none of the list's own lines.
+    pub(super) foreign: bool,
+    /// Its lines that only a dropped step held, until a paste takes them;
+    /// and whether no file had each again when a later step was dropped.
+    lost: Vec<(Vec<u8>, bool)>,
+    /// The lines only dropped steps held that no paste has looked for yet,
+    /// and whether the next is surely to find each.
+    owed: Vec<(Vec<u8>, bool)>,
     gave: Vec<Gave>,
     /// The undo and redo stacks after the last key.
     stacks: [usize; 2],
@@ -58,8 +65,8 @@ struct Gave {
 
 impl Clip {
     /// The lines whose dependents a paste is given: not taken.
-    pub(super) fn usable(&self) -> impl Iterator<Item = &Links> {
-        self.links.iter().filter(|l| !l.taken())
+    pub(super) fn usable(&self) -> impl DoubleEndedIterator<Item = &Links> {
+        self.links.iter().filter(|l| !self.foreign && !l.taken())
     }
 
     /// Lets go of what a step cut or took that an undo or a redo by `way`
@@ -83,16 +90,60 @@ impl Clip {
         (files, board): ([&Files; 2], &Board),
         lost: &[(&[u8], bool)],
     ) {
-        let copied = board.written().pop().unwrap_or_default();
-        let ours = board.read().is_ok_and(|text| text == copied);
-        let took = ours && pasted(press, files);
-        let yanked = self.copies != board.copies() && !press.history();
-        if yanked || took {
+        let yanked = self.copies != board.copies();
+        let pasted = !self.foreign && pasted(press, files);
+        if yanked || pasted {
             self.lost.clear();
         }
-        self.lost.extend(lost.iter().map(|(line, _)| line.to_vec()));
-        let held = lines(&copied);
-        self.lost.retain(|l| held.contains(&&l[..]));
+        if yanked {
+            self.owed.clear();
+        }
+        if !lost.is_empty() {
+            // an earlier one the files have again may be let go of
+            for (l, sure) in self.lost.iter_mut().chain(&mut self.owed) {
+                *sure &= !files[1].iter().any(|f| lines(f).contains(&&l[..]));
+            }
+        }
+        self.owed
+            .extend(lost.iter().map(|(l, sure)| (l.to_vec(), *sure)));
+    }
+
+    /// Follows `press`, a paste, over the lines owed, which it looks for
+    /// before it pastes: checks what it then put on the clipboard (`board`),
+    /// which holds each that is surely lost and, when the press wrote it,
+    /// nothing but lines dropped steps held, with each of those it had that
+    /// no paste took and no file had again. A line that goes takes its
+    /// dependents along.
+    pub(super) fn settle(&mut self, press: &Press<'_>, board: &Board) {
+        if !pastes(press) || self.owed.is_empty() {
+            return;
+        }
+        let name = press.name;
+        let text = board.read().unwrap_or_default();
+        let on = lines(&text);
+        let sure = |all: &[(Vec<u8>, bool)]| {
+            all.iter().all(|(l, sure)| !sure || on.contains(&&l[..]))
+        };
+        let kept = sure(&self.owed);
+        assert!(kept, "the text of a dropped step is lost: {name}");
+        let wrote = self.copies != board.copies();
+        if wrote {
+            let was = || self.lost.iter().chain(&self.owed);
+            let ours = |l: &&[u8]| was().any(|(t, _)| t == l);
+            assert!(on.iter().all(ours), "yanked a line not lost: {name}");
+            let kept = sure(&self.lost);
+            assert!(kept, "the text of an earlier step is lost: {name}");
+            self.copies = board.copies();
+            (self.had, self.dropped, self.foreign) = (Vec::new(), true, false);
+        }
+        let yanked = board.written().pop().unwrap_or_default();
+        let held = lines(&yanked);
+        self.lost.append(&mut self.owed);
+        self.lost.retain_mut(|(l, sure)| {
+            *sure = held.contains(&&l[..]);
+            *sure
+        });
+        self.links.retain(|l| held.contains(&&l.line[..]));
     }
 
     /// The ids of the dependents a paste is given.
@@ -104,8 +155,7 @@ impl Clip {
     /// as the last cut of it left it.
     fn dependents(&self, id: &[u8]) -> Vec<Dependent<'_>> {
         let mut each: Vec<Dependent<'_>> = Vec::new();
-        let ours = self.links.iter().rev();
-        let ours = ours.filter(|l| !l.taken() && l.id == id);
+        let ours = self.usable().rev().filter(|l| l.id == id);
         for (links, since) in ours.flat_map(|l| l.free().map(move |s| (l, s)))
         {
             if each.iter().any(|d| d.since.who == since.who) {
@@ -801,13 +851,14 @@ fn redepped(
     b.iter().enumerate().filter_map(pair).collect()
 }
 
-/// The dependents the lines of the clipboard (`board`, written `copies`
-/// times) hold after a key that wrote `wrote` over `before`, as the list
-/// keeps them. A new clipboard holds none. A paste that wrote (`pasted`)
-/// takes those it was given. A write that takes a line out with a `dep:` on
-/// its id gives the dependents it unlinked to that line, when it holds
-/// none that its step (an undo or a redo by `way`) cut or took, the undo
-/// and redo stacks then `stacks` long, the lines where `moved` put them.
+/// The dependents the lines the list last put on the clipboard (`board`,
+/// written `copies` times), and those still owed, hold after a key that
+/// wrote `wrote` over `before`, as the list keeps them. A new clipboard
+/// holds none. A paste that wrote (`pasted`) takes those it was given. A
+/// write that takes a line out with a `dep:` on its id gives the dependents
+/// it unlinked to that line, when it holds none that its step (an undo or a
+/// redo by `way`) cut or took, the undo and redo stacks then `stacks` long,
+/// the lines where `moved` put them.
 pub(super) fn clip_after(
     clip: Clip,
     (pasted, (stacks, way), moved): (bool, Stacks, &Moved),
@@ -825,7 +876,8 @@ pub(super) fn clip_after(
     }
     // the depth the step leaves that an undo turns, or a redo or a key
     let step = Some(stacks[0] + usize::from(way == Some(Way::Undo)));
-    for line in board.split(|b| *b == b'\n') {
+    let owed = clip.owed.iter().map(|(l, _)| &l[..]);
+    for line in board.split(|b| *b == b'\n').chain(owed) {
         let at =
             |l: &Links| l.line == line && [l.made, l.pasted].contains(&step);
         if !links.iter().any(at)
@@ -843,7 +895,9 @@ pub(super) fn clip_after(
         stacks,
         had: clip.had,
         dropped: clip.dropped,
+        foreign: clip.foreign,
         lost: clip.lost,
+        owed: clip.owed,
     }
 }
 
@@ -978,7 +1032,9 @@ pub(super) fn unrestored<'c>(
                 take(&mut missing, id.as_bytes());
             }
         } else {
-            assert!(c.kind.by() != By::Clip, "{c:?}");
+            // `owed_held` reads the other
+            let owes = c.kind == Kind::Owes;
+            assert!(owes || c.kind.by() != By::Clip, "{c:?}");
         }
     }
     missing
@@ -1090,10 +1146,15 @@ pub(super) fn gone(clip: &Clip, id: &str, before: &Files) -> usize {
     each.iter().filter(gone).count()
 }
 
+/// Whether `press` is a paste.
+fn pastes(press: &Press<'_>) -> bool {
+    let paste = [Action::PasteBelow, Action::PasteAbove];
+    press.aim.is_some_and(|a| paste.contains(&a))
+}
+
 /// Whether `press` is a paste that wrote.
 fn pasted(press: &Press<'_>, [before, wrote]: [&Files; 2]) -> bool {
-    let paste = [Action::PasteBelow, Action::PasteAbove];
-    press.aim.is_some_and(|a| paste.contains(&a)) && wrote != before
+    pastes(press) && wrote != before
 }
 
 /// The ids of the task lines of `files`.
@@ -1229,7 +1290,7 @@ pub(super) fn clip_held(
     (before, wrote): (&Files, &Files),
     (board, stacks): (&Board, [usize; 2]),
 ) -> Clip {
-    let pasted = pasted(press, [before, wrote]);
+    let pasted = !clip.foreign && pasted(press, [before, wrote]);
     let step = Turned::of(press.way(), clip.stacks, stacks);
     clip.gave.retain_mut(|g| {
         let through = |d| step.through(Some(d), stacks[0]);
@@ -1245,25 +1306,17 @@ pub(super) fn clip_held(
     for links in &mut clip.links {
         links.follow(press.moved[0], (before, wrote), (stacks, press.way()));
     }
-    let wrote_board = clip.copies != board.copies();
-    let text = board.read().unwrap_or_default();
-    let board = (&text[..], board.copies());
-    let dropped = press.way().is_some() && wrote_board;
-    if dropped {
-        // the yank it wrote has only some lines of the last one
-        let kept = lines(&text);
-        clip.links.retain(|l| kept.contains(&&l.line[..]));
-        clip.copies = board.1;
-    }
+    let yanked = clip.copies != board.copies();
+    let text = board.written().pop().unwrap_or_default();
     let mut clip = clip_after(
         clip,
         (pasted, (stacks, press.way()), press.moved[0]),
         (before, wrote),
-        board,
+        (&text, board.copies()),
     );
-    if wrote_board {
+    if yanked {
         clip.had = had(&text, press.over, press.listed);
-        clip.dropped = dropped;
+        (clip.dropped, clip.foreign) = (false, false);
     }
     clip
 }
@@ -1273,6 +1326,16 @@ const OWN_TAGS: [&[u8]; 10] = [
     b"due", b"t", b"rec", b"pri", b"started", b"ended", b"owner", b"id",
     b"dep", b"wontdo",
 ];
+
+/// The person's own text of `line` past every mark and date it starts with.
+fn bare_words(line: &[u8]) -> Vec<Vec<u8>> {
+    let mark = |w: &Vec<u8>| {
+        matches!(w[..], [b'x'] | [b'(', b'A'..=b'Z', b')'])
+            || w.len() == 10
+                && w.iter().all(|b| b.is_ascii_digit() || *b == b'-')
+    };
+    own_words(line).into_iter().skip_while(mark).collect()
+}
 
 /// The person's own text of `line`.
 fn own_words(line: &[u8]) -> Vec<Vec<u8>> {
@@ -1287,7 +1350,8 @@ fn own_words(line: &[u8]) -> Vec<Vec<u8>> {
 /// The lines only a dropped step held, which would have given back the files
 /// `back` for those it `left`: each line it took out that `now` lacks, but
 /// for one whose words a line it wrote has; and whether it surely was: no
-/// line at all that it left has them.
+/// line at all that it left has them, past the marks and dates it starts
+/// with, which a step may have written alone.
 pub(super) fn lost<'s>(
     [back, left]: &'s [Files; 2],
     now: &Files,
@@ -1301,42 +1365,43 @@ pub(super) fn lost<'s>(
         let [a, b] = [a, b].map(|f| f.iter().filter(|l| **l == line).count());
         a > b
     };
-    let stands = |line: &[u8], came: bool| {
+    let came = |line: &[u8]| {
         let words = own_words(line);
-        (is.iter().filter(|l| !came || more(l, &is, &was)))
+        (is.iter().filter(|l| more(l, &is, &was)))
             .any(|l| own_words(l) == words)
+    };
+    let stands = |line: &[u8]| {
+        let words = bare_words(line);
+        is.iter().any(|l| bare_words(l) == words)
     };
     (was.iter().copied())
         .filter(|l| !blank(l) && !here.contains(l) && more(l, &was, &is))
-        .filter(|l| !stands(l, true))
-        .map(|l| (l, !stands(l, false)))
+        .filter(|l| !came(l))
+        .map(|l| (l, !stands(l)))
         .collect()
 }
 
-/// Checks the clipboard (`board`) after a press that dropped a step that
-/// only held the lines `lost`, over the files `now`: it holds each, and one
-/// the press wrote holds nothing but lines dropped steps held, with each of
-/// an earlier one that no paste took and no file has.
-pub(super) fn dropped_held(
+/// Checks a press over the clipboard (`board`), which an undo and a redo
+/// leave as it is. One that dropped `step` says that a paste gives its text
+/// when only it surely held some, over the files `now`, or when that of an
+/// earlier one is still owed; no other press says so.
+pub(super) fn owed_held(
     clip: &Clip,
-    lost: &[(&[u8], bool)],
+    press: &Press<'_>,
+    step: Option<&[Files; 2]>,
     (board, now): (&Board, &Files),
-    name: &str,
 ) {
-    let text = board.read().unwrap_or_default();
-    let on = lines(&text);
-    let kept = lost.iter().all(|(l, sure)| !sure || on.contains(l));
-    assert!(kept, "the text of a dropped step is lost: {name}");
-    if clip.copies == board.copies() {
+    let name = press.name;
+    let kept = !press.history() || clip.copies == board.copies();
+    assert!(kept, "an undo or a redo wrote the clipboard: {name}");
+    let told = press.said.clauses.iter().any(|c| c.kind == Kind::Owes);
+    let Some(step) = step else {
+        assert!(!told, "no step dropped: {name}");
         return;
-    }
-    let was = || clip.lost.iter().map(|l| &l[..]);
-    let ours =
-        |l: &&[u8]| lost.iter().any(|(t, _)| t == l) || was().any(|t| t == *l);
-    assert!(on.iter().all(ours), "yanked a line not lost: {name}");
-    let here = |l: &[u8]| now.iter().any(|f| lines(f).contains(&l));
-    let kept = was().all(|l| on.contains(&l) || here(l));
-    assert!(kept, "the text of an earlier step is lost: {name}");
+    };
+    let owes = lost(step, now).iter().any(|(_, sure)| *sure)
+        || clip.owed.iter().any(|(_, sure)| *sure);
+    assert!(told || !owes, "the text of a dropped step unsaid: {name}");
 }
 
 /// Of each line of `text`, copied from the rows `over` of the files the

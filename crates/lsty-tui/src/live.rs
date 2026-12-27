@@ -516,6 +516,9 @@ impl Model {
         if reveal {
             self.scroll();
         }
+        if let Some(yank) = &mut self.clip {
+            yank.owes_of(&old);
+        }
         chose
     }
 

@@ -2,22 +2,31 @@
 
 use std::fs;
 
+use lsty_core::clip::Pasteboard;
+
 use crate::{
     deps::Deps,
+    messages::Tone,
     model::Model,
-    test_util::{Board, alone, deps, keys, started, workdir},
-    yank::FEW,
+    test_util::{Board, alone, deps, keys, reload, started, workdir},
+    yank::{FEW, SOUGHT},
 };
 
-/// A press of keys, or what another writer does to todo.txt: leaves this
-/// text in it, or adds this line to it; or a `p` that leaves this text.
+/// A press of keys and the message after them; what another writer does to
+/// todo.txt: leaves this text in it, or adds this line to it; another text on
+/// the clipboard, or the one it holds; or a `p` that leaves this text.
 enum Step {
     Keys(&'static str),
+    Says(&'static str),
     Outside(&'static str),
+    /// `Outside`, which the watch then shows.
+    Shown(&'static str),
     Append(&'static str),
+    Copies(&'static str),
+    Holds(&'static str),
     Pastes(&'static str),
 }
-use Step::{Append, Keys, Outside, Pastes};
+use Step::{Append, Copies, Holds, Keys, Outside, Pastes, Says, Shown};
 
 /// A todo.txt, what is done to it, and the message after its last keys.
 type Row<'a> = (&'a str, &'a [Step], &'a str);
@@ -139,9 +148,21 @@ const CUTS: Step = Keys("ddGdd");
 const RETOLD: Step = Outside("Now id:a\nB id:b\nNow id:c\n");
 const REPLACES: Step = Keys(":replace 1 New<CR>:replace 3 New<CR>");
 
+const CANNOT: &str = "can't undo: the list changed — look again";
+/// What is said while a dropped step may have held a text no line has.
+const OWES: &str = "; p pastes the lost text, if any";
+const LOST: &str = "can't undo: the list changed — look again; p pastes the \
+    lost text, if any";
+const REDO_LOST: &str = "can't redo: the list changed — look again; p \
+    pastes the lost text, if any";
+const LOOP_LOST: &str = "can't undo: 1 → 2 → 1 would be a dependency cycle; \
+    p pastes the lost text, if any";
+const LINE_LOOP_LOST: &str = "can't undo: line 1 → 1 → line 1 would be a \
+    dependency cycle; p pastes the lost text, if any";
+
 /// An undo or a redo that is refused for good drops its step: the key again
-/// takes the next one, and what only the step still held is the last yank.
-const REFUSED: [Row<'_>; 37] = [
+/// takes the next one, and what only the step still held is what `p` pastes.
+const REFUSED: [Row<'_>; 56] = [
     (
         LOOPED,
         &[UNDEP, LOOPED_NOW, Keys("u")],
@@ -165,22 +186,36 @@ const REFUSED: [Row<'_>; 37] = [
     // the text a replace wrote over
     (
         ON_LOOP,
-        &[Keys(":replace 1 New<CR>u")],
-        "can't undo: 1 → 2 → 1 would be a dependency cycle; yanked 1 task",
+        &[
+            Keys(":replace 1 New<CR>u"),
+            Pastes(
+                "New id:a\n2026-09-29 A dep:b id:t001\nB id:b dep:a\nC id:c\n",
+            ),
+        ],
+        LOOP_LOST,
     ),
     // which is there again
     (
         "A id:a\n",
-        &[Keys(":replace 1 New<CR>"), Outside("A id:a\n"), Keys("u")],
-        "can't undo: the list changed — look again",
+        &[
+            Keys(":replace 1 New<CR>"),
+            Outside("A id:a\n"),
+            Keys("u"),
+            Says(LOST),
+            Keys("p"),
+        ],
+        "nothing to paste",
     ),
-    // the last yank, with another text on the clipboard: yanked again only
-    // when the step held it
+    // the last yank, with another text on the clipboard: pasted only when
+    // the step held it
     (
         ON_LOOP,
-        &[Keys("Gyy"), Keys("ggddu")],
-        "can't undo: line 1 → 1 → line 1 would be a dependency cycle; \
-         yanked 1 task",
+        &[
+            Keys("Gyy"),
+            Keys("ggddu"),
+            Pastes("\nB id:b\nA id:a dep:b\nC id:c\n"),
+        ],
+        LINE_LOOP_LOST,
     ),
     (
         "A id:a\nB id:b\nC id:c\n",
@@ -190,32 +225,211 @@ const REFUSED: [Row<'_>; 37] = [
             Outside("A id:a\n\n(B) C id:c\n"),
             Keys("u"),
         ],
-        "can't undo: the list changed — look again",
+        CANNOT,
     ),
-    // a cut that is not the last yank; then one that is, which `p` puts
+    // a cut that is not the last yank; then one that is, which `P` puts
     // back without the link that closed the loop
     (
         ON_LOOP,
-        &[Keys("ddGddu:undo<CR>")],
-        "can't undo: line 1 → 1 → line 1 would be a dependency cycle; \
-         yanked 1 task",
+        &[
+            Keys("ddGddu:undo<CR>"),
+            Pastes("\nB id:b\nC id:c\nA id:a dep:b\n"),
+        ],
+        LINE_LOOP_LOST,
     ),
     (
         ON_LOOP,
-        &[Keys("ddu")],
-        "can't undo: line 1 → 1 → line 1 would be a dependency cycle",
+        &[Keys("dd"), Keys("u"), Says(LINE_LOOP_LOST), Keys("P")],
+        "moved 1 task",
     ),
-    (ON_LOOP, &[Keys("dd"), Keys("u"), Keys("p")], "moved 1 task"),
-    // the second drop keeps what the first did
+    // the second drop keeps what the first did, in the order dropped, and
+    // says so of a step that lost no text too
     (
         "A id:a\nB id:b\nC id:c\n",
-        &[REPLACES, RETOLD, Keys("uu")],
-        "can't undo: the list changed — look again; yanked 2 tasks",
+        &[
+            REPLACES,
+            RETOLD,
+            Keys("uu"),
+            Pastes(
+                "Now id:a\n2026-09-29 C id:t001\n2026-09-29 A id:t002\n\
+                 B id:b\nNow id:c\n",
+            ),
+        ],
+        LOST,
     ),
     (
         "A id:a\nB id:b\nC id:c\n",
-        &[REPLACES, RETOLD, Keys("uu"), Keys("p")],
-        "pasted 2 tasks",
+        &[
+            Keys(":start 2<CR>:replace 1 New<CR>"),
+            Outside("Now id:a\nNow id:b\nC id:c\n"),
+            Keys("u"),
+            Shown("Now id:a\nNow id:b\nC z\n"),
+            Keys("u"),
+            Says(LOST),
+            Keys("P"),
+        ],
+        "pasted 1 task",
+    ),
+    // it is the text of no line at the drop, whatever the list is at the `p`
+    (
+        "A id:a\nB\nC dep:a\nD\n",
+        &[
+            Keys("ggVj:append q<CR>"),
+            Outside("C z\nD\n"),
+            Keys("u"),
+            Shown("C z\nB\nD\n"),
+            Pastes("C z\nA id:a\n2026-09-29 B id:t001\nB\nD\n"),
+        ],
+        LOST,
+    ),
+    (
+        "A\nB\nD\n",
+        &[
+            Keys("yyVj:append q<CR>"),
+            Outside("A\nD\n"),
+            Keys("u"),
+            Shown("D\n"),
+            Pastes("D\nB\n"),
+        ],
+        LOST,
+    ),
+    // each step on the list it was dropped on: `B` stood at the first drop
+    (
+        "A id:a\nB id:b\n",
+        &[
+            Keys(":replace 1 New<CR>:replace 2 New<CR>"),
+            Shown("Now id:a\nB id:b\n"),
+            Keys("u"),
+            Shown("Now id:a\n"),
+            Keys("u"),
+            Shown("Now id:a\nZ\n"),
+            Pastes("Now id:a\n2026-09-29 A id:t001\nZ\n"),
+        ],
+        LOST,
+    ),
+    // so is a task the person yanked: `D` stood at the drop
+    (
+        "A id:a\nD\n",
+        &[
+            Keys("Gyy:replace 1 New<CR>"),
+            Shown("Now\nD\n"),
+            Keys("u"),
+            Shown("Now\n"),
+            Pastes("Now\nA id:a\n"),
+        ],
+        LOST,
+    ),
+    // a drop that adds nothing to the yank takes nothing from it, though
+    // another program copied something before the first
+    (
+        "A\nA\nB\nC\n",
+        &[
+            Keys(":replace 1 New<CR>jVj:append foo<CR>"),
+            Copies("Other"),
+            Shown("Now\nC\n"),
+            Keys("u"),
+            Shown("Now\nB\nC\n"),
+            Keys("u"),
+            Shown("Now\nB\nC z\n"),
+            Pastes("Now\nA\n2026-09-29 B id:t001\nB\nC z\n"),
+        ],
+        LOST,
+    ),
+    // the dependents that a later delete of a lost line took the link off
+    // go with it, once the step that held it is the one settled
+    (
+        "A id:a\nB id:b\nC dep:b\nD\n",
+        &[
+            Keys(":replace 2 New<CR>:replace 1 New<CR>"),
+            Shown("Now\nNew\nC\nD\n"),
+            Keys("uu"),
+            Shown("Now\nB id:b\nC dep:b\nD\n"),
+            Keys(":del 2<CR>"),
+            Pastes("Now\nA id:a\nB id:b\n\nC dep:b\nD\n"),
+        ],
+        "2 deleted; unblocked 2",
+    ),
+    // but with no other line, when the step did not lose that one
+    (
+        "A id:a\nB id:b\nC dep:b\nD\n",
+        &[
+            Keys("ggVj:append q<CR>"),
+            Shown("Now\nB id:b\nC dep:b\nD\n"),
+            Keys("u"),
+            Keys(":del 2<CR>"),
+            Pastes("Now\nA id:a\n\nC\nD\n"),
+        ],
+        "2 deleted; unblocked 2",
+    ),
+    // of texts that differ only at their end
+    (
+        "A task whose words run on to line 1\n\
+         A task whose words run on to line 2\n\
+         A task whose words run on to line 3\n",
+        &[
+            Keys("Vjj:append q<CR>"),
+            Outside(
+                "A task whose words run on to line 3\n\
+                 A task whose words run on to line 1\n",
+            ),
+            Keys("u"),
+            Outside("D\n"),
+            Pastes("D\nA task whose words run on to line 2\n"),
+        ],
+        LOST,
+    ),
+    // the drop leaves the clipboard alone; the `p` fills it, whatever another
+    // program copied before or since
+    (
+        "A id:a\nB id:b\n",
+        &[
+            Keys(":replace 1 New<CR>"),
+            Outside("Now\nB id:b\n"),
+            Copies("Before"),
+            Keys("u"),
+            Holds("Before"),
+            Copies("Other"),
+            Pastes("Now\nA id:a\nB id:b\n"),
+            Holds("A id:a"),
+        ],
+        LOST,
+    ),
+    // but for one that lost nothing
+    (
+        "A id:a\nB id:b\n",
+        &[
+            Keys(":replace 1 New<CR>"),
+            Outside("A id:a\nB id:b\n"),
+            Keys("u"),
+            Copies("Other"),
+            Pastes("A id:a\n2026-09-29 Other id:t001\nB id:b\n"),
+            Holds("Other"),
+        ],
+        LOST,
+    ),
+    // a new yank or cut lets go of it
+    (
+        "A id:a\nB\n",
+        &[
+            Keys(":replace 1 New<CR>"),
+            Outside("Now\nB\n"),
+            Keys("u"),
+            Keys("Gyy"),
+            Says("yanked 1 task"),
+            Keys("p"),
+        ],
+        "pasted 1 task",
+    ),
+    (
+        "A id:a\nB\n",
+        &[
+            Keys(":replace 1 New<CR>"),
+            Outside("Now\nB\n"),
+            Keys("u"),
+            Keys("Gdd"),
+            Pastes("Now\nB\n\n"),
+        ],
+        "2 deleted",
     ),
     // but no task the person yanked or a paste put back
     (
@@ -233,8 +447,9 @@ const REFUSED: [Row<'_>; 37] = [
             Keys(":replace 3 New<CR>"),
             Outside("Now id:a\nA id:c\nNow id:b\n"),
             Keys("u"),
+            Pastes("Now id:a\nA id:c\n2026-09-29 B id:t002\nNow id:b\n"),
         ],
-        "can't undo: the list changed — look again; yanked 1 task",
+        LOST,
     ),
     (
         "A id:a\nB id:b\nC id:c\n",
@@ -242,21 +457,42 @@ const REFUSED: [Row<'_>; 37] = [
             Keys(":replace 3 New<CR>ggVjy:replace 1 New<CR>"),
             Outside("Now id:a\nB id:b\nNow id:c\n"),
             Keys("uu"),
+            Pastes(
+                "Now id:a\n2026-09-29 A id:t001\n2026-09-29 C id:t002\n\
+                 B id:b\nNow id:c\n",
+            ),
         ],
-        "can't undo: the list changed — look again; yanked 2 tasks",
+        LOST,
     ),
     // nor one another program put back
     (
-        "A id:a\nB id:b\n",
+        "Alpha id:a\nB id:b\n",
         &[
             Keys(":replace 1 New<CR>"),
             Outside("Now id:a\nB id:b\n"),
             Keys("u"),
             Keys(":replace 2 New<CR>"),
-            Outside("A id:a\nNow id:b\n"),
+            Outside("Alpha id:a\nNow id:b\n"),
             Keys("u"),
+            Shown("Alpha id:a\nNow id:b\nZ\n"),
+            Pastes("Alpha id:a\n2026-09-29 B id:t001\nNow id:b\nZ\n"),
         ],
-        "can't undo: the list changed — look again; yanked 1 task",
+        LOST,
+    ),
+    // also after a `p` that was refused had looked for it
+    (
+        "Alpha id:a dep:b\nB id:b\nC\n",
+        &[
+            Keys(":append 3 foo<CR>:append 1 foo<CR>"),
+            Shown("B id:b dep:a\n"),
+            Keys("u"),
+            Keys("p"),
+            Shown("Alpha id:a dep:b\nB id:b\n"),
+            Keys("u"),
+            Shown("Alpha id:a dep:b\nB id:b\nZ\n"),
+            Pastes("Alpha id:a dep:b\nB id:b\nC\nZ\n"),
+        ],
+        LOST,
     ),
     // the dependents of a cut stay with its line
     (
@@ -286,8 +522,14 @@ const REFUSED: [Row<'_>; 37] = [
     // a tag lsty has no meaning for is the person's text, as a `file:`
     (
         "Call phone:555-1234 id:a dep:b\nB id:b dep:a\nC\n",
-        &[Keys(":replace 1 Call<CR>u")],
-        "can't undo: 1 → 2 → 1 would be a dependency cycle; yanked 1 task",
+        &[
+            Keys(":replace 1 Call<CR>u"),
+            Pastes(
+                "Call id:a\n2026-09-29 Call phone:555-1234 dep:b id:t001\n\
+                 B id:b dep:a\nC\n",
+            ),
+        ],
+        LOOP_LOST,
     ),
     (
         "Call file:a.md\n",
@@ -295,36 +537,58 @@ const REFUSED: [Row<'_>; 37] = [
             Keys(":replace 1 Call<CR>"),
             Outside("Call now\n"),
             Keys("u"),
+            Pastes("Call now\nCall file:a.md\n"),
         ],
-        "can't undo: the list changed — look again; yanked 1 task",
+        LOST,
     ),
     // a deleted task of tags alone is none of the blank lines
     (
         "id:a dep:b\nB id:b\n",
-        &[Keys(":del 1<CR>"), Outside("\nB id:b dep:a\n"), Keys("u")],
-        "can't undo: line 1 → 1 → line 1 would be a dependency cycle; \
-         yanked 1 task",
+        &[
+            Keys(":del 1<CR>"),
+            Outside("\nB id:b dep:a\n"),
+            Keys("u"),
+            Keys(":del 1 dep:a<CR>"),
+            Pastes("\nB id:b\nid:a dep:b\n"),
+        ],
+        "1 B id:b",
     ),
     // a deleted task whose words stand only in its dependent, which the
     // delete took the link off
     (
         "Old\nB id:b\nB dep:b\nE\n",
-        &[Keys("jdd"), Keys("ggyy"), Outside("Old\nNew\n"), Keys("u")],
-        "can't undo: the list changed — look again; yanked 1 task",
+        &[
+            Keys("jdd"),
+            Keys("ggyy"),
+            Outside("Old\nNew\n"),
+            Keys("u"),
+            Pastes("Old\nB id:b\nNew\n"),
+        ],
+        LOST,
     ),
     // every one of the same tasks a step held, of which the last yank has
     // one; and none twice when a second step that held them is refused: the
     // three cut, and the copy a paste gave an id of its own
     (
         "Old\nB id:b\nB\nB\nB dep:b\nE\n",
-        &[Keys("jVjjdpuggVjy"), Outside("Old\nNew\n"), Keys("<C-r>u")],
-        "can't undo: the list changed — look again; yanked 4 tasks",
+        &[
+            Keys("jVjjdpuggVjy"),
+            Outside("Old\nNew\n"),
+            Keys("<C-r>u"),
+            Pastes("Old\nB\nB id:b\n2026-09-29 B id:t001\nB\nNew\n"),
+        ],
+        LOST,
     ),
     // of three the person yanked, the step held two
     (
         "B id:b\nB\nB\nB\nB\nB dep:b\n",
-        &[Keys("VjjdggVjjy"), Outside("New\n"), Keys("u")],
-        "can't undo: the list changed — look again; yanked 4 tasks",
+        &[
+            Keys("VjjdggVjjy"),
+            Outside("New\n"),
+            Keys("u"),
+            Pastes("New\nB\nB\nB\nB id:b\n"),
+        ],
+        LOST,
     ),
     // a paste moves every copy of a text, as it was: more lost than yanked
     (
@@ -339,7 +603,7 @@ const REFUSED: [Row<'_>; 37] = [
                  x 2026-09-01 B\n",
             ),
         ],
-        "can't undo: the list changed — look again; yanked 4 tasks",
+        LOST,
     ),
     // none yanked
     (
@@ -350,7 +614,7 @@ const REFUSED: [Row<'_>; 37] = [
             Keys("u"),
             Pastes("C z\nA id:a\nB\nB\nB\n"),
         ],
-        "can't undo: the list changed — look again; yanked 4 tasks",
+        LOST,
     ),
     // the last one yanked; and so again once that paste is undone
     (
@@ -375,7 +639,7 @@ const REFUSED: [Row<'_>; 37] = [
             Outside("C z\nB\nB\nB\n"),
             Pastes("C z\nB\nA id:a\n2026-09-29 B id:t001\nB\nB\nB\n"),
         ],
-        "can't undo: the list changed — look again; yanked 3 tasks",
+        LOST,
     ),
     // and after a second refusal, of a step whose text the yank has
     (
@@ -387,7 +651,36 @@ const REFUSED: [Row<'_>; 37] = [
             Keys("u"),
             Pastes("C z\nA id:a\nB\nB\nB\n"),
         ],
-        "can't undo: the list changed — look again",
+        LOST,
+    ),
+    // a step that wrote only tags, marks, dates or places lost no text
+    (
+        "A id:a\nB id:b\nC\nD\n",
+        &[
+            Keys(":dep 1 on 2<CR>:undep 1 on 2<CR>:pri 1 B<CR>:depri 1<CR>"),
+            Keys(":due 1 2026-10-01<CR>:id 3 c<CR>:start 1<CR>:stop 1<CR>"),
+            Keys(":up 2<CR>:down 1<CR>:wontdo 3<CR>:reopen 3<CR>"),
+            Keys(":do 1<CR>:archive<CR>:restore done:1<CR>ggJ"),
+            Keys(":do 1<CR>:report<CR>:restore done:2<CR>"),
+            Outside("Now\n"),
+            Keys("uuuuuuuuuuuuuuuuuuu"),
+            Says(CANNOT),
+            Keys("u"),
+            Says("nothing to undo"),
+            Keys("p"),
+        ],
+        "nothing to paste",
+    ),
+    // nor did the redo of one that moved lines to the other file
+    (
+        "x 2026-09-01 A\nB\n",
+        &[
+            Keys(":report<CR>u"),
+            Outside("B q\n"),
+            Keys("<C-r>"),
+            Keys("p"),
+        ],
+        "nothing to paste",
     ),
     // but the tags its keys write are not
     (
@@ -396,7 +689,8 @@ const REFUSED: [Row<'_>; 37] = [
             Keys(":dep 1 on 2<CR>:undep 1 on 2<CR><C-a>gD"),
             Keys(":tag 1 t:2026-09-01 rec:1w<CR>tttxxT"),
             Outside("Now\nB id:b\n"),
-            Keys("uuuuuuuuuuu"),
+            Keys("uuuuuuuuuu"),
+            Says(LOST),
             Keys("p"),
         ],
         "nothing to paste",
@@ -414,14 +708,74 @@ const REFUSED: [Row<'_>; 37] = [
             Keys(":replace 1 Ab<CR>u"),
             Outside("A z id:a\n"),
             Keys("<C-r>"),
+            Pastes("A z id:a\n2026-09-29 Ab id:t001\n"),
         ],
-        "can't redo: the list changed — look again; yanked 1 task",
+        REDO_LOST,
+    ),
+    // or with its priority or its date gone
+    (
+        "(A) B\ndue:2026-10-01 D\n",
+        &[
+            Keys("I<Home><Del><Del><Del><Del><CR>:replace 2 D<CR>"),
+            Outside("Now\n"),
+            Keys("uu"),
+            Says(LOST),
+            Keys("p"),
+        ],
+        "nothing to paste",
+    ),
+    // or as one of the same texts it took
+    (
+        "A\nNew due:2026-10-01\n",
+        &[
+            Keys("Vj:replace New<CR>u"),
+            Outside("Now\n"),
+            Keys("<C-r>"),
+            Says(REDO_LOST),
+            Keys("p"),
+        ],
+        "nothing to paste",
+    ),
+    // the last of them now written with its date first
+    (
+        "A\ndue:2026-10-01 New\n",
+        &[
+            Keys("Vj:replace New<CR>u"),
+            Outside("Now\n"),
+            Keys("<C-r>"),
+            Says(REDO_LOST),
+            Keys("p"),
+        ],
+        "nothing to paste",
+    ),
+    // a text that differs from the one written in one letter, which is in
+    // the 16 bytes compared at once from its start and in those from its end
+    (
+        "Call the bank about a loan\nB\n",
+        &[
+            Keys(":replace 1 Call the bunk about a loan<CR>"),
+            Outside("Now\nB\n"),
+            Keys("u"),
+            Pastes("Now\nCall the bank about a loan\nB\n"),
+        ],
+        LOST,
+    ),
+    // a text it wrote is not lost when it stood on another of its lines
+    (
+        "q Z\nA\nqr A\n",
+        &[
+            Keys("Vjj:prepend qr<CR>"),
+            Outside("Now\n"),
+            Keys("u"),
+            Pastes("Now\nq Z\nA\n"),
+        ],
+        LOST,
     ),
     // a task that stands with its words leaves the last yank alone
     (
         PAIR,
         &[Keys("yyG<C-a>"), Outside("A id:a\n(B) B id:b\n"), Keys("u")],
-        "can't undo: the list changed — look again",
+        CANNOT,
     ),
     (
         PAIR,
@@ -434,14 +788,18 @@ const REFUSED: [Row<'_>; 37] = [
         ],
         "pasted 1 task",
     ),
-    // a text on a loop another writer closed waits for its link to go
+    // a text on a loop another writer closed waits for its link to go, and
+    // a `p` refused for it lets go of none
     (
         LOOPED,
         &[
-            Keys("dd"),
-            Outside("\nB id:b dep:a\nC\n"),
+            Keys(":append 1 foo<CR>"),
+            Outside("B id:b dep:a\nC\n"),
             Keys("u"),
             Keys("p"),
+            Holds("A id:a dep:b"),
+            Outside("B id:b\nC\n"),
+            Pastes("B id:b\nA id:a dep:b\nC\n"),
         ],
         "A → 1 → A would be a dependency cycle",
     ),
@@ -457,6 +815,34 @@ const REFUSED: [Row<'_>; 37] = [
     ),
 ];
 
+/// The message, and whether it asks to look again.
+fn shown(model: &Model) -> (Option<String>, bool) {
+    let said = &model.message;
+    (said.text().map(str::to_owned), said.looks())
+}
+
+/// Presses `k`, and tells whether lines are owed after it, when `owes` says
+/// whether any were before.
+fn pressed(model: &mut Model, board: &Board, k: &str, owes: bool) -> bool {
+    let (count, was) = (model.message.count(), shown(model));
+    board.take(&keys(model, k));
+    let now = shown(model);
+    // another text is up for its own time
+    assert!(model.message.count() != count || now == was, "{k}");
+    let said = now.0.unwrap_or_default();
+    // a yank with no line is none: no paste is tried
+    let none = said == "nothing to paste";
+    assert!(!none || model.message.tone == Tone::Warning, "{k}");
+    // a refused key looks for no line of its step; once some are owed, a new
+    // reading does
+    assert!(owes || SOUGHT.get() == 0, "{k}");
+    // a new yank or cut owes nothing, nor does a paste
+    let new = said.starts_with("yanked")
+        || said.ends_with("deleted")
+        || k.ends_with('p');
+    said.ends_with(OWES) || owes && !new
+}
+
 fn check(rows: &[Row<'_>]) {
     for (todo, steps, said) in rows {
         let dir = workdir(todo);
@@ -466,24 +852,37 @@ fn check(rows: &[Row<'_>]) {
             ..deps(dir.path(), alone())
         });
         let path = dir.path().join("todo.txt");
-        let shown = |model: &Model| {
-            let said = &model.message;
-            (said.text().map(str::to_owned), said.looks())
-        };
         let mut message = shown(&model);
+        let mut owes = false;
         for step in *steps {
+            SOUGHT.set(0);
             match step {
                 Keys(k) => {
-                    board.take(&keys(&mut model, k));
+                    owes = pressed(&mut model, &board, k, owes);
                     message = shown(&model);
+                }
+                Says(said) => {
+                    let now = message.0.as_deref();
+                    assert_eq!(now, Some(*said), "{todo:?}");
                 }
                 Pastes(text) => {
                     board.take(&keys(&mut model, "p"));
                     let list = fs::read_to_string(&path).unwrap();
                     assert_eq!(list, *text, "{todo:?}");
+                    let sought = SOUGHT.get() > 0;
+                    assert_eq!(sought, owes, "{todo:?}: {text}");
+                    owes = false;
                 }
-                Outside(text) => {
+                Copies(text) => board.set(text),
+                Holds(text) => {
+                    let held = board.read().unwrap_or_default();
+                    let held = String::from_utf8_lossy(&held);
+                    assert_eq!(held, *text, "{todo:?}");
+                }
+                Outside(text) => fs::write(&path, text).unwrap(),
+                Shown(text) => {
                     fs::write(&path, text).unwrap();
+                    reload(&mut model);
                 }
                 Append(line) => {
                     let mut text = fs::read_to_string(&path).unwrap();
@@ -514,10 +913,6 @@ fn a_refused_step_is_dropped_and_its_text_yanked() {
             .flat_map(|i| ["T", &i.to_string(), "\n"].map(str::to_owned))
             .collect();
         let todo = format!("{tasks}T0\nQ\n{tasks}T{}\nX\nY\nZ\n", n - 1);
-        let said = format!(
-            "can't undo: the list changed — look again; yanked {} tasks",
-            n + 3
-        );
         let list = format!("New\n{tasks}T{}\nT0\nQ\n", n - 1);
         let list: &str = list.leak();
         for more in [0, 3] {
@@ -530,7 +925,7 @@ fn a_refused_step_is_dropped_and_its_text_yanked() {
                 Keys("u"),
                 Pastes(list),
             ];
-            check(&[(&todo, &steps, &said)]);
+            check(&[(&todo, &steps, LOST)]);
         }
     }
 }

@@ -199,9 +199,14 @@ impl Outcome {
         self.undo.as_ref()
     }
 
-    /// Takes the undo record out of the outcome.
-    pub const fn take_undo(&mut self) -> Option<UndoRecord> {
-        self.undo.take()
+    /// Takes the undo record out of the outcome, without the bytes written:
+    /// no undo reads them, and it may be held as long as the session runs.
+    pub fn take_undo(&mut self) -> Option<UndoRecord> {
+        let mut rec = self.undo.take();
+        for file in rec.iter_mut().flat_map(|rec| &mut rec.files) {
+            file.data = Vec::new();
+        }
+        rec
     }
 
     /// The outcome of a write that stopped before it replaced the file

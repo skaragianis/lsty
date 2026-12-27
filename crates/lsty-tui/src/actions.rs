@@ -501,17 +501,20 @@ impl Model {
     /// the lines of its hint, by their places in the list shown, which is
     /// the one the core read.
     pub(crate) fn name_refusal(&mut self) {
-        let (said, hint) = std::mem::take(&mut self.live.refused);
+        let (mut said, hint) = std::mem::take(&mut self.live.refused);
         if said.is_none() && hint.is_none() {
             return;
         }
+        // one that names no task is up as it is to be
+        let bare = |(said, _): &mut (Msg, _)| said.names_mut().is_empty();
+        let bare = hint.is_none() && said.as_mut().is_some_and(bare);
         let count = self.message.count();
         let said = said.map(|(said, c)| (c == count).then_some(said));
         if said.is_some() {
             self.release_sticky();
         }
         let said = said.flatten();
-        if self.message.text().is_none() {
+        if bare || self.message.text().is_none() {
             return;
         }
         let places = self.lines();

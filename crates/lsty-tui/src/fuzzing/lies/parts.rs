@@ -257,6 +257,7 @@ fn counted(count: &mut Count) -> Result<Vec<Part<'_>>, Unchecked> {
             Part::Count(Lie::PastedThird, joined),
         ],
         Count::Yanked(n) => vec![Part::Count(Lie::YankedCount, n)],
+        Count::Dropped => vec![],
         Count::Archived(n, file) => return unchecked((n, file)),
         Count::Blanks(n) | Count::Duplicates(n) | Count::Stale(n) => {
             return unchecked(n);

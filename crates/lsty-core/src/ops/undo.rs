@@ -30,6 +30,12 @@ pub struct UndoRecord {
     pub unwritten: Option<Source>,
 }
 
+/// The operations [`UndoRecord::tags_only`] is true of.
+const TAGS_ONLY: [&str; 17] = [
+    "archive", "dep", "depri", "do", "down", "due", "id", "pri", "reopen",
+    "reorder", "report", "restore", "start", "stop", "undep", "up", "wontdo",
+];
+
 impl UndoRecord {
     /// Notes that the files were read as `snap`, and tells whether that is
     /// the first reading to show the write whole after it stopped: they hold
@@ -42,6 +48,13 @@ impl UndoRecord {
             self.unwritten = None;
         }
         whole
+    }
+
+    /// Whether the operation writes no text but tags, marks and dates of
+    /// lsty's own, and keeps every line it takes: its name says so.
+    #[must_use]
+    pub fn tags_only(&self) -> bool {
+        TAGS_ONLY.contains(&self.action.as_str())
     }
 
     /// The lines that the write, stopped before it replaced the file
@@ -63,6 +76,14 @@ impl UndoRecord {
         sides
             .filter(|(.., stands)| Line::is_blank_text(stands))
             .map(|(source, lost, _)| (source, lost))
+    }
+
+    /// [`Self::own`] by value: the file of each, its line before and after.
+    pub fn into_own(self) -> impl Iterator<Item = (Source, Vec<u8>, Vec<u8>)> {
+        self.files.into_iter().flat_map(|f| {
+            let own = f.changes.into_iter().filter(|c| c.own);
+            own.map(move |c| (f.source, c.before, c.after))
+        })
     }
 
     /// The operation's own changes, each with its file: all that say what it

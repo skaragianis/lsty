@@ -538,6 +538,7 @@ impl Side {
         };
         let now = shown(&self.model);
         press.name_tasks(&now);
+        self.clip.settle(&press, &self.board);
         self.judge(&press, &now, [&before.0, &wrote]);
         #[cfg(test)]
         lies::gate(self, &press, (&now, [&before.0, &wrote]), key);
@@ -547,9 +548,7 @@ impl Side {
                 assert_eq!(kept, before, "dim {name}");
             }
             Some(_) if writes && !self.typing() => {
-                let m = &self.model.message;
-                let alert = m.tone == Tone::Alert && m.text().is_some();
-                assert!(alert || wrote != before.0, "lit {name}");
+                assert!(self.alerts() || wrote != before.0, "lit {name}");
             }
             _ => {}
         }
@@ -593,11 +592,8 @@ impl Side {
         self.steps
             .held(press, (stacks, files), || heads(press, now));
         clip::unrestored_held(&self.clip, press, files);
-        if let Some(step) = self.steps.dropped(press.way(), stacks) {
-            let lost = clip::lost(step, files[1]);
-            let board = (&self.board, files[1]);
-            clip::dropped_held(&self.clip, &lost, board, name);
-        }
+        let step = self.steps.dropped(press.way(), stacks);
+        clip::owed_held(&self.clip, press, step, (&self.board, files[1]));
         archived_as(now, press);
         let [before, wrote] = files;
         let moves = press.moves();
@@ -1133,6 +1129,12 @@ impl Side {
         matches!(self.model.keys_to(), Keys::Field | Keys::Line)
     }
 
+    /// Whether the message up is an alert.
+    fn alerts(&self) -> bool {
+        let m = &self.model.message;
+        m.tone == Tone::Alert && m.text().is_some()
+    }
+
     /// Whether the `:` line has the keys, not a prompt or the search.
     fn on_colon(&self) -> bool {
         let kind = self.model.line.as_ref().map(|l| &l.kind);
@@ -1526,7 +1528,7 @@ fn step(
             FOREIGN[usize::from(bytes.next().unwrap_or(0)) % FOREIGN.len()];
         trail.push(format!("clipboard {text:?}"));
         side.board.set(text);
-        side.clip = Clip::default();
+        side.clip.foreign = true;
     } else if let Some(tag) = tag_of(op) {
         let at = usize::from(bytes.next().unwrap_or(0));
         trail.push(format!("{tag} behind {at}"));

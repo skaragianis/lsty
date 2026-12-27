@@ -397,7 +397,7 @@ impl Model {
         self.live.no_op = None;
         let mut cmds = self.acting(msg.take(), |m| m.dispatch(msg));
         self.show_read();
-        cmds.extend(self.yank_dropped(false));
+        self.hold_dropped(false);
         self.note_candidates();
         cmds.extend(self.refilter.timer(step));
         if input {
@@ -762,7 +762,7 @@ impl Model {
             Action::Delete => return self.delete_tasks(count),
             Action::Yank => return self.yank(count),
             Action::PasteBelow | Action::PasteAbove => {
-                self.paste_tasks(action);
+                return self.paste_tasks(action);
             }
             Action::OpenLink => return self.open_key(count),
             Action::NextLink | Action::PrevLink => self.tab_link(action),

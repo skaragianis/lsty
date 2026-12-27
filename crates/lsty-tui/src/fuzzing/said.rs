@@ -576,6 +576,9 @@ pub(super) enum Kind {
     /// the paste was aimed from; it comes with [`Kind::Unrestored`] on the
     /// id.
     ChangedSince(String, usize),
+    /// `p pastes the lost text, if any`: lines only dropped steps held are
+    /// still to be had.
+    Owes,
     /// What follows a task and no clause above says: an edit, the task's
     /// line as written, which the checks find on the row it names.
     Edited(Vec<u8>),
@@ -685,9 +688,10 @@ impl Kind {
             | Self::Renew(_)
             | Self::InBoth => By::Twins,
             Self::Count(..) => By::Count,
-            Self::Unrestored(_) | Self::Gone(..) | Self::ChangedSince(..) => {
-                By::Clip
-            }
+            Self::Unrestored(_)
+            | Self::Gone(..)
+            | Self::ChangedSince(..)
+            | Self::Owes => By::Clip,
             Self::Echo(_)
             | Self::Edited(_)
             | Self::Series(..)
@@ -780,6 +784,7 @@ impl Kind {
             | Self::Unrestored(_)
             | Self::Gone(..)
             | Self::ChangedSince(..)
+            | Self::Owes
             | Self::Edited(_) => None,
         };
         (self.into(), sub)
@@ -845,6 +850,7 @@ impl Kind {
             })
             | Self::Cycle(_) => Said::Kept,
             Self::Told
+            | Self::Owes
             | Self::Unwritten(_)
             | Self::Over(_)
             | Self::Stale

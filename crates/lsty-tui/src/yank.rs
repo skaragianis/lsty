@@ -5,6 +5,7 @@
 use std::{
     cell::{LazyCell, OnceCell},
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    sync::Arc,
 };
 
 use lsty_core::{
@@ -98,11 +99,288 @@ pub(crate) struct Given {
 /// first of the id a delete took out, so that twins of it hold them once.
 #[derive(Clone, Debug)]
 struct Links {
-    line: usize,
+    line: At,
     /// The ids the links have named: the line's own, those before a paste
     /// put it in as a copy, and those of its copies.
     names: Vec<Vec<u8>>,
     kept: Vec<Kept>,
+}
+
+/// Where in the yank the line of some links stands.
+#[derive(Clone, Debug)]
+enum At {
+    Line(usize),
+    /// A line only steps still owed held, by its text; it is looked for once
+    /// those of so many inputs are settled.
+    Owed(Box<[u8]>, usize),
+}
+
+/// The steps an input dropped, of which the yank has not worked out yet
+/// which of the lines they held are lost.
+#[derive(Clone, Debug)]
+struct Owed {
+    held: Vec<Held>,
+    /// Of the list they were dropped on, the lines that may be one of their
+    /// own or of the yank; `None` while that list is the one shown.
+    near: Option<Vec<Arc<[u8]>>>,
+    /// The input cut the yank: all of its lines stay.
+    cut: bool,
+}
+
+impl Owed {
+    /// The text of each line held.
+    fn texts(&self) -> impl Iterator<Item = &[u8]> {
+        self.held.iter().flat_map(Held::texts)
+    }
+}
+
+/// What a dropped step held.
+#[derive(Clone, Debug)]
+enum Held {
+    /// A write that stopped before it replaced the file, whole: what it left
+    /// in neither file is read out of it when a paste asks.
+    Stopped(UndoRecord, Source),
+    Step(Lines),
+}
+
+/// The lines a step held, each with the line the step wrote in its place, of
+/// which only what differs is kept.
+#[derive(Clone, Debug)]
+struct Lines {
+    all: Vec<Lens>,
+    /// The lines written, the first and the rest, of which the run that
+    /// differs from the one before in its own bytes is kept once.
+    first: Written,
+    rest: Vec<Written>,
+}
+
+#[derive(Clone, Debug)]
+struct Lens {
+    file: Source,
+    had: Vec<u8>,
+    /// Of the line written: the bytes it shares with the start and with the
+    /// end of the one held, and which of those kept has the ones between.
+    start: u32,
+    end: u32,
+    /// `None` for one that has the words of no line held.
+    wrote: Option<u32>,
+}
+
+/// A line written, and how many bytes at its start and end are not its own.
+#[derive(Clone, Debug, Default)]
+struct Written {
+    text: Vec<u8>,
+    start: u32,
+    end: u32,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many lines of dropped steps were looked for in a list, so that a
+    /// test can hold a refused undo to none.
+    pub(crate) static SOUGHT: std::cell::Cell<usize> =
+        const { std::cell::Cell::new(0) };
+}
+
+/// Counts `lines` of dropped steps looked for (`SOUGHT`).
+fn sought(
+    #[cfg_attr(
+        not(test),
+        expect(unused_variables, reason = "counted in tests")
+    )]
+    lines: usize,
+) {
+    #[cfg(test)]
+    SOUGHT.with(|n| n.set(n.get() + lines));
+}
+
+impl Written {
+    fn own(&self) -> &[u8] {
+        &self.text[self.start as usize..self.text.len() - self.end as usize]
+    }
+}
+
+impl Held {
+    /// What the step `rec` held; `None` when it lost no text.
+    fn of(rec: UndoRecord) -> Option<Self> {
+        let text = |had: &[u8]| !trim(had).is_empty();
+        // asked first: to take a step apart costs more than to ask it
+        let any = match rec.unwritten {
+            Some(file) => rec.lost(file).any(|(_, had)| text(had)),
+            None if rec.tags_only() => false,
+            None => rec.own().any(|(_, c)| text(&c.before)),
+        };
+        any.then(|| match rec.unwritten {
+            Some(file) => Self::Stopped(rec, file),
+            None => Self::Step(Lines::of(rec)),
+        })
+    }
+
+    /// The text of each line held.
+    fn texts(&self) -> impl Iterator<Item = &[u8]> {
+        let (stopped, step) = match self {
+            Self::Stopped(rec, file) => (Some(rec.lost(*file)), None),
+            Self::Step(lines) => (None, Some(&lines.all)),
+        };
+        let stopped = stopped.into_iter().flatten().map(|(_, had)| had);
+        let step = step.into_iter().flatten().map(|l| &l.had[..]);
+        stopped.chain(step)
+    }
+
+    /// The lines that only the step holds: those its undo would have put
+    /// back that `here`, the list, lacks, unless a line it itself wrote has
+    /// their words; of a write that stopped and was given up, those the stop
+    /// left in neither file.
+    fn lost(self, here: &HashSet<&[u8]>) -> Vec<(Source, Vec<u8>)> {
+        let gone = |had: &[u8]| !here.contains(had);
+        let lines = match self {
+            Self::Step(lines) => lines,
+            Self::Stopped(rec, file) => {
+                let lost = rec.lost(file).filter(|(_, had)| gone(had));
+                let lost = lost.map(|(file, had)| (file, had.to_vec()));
+                return lost.inspect(|_| sought(1)).collect();
+            }
+        };
+        sought(lines.all.len());
+        // a cut wrote none: the words of its lines are then not read
+        let wrote = LazyCell::new(|| lines.words_wrote());
+        let lost = |l: &Lens| {
+            gone(&l.had)
+                && (wrote.is_empty() || !wrote.contains(&words_of(&l.had)))
+        };
+        let lost: Vec<_> = lines.all.iter().map(lost).collect();
+        drop(wrote);
+        let lines = lines.all.into_iter().zip(lost);
+        lines
+            .filter(|(_, lost)| *lost)
+            .map(|(l, _)| (l.file, l.had))
+            .collect()
+    }
+}
+
+impl Lines {
+    fn of(rec: UndoRecord) -> Self {
+        // a bulk replace of one text, on each line, wrote other words
+        let one = {
+            let mut own = rec.own().map(|(_, c)| c);
+            own.next().and_then(|first| {
+                let had = first_word(&first.before)?;
+                let other = first_word(&first.after)? != had;
+                let one = other && own.all(|c| c.before == first.before);
+                one.then(|| had.to_vec())
+            })
+        };
+        let most = rec.files.iter().map(|f| f.changes.len()).sum();
+        let mut lines = Self {
+            all: Vec::with_capacity(most),
+            first: Written::default(),
+            rest: Vec::new(),
+        };
+        for (file, had, wrote) in rec.into_own() {
+            let other = |had: &Vec<u8>| {
+                first_word(&wrote).is_some_and(|word| word != had)
+            };
+            if one.as_ref().is_some_and(other) {
+                lines.all.push(Lens {
+                    file,
+                    had,
+                    start: 0,
+                    end: 0,
+                    wrote: None,
+                });
+            } else {
+                lines.put(file, had, wrote);
+            }
+        }
+        lines
+    }
+
+    fn put(&mut self, file: Source, had: Vec<u8>, wrote: Vec<u8>) {
+        let len = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        let start = shared(&had, &wrote);
+        let end = shared_end(&had[start..], &wrote[start..]);
+        let new = &wrote[start..wrote.len() - end];
+        let (start, end) = (len(start), len(end));
+        // a bulk edit gives each line the same text
+        let same = new == self.rest.last().unwrap_or(&self.first).own();
+        let wrote = Written {
+            text: wrote,
+            start,
+            end,
+        };
+        if self.all.is_empty() {
+            self.first = wrote;
+        } else if !same {
+            if self.rest.is_empty() {
+                let left = self.all.capacity() - self.all.len();
+                self.rest.reserve_exact(left);
+            }
+            self.rest.push(wrote);
+        }
+        self.all.push(Lens {
+            file,
+            had,
+            start,
+            end,
+            wrote: Some(len(self.rest.len())),
+        });
+    }
+
+    /// The words of each line the step wrote; a blank one has none.
+    fn words_wrote(&self) -> HashSet<Vec<u8>> {
+        let mut raw = Vec::new();
+        let words = self.all.iter().filter_map(|l| {
+            let rest = (l.wrote? as usize).checked_sub(1);
+            let wrote = rest.map_or(&self.first, |at| &self.rest[at]);
+            raw.clear();
+            raw.extend_from_slice(&l.had[..l.start as usize]);
+            raw.extend_from_slice(wrote.own());
+            raw.extend_from_slice(&l.had[l.had.len() - l.end as usize..]);
+            (!trim(&raw).is_empty()).then(|| words_of(&raw))
+        });
+        words.collect()
+    }
+}
+
+/// The word the line `raw` starts with, when that is surely the person's
+/// own: no priority, date or tag. It may be a done mark, which every step
+/// that is asked leaves on.
+fn first_word(raw: &[u8]) -> Option<&[u8]> {
+    let word = raw.split(|b| b" \t".contains(b)).next()?;
+    let own = word.first()?.is_ascii_alphabetic();
+    (own && !word.contains(&b':')).then_some(word)
+}
+
+/// How many bytes `a` and `b` start with alike.
+fn shared(a: &[u8], b: &[u8]) -> usize {
+    if a.first() != b.first() {
+        return 0;
+    }
+    // most edits add to the line, or take that off again
+    if b.starts_with(a) || a.starts_with(b) {
+        return a.len().min(b.len());
+    }
+    let (whole, _) = a.as_chunks::<16>();
+    let whole = whole.iter().zip(b.as_chunks::<16>().0);
+    let whole = 16 * whole.take_while(|(a, b)| a == b).count();
+    let rest = a[whole..].iter().zip(&b[whole..]);
+    whole + rest.take_while(|(a, b)| a == b).count()
+}
+
+/// How many bytes `a` and `b` end with alike.
+fn shared_end(a: &[u8], b: &[u8]) -> usize {
+    if a.last() != b.last() {
+        return 0;
+    }
+    if b.ends_with(a) || a.ends_with(b) {
+        return a.len().min(b.len());
+    }
+    let (_, whole) = a.as_rchunks::<16>();
+    let whole = whole.iter().rev().zip(b.as_rchunks::<16>().1.iter().rev());
+    let whole = 16 * whole.take_while(|(a, b)| a == b).count();
+    let (a, b) = (&a[..a.len() - whole], &b[..b.len() - whole]);
+    let rest = a.iter().rev().zip(b.iter().rev());
+    whole + rest.take_while(|(a, b)| a == b).count()
 }
 
 impl Links {
@@ -127,6 +405,7 @@ impl Links {
                 out: None,
             });
         }
+        self.kept.reserve_exact(kept.len());
         self.kept.append(&mut kept);
     }
 
@@ -473,9 +752,85 @@ pub(crate) struct Yank {
     /// The dependents deletes of the lines unlinked, by the id they waited
     /// for.
     links: HashMap<Vec<u8>, Links>,
+    owed: Vec<Owed>,
 }
 
 impl Yank {
+    /// Keeps what may be asked of the list `old`, no longer shown, when a
+    /// step was dropped on it.
+    pub(crate) fn owes_of(&mut self, old: &Snapshot) {
+        let Some(first) = self.owed.iter().position(|o| o.near.is_none())
+        else {
+            return;
+        };
+        // a step owed before may give the yank lines too
+        let held = self.owed.iter().flat_map(Owed::texts);
+        let yanked = self.lines.iter().map(|l| &l.raw[..]);
+        let texts = held.chain(yanked);
+        let texts: Vec<_> = texts.collect();
+        sought(texts.len());
+        let near = old.near(&texts);
+        for owed in &mut self.owed[first..] {
+            owed.near = Some(near.clone());
+        }
+    }
+
+    /// Works out the lines of the steps owed, in order, each on the list it
+    /// was dropped on; `ours` says whether the clipboard holds the yank.
+    /// Tells whether the yank changed.
+    fn settle(&mut self, mut ours: bool) -> bool {
+        let mut changed = false;
+        let owed = std::mem::take(&mut self.owed);
+        for (at, owed) in owed.into_iter().enumerate() {
+            let grew = self.take_owed(owed, ours);
+            (ours, changed) = (ours || grew, changed || grew);
+            self.found(at + 1);
+        }
+        if changed {
+            let raws: Vec<_> = self.lines.iter().map(|l| &l.raw[..]).collect();
+            self.text = raws.join(&b'\n');
+        }
+        changed
+    }
+
+    /// Takes in the lost lines of the steps one input dropped. Tells whether
+    /// the yank changed: not when it had them all, unless it is not `ours`.
+    fn take_owed(&mut self, owed: Owed, ours: bool) -> bool {
+        let here = owed.near.iter().flatten().map(|raw| &raw[..]);
+        let here: HashSet<&[u8]> = here.collect();
+        let (had, mut any) = (self.lines.len(), false);
+        for held in owed.held {
+            let only = held.lost(&here);
+            any |= !only.is_empty();
+            self.take_in(only);
+        }
+        let grew = any && (self.lines.len() != had || !ours);
+        if grew && !owed.cut {
+            // what was just taken in is known to be gone
+            let new = self.lines.split_off(had);
+            self.keep_lost(&here);
+            self.lines.extend(new);
+        }
+        grew
+    }
+
+    /// Puts the links of the lines owed until the steps of `settled` inputs
+    /// were on their line, or lets go of them when the yank has none.
+    fn found(&mut self, settled: usize) {
+        let lines = &self.lines;
+        self.links.retain(|_, links| {
+            let At::Owed(raw, by) = &links.line else {
+                return true;
+            };
+            if *by != settled {
+                return true;
+            }
+            let at = lines.iter().position(|l| l.raw == *raw);
+            links.line = At::Line(at.unwrap_or_default());
+            at.is_some()
+        });
+    }
+
     /// The yank of the tasks `ids`, in the order given.
     fn of(snap: &Snapshot, ids: &[TaskId]) -> Self {
         let tasks: Vec<&Task> =
@@ -506,13 +861,13 @@ impl Yank {
         Self {
             text: raws.join(&b'\n'),
             lines,
-            links: HashMap::new(),
+            ..Self::default()
         }
     }
 
     /// Takes in `only`, the lines that only a step now dropped still holds
-    /// ([`only_in`]).
-    fn take_in(&mut self, mut only: Vec<(Source, &[u8])>) {
+    /// ([`Held::lost`]).
+    fn take_in(&mut self, only: Vec<(Source, Vec<u8>)>) {
         // the places of the fewer lines, and where each of the yank is there
         let mut texts = Texts::default();
         let yanked = self.lines.iter().map(|l| &l.raw[..]);
@@ -529,7 +884,7 @@ impl Yank {
         for at in places.iter().flatten() {
             has[*at].0 += 1;
         }
-        only.retain(|(_, raw)| {
+        let lacks = only.iter().map(|(_, raw)| {
             let Some(at) = texts.place(raw) else {
                 return true;
             };
@@ -539,15 +894,21 @@ impl Yank {
             *n = n.saturating_sub(1);
             lacks
         });
+        let lacks: Vec<_> = lacks.collect();
         for (line, at) in self.lines.iter_mut().zip(places) {
             line.lost |= at.is_some_and(|at| has[at].1);
         }
-        self.lines
-            .extend(only.into_iter().map(|(file, raw)| YankLine {
-                raw: raw.into(),
-                had: file.pick(1, 0),
-                lost: true,
-            }));
+        let new = lacks.iter().filter(|lacks| **lacks).count();
+        self.lines.reserve(new);
+        self.lines.extend(
+            only.into_iter().zip(lacks).filter(|(_, lacks)| *lacks).map(
+                |((file, raw), _)| YankLine {
+                    raw: raw[..].into(),
+                    had: file.pick(1, 0),
+                    lost: true,
+                },
+            ),
+        );
     }
 
     /// Lets go of the lines that are not lost, or that `here`, the list,
@@ -576,8 +937,11 @@ impl Yank {
             kept
         });
         self.links.retain(|_, links| {
-            let place = places[links.line];
-            links.line = place.unwrap_or_default();
+            let At::Line(line) = &mut links.line else {
+                return true;
+            };
+            let place = places[*line];
+            *line = place.unwrap_or_default();
             place.is_some()
         });
     }
@@ -600,8 +964,9 @@ impl Yank {
             })
             .collect();
         for links in self.links.values() {
-            if let Some(PasteLine::Own { relink, .. }) =
-                lines.get_mut(links.line)
+            if let At::Line(line) = links.line
+                && let Some(PasteLine::Own { relink, .. }) =
+                    lines.get_mut(line)
             {
                 let free = links.kept.iter().filter(|k| k.usable());
                 relink.reserve_exact(free.count());
@@ -642,15 +1007,21 @@ impl Yank {
             .collect();
         let ours = given.iter().filter(|g| g.paste == step.id());
         let given: HashMap<_, _> = ours.map(|g| (&g.id, g)).collect();
-        for (line, yanked) in self.lines.iter().enumerate() {
-            let id = ids.get(&yanked.raw[..]);
+        let ours = (self.lines.iter().enumerate())
+            .map(|(line, yanked)| (Ok(line), &yanked.raw[..]));
+        // a step still owed may give the yank a line this write took out
+        let owed = self.owed.iter().flat_map(Owed::texts);
+        let owed = owed.map(|had| (Err(self.owed.len()), had));
+        for (line, raw) in ours.chain(owed) {
+            let id = ids.get(raw);
             let Some((id, new)) = id.and_then(|id| unlinked.remove_entry(id))
             else {
                 continue;
             };
             let from = given.get(&id).copied();
             let links = self.links.entry(id).or_insert_with_key(|id| Links {
-                line,
+                line: line
+                    .map_or_else(|by| At::Owed(raw.into(), by), At::Line),
                 names: vec![id.clone()],
                 kept: Vec::new(),
             });
@@ -777,40 +1148,6 @@ fn todo_changes(record: &UndoRecord) -> &[Change] {
     todo.map_or(&[], |f| &f.changes)
 }
 
-/// The lines that only `rec` holds: those its undo would have put back that
-/// `here`, the list, lacks, unless a line it itself wrote has their words;
-/// of a write that stopped and was given up, those the stop left in neither
-/// file.
-fn only_in<'a>(
-    rec: &'a UndoRecord,
-    here: &HashSet<&[u8]>,
-) -> Vec<(Source, &'a [u8])> {
-    let has_text = |(_, raw): &(Source, &[u8])| !trim(raw).is_empty();
-    let mut only: Vec<_> = if let Some(file) = rec.unwritten {
-        rec.lost(file).filter(has_text).collect()
-    } else {
-        // a cut wrote none: the words of its lines are then not read
-        let wrote = LazyCell::new(|| words_wrote(rec));
-        let had = rec.own().map(|(file, c)| (file, &c.before[..]));
-        had.filter(has_text)
-            .filter(|(_, raw)| {
-                wrote.is_empty() || !wrote.contains(&words_of(raw))
-            })
-            .collect()
-    };
-    only.retain(|(_, raw)| !here.contains(raw));
-    only
-}
-
-/// The words of each line `rec` itself wrote; a blank one has none.
-fn words_wrote(rec: &UndoRecord) -> HashSet<Vec<u8>> {
-    let wrote = rec.own().map(|(_, c)| &c.after[..]);
-    wrote
-        .filter(|raw| !trim(raw).is_empty())
-        .map(words_of)
-        .collect()
-}
-
 /// The id of the line `raw`, when it has one.
 fn id_of(raw: &[u8]) -> Option<Vec<u8>> {
     Line::parse(raw).tags().id.map(<[u8]>::to_vec)
@@ -901,41 +1238,30 @@ impl Model {
         self.copy_out(text)
     }
 
-    /// Yanks the lines only a step the input dropped still held, with those
-    /// of the last yank that an earlier drop put there and no paste took; or,
-    /// when the input `cut` the last yank, after all of its lines.
-    pub(crate) fn yank_dropped(&mut self, cut: bool) -> Vec<Cmd> {
+    /// Keeps the steps the input dropped, for the lines that only they still
+    /// hold: a paste adds them to those of the last yank that an earlier drop
+    /// put there and no paste took; or, when the input `cut` the last yank,
+    /// to all of its lines.
+    pub(crate) fn hold_dropped(&mut self, cut: bool) {
         let dropped = std::mem::take(&mut self.hist.dropped);
         if dropped.is_empty() {
-            return Vec::new();
+            return;
         }
-        let files = [self.snap.todo(), self.snap.done()];
-        let here: HashSet<&[u8]> =
-            files.iter().flat_map(|f| &f.lines).map(Line::raw).collect();
-        let only = dropped.iter().map(|step| only_in(&step.rec, &here));
-        let mut only = only.filter(|lines| !lines.is_empty()).peekable();
-        if only.peek().is_none() {
-            return Vec::new();
+        let held = dropped.into_iter().filter_map(|step| Held::of(step.rec));
+        let held: Vec<_> = held.collect();
+        if !held.is_empty() {
+            let owed = &mut self.clip.get_or_insert_default().owed;
+            owed.reserve_exact(1);
+            owed.push(Owed {
+                held,
+                near: None,
+                cut,
+            });
         }
-        let yank = self.clip.get_or_insert_default();
-        let had = yank.lines.len();
-        only.for_each(|lines| yank.take_in(lines));
-        let same = yank.lines.len() == had;
-        if same && self.paste_source().is_some_and(|p| p.used) {
-            return Vec::new();
+        // the text of an earlier step is still to be had
+        if self.clip.as_ref().is_some_and(|y| !y.owed.is_empty()) {
+            self.message.push(Count::Dropped);
         }
-        let yank = self.clip.get_or_insert_default();
-        if !cut {
-            // what was just taken in is known to be gone
-            let new = yank.lines.split_off(had);
-            yank.keep_lost(&here);
-            yank.lines.extend(new);
-        }
-        let raws: Vec<_> = yank.lines.iter().map(|l| &l.raw[..]).collect();
-        let (text, n) = (raws.join(&b'\n'), raws.len());
-        yank.text.clone_from(&text);
-        self.note(Count::Yanked(n));
-        self.copy_out(text)
     }
 
     /// Puts `text` on the clipboard: the terminal is asked to, and the
@@ -962,12 +1288,8 @@ impl Model {
             // What the copy says comes after why a delete stopped, and its
             // hint.
             self.show_read();
-            let cmds = self.yank_dropped(true);
-            return if cmds.is_empty() {
-                self.copy_out(text)
-            } else {
-                cmds
-            };
+            self.hold_dropped(true);
+            return self.copy_out(text);
         }
         self.clip = was;
         Vec::new()
@@ -1021,8 +1343,35 @@ impl Model {
 
     /// `paste_below` and `paste_above`: puts the clipboard's lines next
     /// to the task under the cursor, in one write.
-    pub(crate) fn paste_tasks(&mut self, action: Action) {
-        let Some(source) = self.paste_source() else {
+    pub(crate) fn paste_tasks(&mut self, action: Action) -> Vec<Cmd> {
+        let read = self.deps.clipboard.read().ok();
+        let settled = self.settle_yank(read.as_deref());
+        self.put_in(action, read, settled);
+        if !settled {
+            return Vec::new();
+        }
+        let text = self.clip.as_ref().map(|y| y.text.clone());
+        text.map_or_else(Vec::new, |text| self.copy_out(text))
+    }
+
+    /// Works out the lines of the steps the last yank owes; `read` is what
+    /// the clipboard holds. Tells whether the yank changed.
+    fn settle_yank(&mut self, read: Option<&[u8]>) -> bool {
+        let Some(yank) = self.clip.as_mut().filter(|y| !y.owed.is_empty())
+        else {
+            return false;
+        };
+        let ours = read.is_none_or(|text| text == yank.text);
+        yank.owes_of(&self.snap);
+        let changed = yank.settle(ours);
+        if yank.lines.is_empty() {
+            self.clip = None;
+        }
+        changed
+    }
+
+    fn put_in(&mut self, action: Action, read: Option<Vec<u8>>, own: bool) {
+        let Some(source) = self.paste_source(read, own) else {
             let none = errs::Refusal::NothingToPaste.into();
             return self.warn(Clause::Fail(none));
         };
@@ -1066,10 +1415,14 @@ impl Model {
         }
     }
 
-    /// What is pasted: the lines of the last yank, or the foreign text
-    /// of the clipboard. `None` when there is nothing to paste.
-    fn paste_source(&self) -> Option<Pasting> {
-        let read = self.deps.clipboard.read().ok();
+    /// What is pasted: the lines of the last yank, whatever the clipboard
+    /// holds when it is its `own` anew, or the foreign text of the
+    /// clipboard. `None` when there is nothing to paste.
+    fn paste_source(
+        &self,
+        read: Option<Vec<u8>>,
+        own: bool,
+    ) -> Option<Pasting> {
         let yanked = |fell| {
             self.clip.as_ref().map(|y| Pasting {
                 lines: y.to_paste(),
@@ -1077,6 +1430,9 @@ impl Model {
                 fell,
             })
         };
+        if own {
+            return yanked(false);
+        }
         let Some(text) = read else {
             return yanked(true);
         };

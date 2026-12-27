@@ -2,7 +2,7 @@ use std::{
     collections::HashSet,
     ops::Range,
     sync::{
-        OnceLock,
+        Arc, OnceLock,
         atomic::{AtomicU32, Ordering},
     },
     time::Duration,
@@ -474,6 +474,28 @@ impl Snapshot {
         &self.tasks
     }
 
+    /// The lines of both files that may be one of `texts`: all that are, and
+    /// few others. To look for each in a set costs a hash of all its text.
+    #[must_use]
+    pub fn near(&self, texts: &[&[u8]]) -> Vec<Arc<[u8]>> {
+        let bits = (texts.len() * 32).next_power_of_two().max(64);
+        let mut seen = vec![0_u64; bits / 64];
+        let place = |raw: &[u8]| {
+            let at = index(sketch(raw)) & (bits - 1);
+            (at / 64, 1_u64 << (at % 64))
+        };
+        for (at, bit) in texts.iter().map(|raw| place(raw)) {
+            seen[at] |= bit;
+        }
+        let lines =
+            [&self.todo, &self.done].into_iter().flat_map(|f| &f.lines);
+        let lines = lines.filter(|line| {
+            let (at, bit) = place(line.raw());
+            seen[at] & bit != 0
+        });
+        lines.map(Line::shared).collect()
+    }
+
     /// Takes the snapshot apart, so a rebuild can reuse the files.
     pub fn into_files(self) -> (Found, File, File) {
         (self.found, self.todo, self.done)
@@ -623,4 +645,20 @@ impl Snapshot {
     pub(super) fn id_for(&self, index: usize) -> TaskId {
         TaskId::new(index, self.serial)
     }
+}
+
+/// A number the same for the same text, by its length and the bytes at its
+/// start, middle and end: it tells most lines apart, and no answer goes by
+/// it alone.
+fn sketch(raw: &[u8]) -> u32 {
+    let n = raw.len();
+    let at = |i: usize| {
+        let eight = raw.get(i..).and_then(|r| r.first_chunk::<8>());
+        eight.map_or(0, |b| u64::from_le_bytes(*b))
+    };
+    let mid = at(n / 2).rotate_left(21);
+    let end = at(n.saturating_sub(8)).rotate_left(42);
+    let sum =
+        (n as u64 ^ at(0) ^ mid ^ end).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    (sum >> 32) as u32
 }
