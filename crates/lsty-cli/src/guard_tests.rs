@@ -1183,34 +1183,48 @@ fn holds(case: &Case) -> usize {
     runs_as_printed(&fake, &ran, &args)
 }
 
-/// The parts of the sweep, each short enough for the limit of a test.
-const PARTS: usize = 4;
-
-/// Runs each case of the sweep that is `part` of [`PARTS`].
+/// Runs each case of the sweep that is `part` of `PARTS`.
 fn sweep_part(part: usize) {
-    let cases: Vec<_> =
-        sweep().into_iter().skip(part).step_by(PARTS).collect();
+    let cases: Vec<_> = sweep()
+        .into_iter()
+        .skip(part)
+        .step_by(PARTS.len())
+        .collect();
     let printed: usize = cases.iter().map(holds).sum();
     let combinations = cases.len();
     eprintln!("{combinations} combinations, {printed} printed calls run");
 }
 
-#[test]
-fn every_printed_call_runs_0() {
-    sweep_part(0);
+/// The parts of the sweep, each short enough for the limit of a test, and
+/// the test of each.
+macro_rules! parts {
+    ($($name:ident)*) => {
+        const PARTS: &[&str] = &[$(stringify!($name)),*];
+        $(
+            #[test]
+            fn $name() {
+                let name = stringify!($name);
+                sweep_part(PARTS.iter().position(|p| *p == name).unwrap());
+            }
+        )*
+    };
 }
 
-#[test]
-fn every_printed_call_runs_1() {
-    sweep_part(1);
-}
-
-#[test]
-fn every_printed_call_runs_2() {
-    sweep_part(2);
-}
-
-#[test]
-fn every_printed_call_runs_3() {
-    sweep_part(PARTS - 1);
+parts! {
+    every_printed_call_runs_0
+    every_printed_call_runs_1
+    every_printed_call_runs_2
+    every_printed_call_runs_3
+    every_printed_call_runs_4
+    every_printed_call_runs_5
+    every_printed_call_runs_6
+    every_printed_call_runs_7
+    every_printed_call_runs_8
+    every_printed_call_runs_9
+    every_printed_call_runs_10
+    every_printed_call_runs_11
+    every_printed_call_runs_12
+    every_printed_call_runs_13
+    every_printed_call_runs_14
+    every_printed_call_runs_15
 }
