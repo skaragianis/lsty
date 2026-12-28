@@ -283,15 +283,25 @@ pub(crate) fn press(model: &mut Model, text: &str) -> Vec<Cmd> {
 /// commands of the last one, as they are. A notation that does not parse
 /// panics.
 pub(crate) fn keys(model: &mut Model, notation: &str) -> Vec<Cmd> {
+    let mut last = Vec::new();
+    each_key(model, notation, |cmds| last = cmds);
+    last
+}
+
+/// Sends the keys of `notation` as [`keys()`] does, and hands `took` the
+/// commands of each.
+pub(crate) fn each_key(
+    model: &mut Model,
+    notation: &str,
+    mut took: impl FnMut(Vec<Cmd>),
+) {
     let strokes = Some(notation)
         .filter(|n| !n.is_empty())
         .map_or(Ok(Vec::new()), |n| parse_keys(n, None))
         .unwrap_or_else(|e| panic!("{notation}: {e:?}"));
-    let mut cmds = Vec::new();
     for stroke in strokes {
-        cmds = model.update(Msg::Key(stroke));
+        took(model.update(Msg::Key(stroke)));
     }
-    cmds
 }
 
 /// The keys of the step the message `said` ends with, typed as printed: what

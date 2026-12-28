@@ -7,11 +7,15 @@ use crate::{
     model::Model,
     msg::Cmd,
     test_util::{
-        Board, alone, deps, held_lock, keys, press, reload, started, todo_of,
-        workdir,
+        Board, alone, deps, each_key, held_lock, keys, press, reload, started,
+        todo_of, workdir,
     },
     yank::Given,
 };
+
+mod refused;
+
+use refused::REFUSED_EDITS;
 
 fn model_with(dir: &Path, board: &Board) -> Model {
     model_of(dir, board, alone())
@@ -189,7 +193,7 @@ fn an_unreadable_clipboard_pastes_the_last_yank() {
 fn a_dep_named_twice_among_many_is_lost_once() {
     let many = "B dep:b dep:c dep:d dep:e dep:f dep:g dep:h dep:i dep:a dep:a";
     assert_eq!(
-        crate::yank::lost_deps(many.as_bytes(), b"B dep:b"),
+        crate::yank::lost_deps(many.as_bytes(), b"B dep:b", |_| true),
         [b"c", b"d", b"e", b"f", b"g", b"h", b"i", b"a"].map(|d| d.to_vec())
     );
 }
@@ -678,11 +682,9 @@ const BLANKED_EDITS: &[Keyed] = &[
     ),
 ];
 
-/// Types `text`, with the clipboard written at each yank.
+/// Types `text`, with the clipboard written as each key asks.
 fn type_keys(model: &mut Model, board: &Board, text: &str) {
-    for text in text.split_inclusive("yy") {
-        board.take(&keys(model, text));
-    }
+    each_key(model, text, |cmds| board.take(&cmds));
 }
 
 /// The list, the keys of the cut, and rows as in [`BLANKED_EDITS`], whose
@@ -827,6 +829,19 @@ const COUNTED_EDITS: &[Counted] = &[
         "2026-09-29 A id:a\nB dep:a\nC dep:a\nE\n",
         "dd",
         &[
+            // a copy whose redo is refused, its dependent given by hand the
+            // link of the copy before it
+            (
+                "Go2026-09-29 A id:a<CR><Esc>GpuGpu",
+                "<C-r>GoX id:t001<CR><Esc>ggjA dep:t001<CR>Gp",
+                (
+                    &[("\nBq\nC\nE\n2026-09-29 A id:a\n", None)],
+                    "\nBq\nC dep:t001\nE\n2026-09-29 A id:a\n\
+                     2026-09-29 X id:t001\n2026-09-29 A id:t002\n",
+                    "moved 1 task; a dependent of t002 changed since; \
+                     dep:t002 not restored",
+                ),
+            ),
             (
                 "",
                 "GoA id:a<CR><Esc>:append 1 dep:a<CR>:del 4<CR>\
@@ -968,6 +983,260 @@ const COUNTED_EDITS: &[Counted] = &[
             ),
         )],
     ),
+    // a yanked line that changed before the delete is still the task its
+    // dependents wait for, and a link the person took off since stays off
+    (
+        "A id:a\nB id:b\nH dep:a dep:b\nI dep:a dep:b\nD\n",
+        "gg2yy",
+        &[
+            (
+                "",
+                ":append 1 +z<CR>:del 1,2<CR>Gp",
+                (
+                    &[],
+                    "\n\nH dep:a dep:b\nI dep:a dep:b\nD\nA id:a\nB id:b\n",
+                    "moved 2 tasks; relinked 1, 2",
+                ),
+            ),
+            (
+                "",
+                ":append 2 +z<CR>:del 1,2<CR>Gp",
+                (
+                    &[],
+                    "\n\nH dep:a dep:b\nI dep:a dep:b\nD\nA id:a\nB id:b\n",
+                    "moved 2 tasks; relinked 1, 2",
+                ),
+            ),
+            (
+                "",
+                ":append 1 +z<CR>:del 1,2<CR>GoA id:a<CR><Esc>\
+                 gggtdep:a<CR>gTdep:a<CR>Gp",
+                (
+                    &[],
+                    "\n\nH dep:b\nI dep:t001 dep:b\nD\n2026-09-29 A id:a\n\
+                     2026-09-29 A id:t001\nB id:b\n",
+                    "pasted 2 tasks (1 task moved); relinked 1, 2",
+                ),
+            ),
+        ],
+    ),
+    (
+        "A id:a\nH dep:a\nD\n",
+        "ggyy",
+        &[(
+            "",
+            ":append 1 +z<CR>:del 1<CR>Gp",
+            (&[], "\nH dep:a\nD\nA id:a\n", "moved 1 task; relinked 1"),
+        )],
+    ),
+    // an id after a tab
+    (
+        "A\tid:a\nH dep:a\nD\n",
+        "dd",
+        &[(
+            "",
+            "Gp",
+            (&[], "\nH dep:a\nD\nA\tid:a\n", "moved 1 task; relinked 1"),
+        )],
+    ),
+    // an older cut is followed too when it changed a line that waited on
+    // what the refused one cut
+    (
+        "A id:a\nC id:c dep:a\nH dep:a dep:c\nD\n",
+        "ggdd",
+        &[(
+            "ggdd",
+            "uuGp",
+            (
+                &[("\n\nH dep:c\nD\n", None)],
+                "\n\nH dep:c\nD\nC id:c\nA id:a\n",
+                "moved 2 tasks; a dependent of c changed since; \
+                 dep:c not restored; 2 dependents of a changed since; \
+                 dep:a not restored",
+            ),
+        )],
+    ),
+    // a link typed back and taken off again is the person's, wherever it
+    // stands among others
+    (
+        "2026-09-29 A id:a\nB dep:a\nC id:c\nD id:d\n",
+        "dd",
+        &[(
+            "",
+            "Go2026-09-29 A id:a<CR><Esc>ggA dep:d dep:c dep:a<CR>\
+             A<BS><BS><BS><BS><BS><BS><CR>Gp",
+            (
+                &[],
+                "\nB dep:d dep:c\nC id:c\nD id:d\n2026-09-29 A id:a\n\
+                 2026-09-29 A id:t001\n",
+                "pasted 1 task",
+            ),
+        )],
+    ),
+    // two lines of one id: the first is the one that moves
+    (
+        "A id:a\nB id:a\nH dep:a\nD\n",
+        "gg2yy",
+        &[(
+            "",
+            ":append 1 +z<CR>:del 1,2<CR>Gp",
+            (
+                &[],
+                "\n\nH dep:a\nD\nA id:a\n2026-09-29 B id:t001\n",
+                "pasted 2 tasks (1 task moved); relinked 1",
+            ),
+        )],
+    ),
+    // a refused undo yanks its lines with their dependents, where another
+    // program left those, whatever was yanked before
+    (
+        "A id:a\nB id:b\nH dep:a dep:b\nI dep:a dep:b\nD\n",
+        "",
+        &[
+            (
+                "ggyy:del 1,2<CR>",
+                "uGp",
+                (
+                    &[("\n\nHq\nI\nD\n", None)],
+                    "\n\nHq\nI dep:a dep:b\nD\nA id:a\nB id:b\n",
+                    "moved 2 tasks; relinked 2; a dependent of a changed since; \
+                     dep:a not restored; \
+                     a dependent of b changed since; dep:b not restored",
+                ),
+            ),
+            (
+                ":del 1,2<CR>",
+                "uGp",
+                (
+                    &[("\nHq\nI\nD\n", None)],
+                    "\nHq\nI dep:a dep:b\nD\nA id:a\nB id:b\n",
+                    "moved 2 tasks; relinked 2; a dependent of a changed since; \
+                     dep:a not restored; \
+                     a dependent of b changed since; dep:b not restored",
+                ),
+            ),
+            (
+                ":del 1,2<CR>Gyy",
+                "uGp",
+                (
+                    &[("\nN\n\nHq\nI\nD\n", None)],
+                    "\nN\n\nHq\nI dep:a dep:b\nD\nA id:a\nB id:b\n",
+                    "moved 2 tasks; relinked 3; a dependent of a changed since; \
+                     dep:a not restored; \
+                     a dependent of b changed since; dep:b not restored",
+                ),
+            ),
+            // also the redo of the paste that put them back
+            (
+                "gg2ddGpuGyy",
+                "<C-r>ggP",
+                (
+                    &[("\n\nHq\nI\nD\n", None)],
+                    "\n\nA id:a\nB id:b\nHq\nI dep:a dep:b\nD\n",
+                    "moved 2 tasks; relinked 4; a dependent of a changed since; \
+                     dep:a not restored; \
+                     a dependent of b changed since; dep:b not restored",
+                ),
+            ),
+        ],
+    ),
+    // one that reads as the cut left it has not changed, whatever stood there
+    // between and whatever link to another id came off
+    (
+        "A id:a\nH dep:a\nI dep:a\nD dep:b\n",
+        "",
+        &[(
+            ":del 1<CR>",
+            "uGp",
+            (
+                &[("\nHq\nI\nD\n", None), ("\nH\nIq\nD\n", None)],
+                "\nH dep:a\nIq\nD\nA id:a\n",
+                "moved 1 task; relinked 1; a dependent of a changed since; \
+                 dep:a not restored",
+            ),
+        )],
+    ),
+    // each of two cuts is followed, not only the first
+    (
+        "A id:a\nB id:b\nH dep:a dep:b\nI dep:a dep:b\nD\n",
+        ":del 1<CR>:del 1<CR>",
+        &[(
+            "",
+            "uGp",
+            (
+                &[
+                    ("\n\nH dep:a dep:b\nI dep:a dep:b\nD\n", None),
+                    ("\n\nHq\nI\nD\n", None),
+                    ("\n\nH\nIq\nD\n", None),
+                ],
+                "\n\nH\nIq\nD\nB id:b\n",
+                "moved 1 task; 2 dependents of b changed since; \
+                 dep:b not restored",
+            ),
+        )],
+    ),
+    // also past a step that wrote the done file alone
+    (
+        "A id:a\nH dep:a\nI dep:a\nD\n",
+        ":del 1<CR>",
+        &[(
+            "\n:do done:1<CR>",
+            "uuGp",
+            (
+                &[
+                    ("\nH\nI\nD\n", Some("Old\n")),
+                    ("\nH\nI dep:a\nD\n", None),
+                    ("\nH\nIq\nD\n", None),
+                ],
+                "\nH dep:a\nIq\nD\nA id:a\n",
+                "moved 1 task; relinked 1; a dependent of a changed since; \
+                 dep:a not restored",
+            ),
+        )],
+    ),
+    // but not those that would close the loop it was refused for
+    (
+        "A id:a dep:b\nB id:b\nH id:h dep:a\nD\n",
+        "",
+        &[(
+            ":del 1<CR>",
+            "uGp",
+            (
+                &[("\nB id:b dep:h\nH id:h\nD\n", None)],
+                "\nB id:b dep:h\nH id:h\nD\nA id:a dep:b\n",
+                "moved 1 task",
+            ),
+        )],
+    ),
+    // nor a link taken off by a step that left its task there
+    (
+        "A +x id:a\nH +x dep:a\nI dep:a\nD\n",
+        "ggyy",
+        &[(
+            ":untag 1,2,3 dep:a +x<CR>",
+            "uGp",
+            (
+                &[("A id:a\nHq\nI\nD\n", None)],
+                "A id:a\nHq\nI\nD\n2026-09-29 A +x id:t001\nH +x dep:a\n",
+                "pasted 2 tasks (1 task moved)",
+            ),
+        )],
+    ),
+    // one id cut by two steps, each with its own dependents
+    (
+        "A id:a\nH dep:a\nJ\nD\n",
+        "",
+        &[(
+            ":del 1<CR>GoB id:a<CR><Esc>:tag 2 dep:a<CR>:del 4<CR>",
+            "uuuuGp",
+            (
+                &[("\nHq\nJq\nD\n\n", None)],
+                "\nHq\nJq\nD\n\n2026-09-29 B id:a\n2026-09-29 A id:t001\n",
+                "pasted 2 tasks (1 task moved); 2 dependents of a changed since; \
+                 dep:a not restored",
+            ),
+        )],
+    ),
     // one dependent of two ids, each cut again without the other
     (
         "2026-09-29 P id:p\n2026-09-29 A id:a\nB dep:a dep:p\nE\n",
@@ -984,42 +1253,250 @@ const COUNTED_EDITS: &[Counted] = &[
             ),
         )],
     ),
-    // two lines of one id go in as copies, and the links go to the last:
-    // with all undone, a paste gives none of them back again
+];
+
+const THREE: &str = "A id:a\nH dep:a\nI dep:a\nJ dep:a\nD\n";
+
+/// Lists, keys that leave the line to cut out of the last yank and keys that
+/// have it there, and what follows, to the same end: a link that the cut
+/// took off came back and was taken off again.
+type Back = (&'static str, [&'static str; 2], Keyed);
+
+const BACK_EDITS: &[Back] = &[
+    // by another program
     (
-        "A id:a\nB id:a\nH dep:a\nZ\n",
-        "Vjy",
-        &[
+        THREE,
+        ["", "ggyy"],
+        (
+            ":del 1<CR>",
+            "uGp",
             (
-                "",
-                ":del 2<CR>:del 1<CR>GoX id:a<CR><Esc>GpGkyyuuuGp",
-                (
-                    &[],
-                    "A id:a\n\nH dep:a\nZ\n2026-09-29 B id:t002\n",
-                    "moved 1 task",
-                ),
+                &[
+                    ("\nH dep:a\nI\nJ\nD\nA id:a\n", None),
+                    ("\nH\nIq\nJ\nD\n", None),
+                ],
+                "\nH\nIq\nJ dep:a\nD\nA id:a\n",
+                "moved 1 task; relinked 3; 2 dependents of a changed since; \
+                 dep:a not restored",
             ),
+        ),
+    ),
+    // the same, and the step that is refused is a redo
+    (
+        THREE,
+        ["ggddGpuGyy", "ggddGpu"],
+        (
+            "",
+            "<C-r>Gp",
             (
-                "",
-                ":del 2<CR>:del 1<CR>GoX id:a<CR><Esc>GpGkyyuuu\
-                 :untag 2 dep:a<CR>Gp",
-                (
-                    &[],
-                    "A id:a\n\nH\nZ\n2026-09-29 B id:t002\n",
-                    "moved 1 task",
-                ),
+                &[("\nH dep:a\nI\nJ\nD\n", None), ("\nH\nIq\nJ\nD\n", None)],
+                "\nH\nIq\nJ dep:a\nD\nA id:a\n",
+                "moved 1 task; relinked 3; 2 dependents of a changed since; \
+                 dep:a not restored",
             ),
-            // the first moves, and the links go to it, not to the copy
+        ),
+    ),
+    // by steps that are undone: the cut has it again
+    (
+        THREE,
+        ["", "ggyy"],
+        (
+            ":del 1<CR>GoA id:a<CR><Esc>:tag 1 dep:a<CR>\
+             :untag 1 dep:a<CR>:del 5<CR>",
+            "uuuuuGp",
             (
-                "",
-                ":del 1<CR>:del 1<CR>Gp",
-                (
-                    &[],
-                    "\n\nH dep:a\nZ\nA id:a\n2026-09-29 B id:t001\n",
-                    "pasted 2 tasks (1 task moved); relinked 1",
-                ),
+                &[("\nH\nIq\nJ\nD\n\n", None)],
+                "\nH dep:a\nIq\nJ dep:a\nD\nA id:a\n",
+                "moved 1 task; relinked 1, 3; a dependent of a changed \
+                 since; dep:a not restored",
             ),
+        ),
+    ),
+    // by steps that stand, their undo refused
+    (
+        THREE,
+        ["", "ggyy"],
+        (
+            ":del 1<CR>GoA id:a<CR><Esc>:tag 1,4 dep:a<CR>\
+             :untag 1,4 dep:a<CR>:del 5<CR>",
+            "uuuuuGp",
+            (
+                &[("\nH\nIq\nJ\nDq\n\n", None)],
+                "\nH\nIq\nJ dep:a\nDq\nA id:a\n",
+                "moved 1 task; relinked 3; a dependent of a changed since; \
+                 dep:a not restored",
+            ),
+        ),
+    ),
+    // by undos whose redo is refused
+    (
+        "A id:a\nD\nE\nF\n",
+        [
+            ":tag 2,3 dep:a<CR>ggddGpuuuGyy",
+            ":tag 2,3 dep:a<CR>ggddGpuuu",
         ],
+        (
+            "",
+            "<C-r><C-r><C-r>Gp",
+            (
+                &[("\nD\nEq\nF\n", None)],
+                "\nD\nEq\nF\nA id:a\n",
+                "moved 1 task",
+            ),
+        ),
+    ),
+    // off by an edit that the undo of a step on a dependent reads
+    (
+        THREE,
+        ["", "ggyy"],
+        (
+            ":del 1<CR>\n:append 1 z<CR>",
+            "uuGp",
+            (
+                &[
+                    ("\nH\nIq\nJ\nD dep:a\n", None),
+                    ("\nH z\nIq\nJ\nDq\n", None),
+                ],
+                "\nH dep:a\nIq\nJ dep:a\nDq\nA id:a\n",
+                "moved 1 task; relinked 1, 3; a dependent of a changed \
+                 since; dep:a not restored",
+            ),
+        ),
+    ),
+    // back by a step that stands, off by another program
+    (
+        THREE,
+        ["", "ggyy"],
+        (
+            ":del 1<CR>GoA id:a<CR><Esc>:tag 1,4 dep:a<CR>",
+            "uuuGp",
+            (
+                &[("\nH\nIq\nJ\nDq\n\n", None)],
+                "\nH\nIq\nJ dep:a\nDq\n\nA id:a\n",
+                "moved 1 task; relinked 3; a dependent of a changed since; \
+                 dep:a not restored",
+            ),
+        ),
+    ),
+    // back by another program, off by a step that stands
+    (
+        THREE,
+        ["", "ggyy"],
+        (
+            ":del 1<CR>\n:untag 1,4 dep:a<CR>",
+            "uuGp",
+            (
+                &[
+                    ("\nH dep:a\nI\nJ\nD dep:a\nA id:a\n", None),
+                    ("\nH\nIq\nJ\nDq\n", None),
+                ],
+                "\nH\nIq\nJ dep:a\nDq\nA id:a\n",
+                "moved 1 task; relinked 3; 2 dependents of a changed since; \
+                 dep:a not restored",
+            ),
+        ),
+    ),
+    // by steps that stand, after another program did it to another
+    (
+        THREE,
+        ["", "ggyy"],
+        (
+            ":del 1<CR>\n\nGoA id:a<CR><Esc>:tag 3,4 dep:a<CR>\
+             :untag 3,4 dep:a<CR>:del 5<CR>",
+            "uuuuuGp",
+            (
+                &[
+                    ("\nH dep:a\nI\nJ\nD\nA id:a\n", None),
+                    ("\nH\nI\nJ\nD\n", None),
+                    ("\nH\nIq\nJ\nDq\n\n", None),
+                ],
+                "\nH\nIq\nJ\nDq\nA id:a\n",
+                "moved 1 task; 2 dependents of a changed since; \
+                 dep:a not restored",
+            ),
+        ),
+    ),
+    // by steps that stand, below a line that one put in
+    (
+        THREE,
+        ["", "ggyy"],
+        (
+            ":del 1<CR>ggOZ<CR><Esc>GoA id:a<CR><Esc>:tag 2,5 dep:a<CR>\
+             :untag 2,5 dep:a<CR>:del 6<CR>",
+            "uuuuuuGp",
+            (
+                &[("\nZ\nH\nIq\nJ\nDq\n\n", None)],
+                "\nZ\nH\nIq\nJ dep:a\nDq\nA id:a\n",
+                "moved 1 task; relinked 4; a dependent of a changed since; \
+                 dep:a not restored",
+            ),
+        ),
+    ),
+    // back and cut again by steps that stand
+    (
+        THREE,
+        ["", "ggyy"],
+        (
+            ":del 1<CR>GoA id:a<CR><Esc>:tag 1,4 dep:a<CR>:del 5<CR>",
+            "uuuuGp",
+            (
+                &[("\nH\nIq\nJ\nDq\n\n", None)],
+                "\nH dep:a\nIq\nJ dep:a\nDq\n\n2026-09-29 A id:a\n\
+                 2026-09-29 A id:t001\n",
+                "pasted 2 tasks (1 task moved); relinked 1, 3; \
+                 2 dependents of a changed since; dep:a not restored",
+            ),
+        ),
+    ),
+    // by steps after the one that cut it was dropped
+    (
+        THREE,
+        ["", "ggyy"],
+        (
+            ":del 1<CR>",
+            "uGoA id:a<CR><Esc>:tag 1 dep:a<CR>:untag 1 dep:a<CR>:del 5<CR>Gp",
+            (
+                &[("\nH\nIq\nJ\nD\n", None)],
+                "\nH\nIq\nJ dep:a\nD\n\nA id:a\n",
+                "moved 1 task; relinked 3; a dependent of a changed since; \
+                 dep:a not restored",
+            ),
+        ),
+    ),
+    // of two lines with the id, the first has the dependents: the second
+    // is another program's again
+    (
+        "A id:a\nB id:a\nC id:c\nH dep:a\nJ dep:a\nK dep:c\n",
+        ["", "ggVjy"],
+        (
+            ":del 3<CR>:del 1,2<CR>\nu",
+            "uGp",
+            (
+                &[
+                    ("\n\n\nHq\nJ\nK\n", None),
+                    ("\nB id:a\n\nHq\nJ\nKq\n", None),
+                ],
+                "\nB id:a\n\nHq\nJ dep:t001\nKq\n2026-09-29 A id:t001\nC id:c\n",
+                "pasted 2 tasks (1 task moved); relinked 3; \
+                 a dependent of a changed since; dep:a not restored; \
+                 a dependent of c changed since; dep:c not restored",
+            ),
+        ),
+    ),
+    // the lines cut in another order than they were yanked
+    (
+        "A id:a\nB\nC\nH dep:a\nI dep:a\nD\n",
+        ["ggVjjyggjKGkkK", "ggVjjyggjKGkkK"],
+        (
+            ":del 1,2,3<CR>",
+            "uGp",
+            (
+                &[("\n\n\nHq\nI\nD\n", None)],
+                "\n\n\nHq\nI dep:a\nD\nA id:a\nB\nC\n",
+                "moved 3 tasks; relinked 2; a dependent of a changed since; \
+                 dep:a not restored",
+            ),
+        ),
     ),
 ];
 
@@ -1046,27 +1523,36 @@ fn a_kept_dependent_through_an_outside_change() {
     let blanked = BLANKED_EDITS.iter().map(|&(b, a, (writes, want, said))| {
         one(b, format!("{a}Gp"), (writes, want, said.to_owned()))
     });
-    let counted = COUNTED_EDITS.iter().flat_map(|&(list, cut, rows)| {
+    let counted = COUNTED_EDITS.iter().chain(REFUSED_EDITS);
+    let counted = counted.flat_map(|&(list, cut, rows)| {
         rows.iter().map(move |&(b, a, (writes, want, said))| {
             let edit = (writes, want, said.to_owned());
             ((list, cut), (b, a.to_owned(), edit))
         })
     });
+    let back = BACK_EDITS.iter().flat_map(|&(list, yanks, (b, a, edit))| {
+        let (writes, want, said) = edit;
+        yanks.map(|yank| {
+            let edit = (writes, want, said.to_owned());
+            ((list, yank), (b, a.to_owned(), edit))
+        })
+    });
     let runs = rows
         .chain(blanked)
         .chain(counted)
+        .chain(back)
         .flat_map(|row| [(row.clone(), true), (row, false)]);
     for (((list, cut), (before, after, edit)), read) in runs {
         let (writes, want, said) = edit;
         let name =
-            format!("{list:?} {before} {writes:?} {after}, read {read}");
+            format!("{list:?} {cut} {before} {writes:?} {after}, read {read}");
         let dir = workdir(list);
         let done = dir.path().join("done.txt");
         fs::write(&done, "x 2026-09-01 Old\n")
             .unwrap_or_else(|e| panic!("{e}"));
         let board = Board::default();
         let mut model = model_with_archive(dir.path(), &board);
-        board.take(&keys(&mut model, cut));
+        type_keys(&mut model, &board, cut);
         let mut before = before.split('\n');
         for (n, (todo, done_now)) in writes.iter().enumerate() {
             type_keys(&mut model, &board, before.next().unwrap_or_default());
@@ -1163,19 +1649,47 @@ fn a_write_is_walked_once_for_all_kept_dependents() {
 // A refused delete reads with the last yank in its place, which follows it.
 #[test]
 fn a_refused_delete_leaves_the_kept_dependents_to_follow_their_lines() {
-    let dir = workdir("A id:a\nB dep:a\nC\n");
-    fs::write(dir.path().join("done.txt"), "x 2026-09-01 Old\n")
-        .unwrap_or_else(|e| panic!("{e}"));
-    let board = Board::default();
-    let mut model = model_with_archive(dir.path(), &board);
-    board.take(&press(&mut model, "dd"));
-    keys(&mut model, "G");
-    fs::write(dir.path().join("todo.txt"), "X\nY\n\nB\nC\n")
-        .unwrap_or_else(|e| panic!("{e}"));
-    press(&mut model, "dd");
-    reload(&mut model);
-    keys(&mut model, "Gkp");
-    assert_eq!(todo_of(dir.path()), "X\nY\n\nB dep:a\nC\nA id:a\n");
+    // also while it owes the text of a refused undo
+    for owes in [false, true] {
+        let dir = workdir("A id:a\nB dep:a\nC\nD\n");
+        let write = |name: &str, text: &str| {
+            fs::write(dir.path().join(name), text)
+                .unwrap_or_else(|e| panic!("{e}"));
+        };
+        write("done.txt", "x 2026-09-01 Old\n");
+        let board = Board::default();
+        let mut model = model_with_archive(dir.path(), &board);
+        board.take(&press(&mut model, "dd"));
+        let (now, list, said) = if owes {
+            // with a line the paste leaves out
+            keys(&mut model, "ugg2yy:del 1<CR>");
+            write("todo.txt", "\nB q\nC\nD\n");
+            reload(&mut model);
+            keys(&mut model, "u");
+            let lost = "can't undo: the list changed — look again; p pastes \
+                        the lost text, if any";
+            assert_eq!(model.message.text(), Some(lost));
+            let said = "moved 1 task; a dependent of a changed since; dep:a \
+                        not restored";
+            ("X\nY\n\nB q\nC\n", "X\nY\n\nB q\nC\nA id:a\n", said)
+        } else {
+            let said = "moved 1 task; relinked 3";
+            ("X\nY\n\nB\nC\n", "X\nY\n\nB dep:a\nC\nA id:a\n", said)
+        };
+        // `D`, above the archived row
+        keys(&mut model, "Gk");
+        write("todo.txt", now);
+        press(&mut model, "dd");
+        let refused = Some("the list changed — look again");
+        assert_eq!(model.message.text(), refused);
+        reload(&mut model);
+        if owes {
+            board.set("other");
+        }
+        keys(&mut model, "Gp");
+        assert_eq!(todo_of(dir.path()), list);
+        assert_eq!(model.message.text(), Some(said));
+    }
 }
 
 const LINKED: &str = "\nB dep:a\nC\n2026-09-29 A id:a\n";
@@ -1324,6 +1838,12 @@ const KEPT_PASTES: &[(&str, &str, &str)] = &[
         "\nB\nC\n2026-09-29 A id:a\n2026-09-29 A id:t001\n",
         "pasted 1 task",
     ),
+    // but a tag whose key only ends in `dep` is no link
+    (
+        "ggA xdep:a<CR>Gp",
+        "\nB xdep:a\nC\n2026-09-29 A id:a\n",
+        "moved 1 task; 1 changed since; dep:a not restored",
+    ),
     // what a paste took is not given again by a later write that gives the
     // link back, undone and redone
     (
@@ -1463,10 +1983,46 @@ const TWO_CUT: &[[&str; 4]] = &[
          2026-09-29 A id:t002\nB id:b\n",
         "pasted 2 tasks (1 task moved); relinked 1; a dependent of b is gone",
     ],
+    // one of the two pasted: the link on the other stays off, also redone
+    [
+        "C dep:a dep:b\n",
+        "uggyy:del 1,2<CR>Gp",
+        "\n\nC dep:a\nD\nA id:a\n",
+        "moved 1 task; relinked 1",
+    ],
+    [
+        "C dep:a dep:b\n",
+        "uggyy:del 1,2<CR>Gpu<C-r>",
+        "\n\nC dep:a\nD\nA id:a\n",
+        "redid: moved 1 task; relinked 1",
+    ],
+    // and when a task has the other's id again
+    [
+        "C dep:a dep:b\n",
+        "uggyy:del 1,2<CR>GoB id:b<CR><Esc>Gp",
+        "\n\nC dep:a\nD\n2026-09-29 B id:b\nA id:a\n",
+        "moved 1 task; relinked 1",
+    ],
+    // a link the person took off again since the cut
+    [
+        "C dep:a dep:b\n",
+        "GoA id:a<CR><Esc>gggtdep:a<CR>gTdep:a<CR>Gp",
+        "\n\nC dep:b\nD\n2026-09-29 A id:a\n2026-09-29 A id:t001\n\
+         B id:b\n",
+        "pasted 2 tasks (1 task moved); relinked 1",
+    ],
+    // where the text would become a date, the link goes at the end
+    [
+        "dep:b 2026-01-01 Foo dep:a\n",
+        "uggyy:del 1,2<CR>Gp",
+        "\n\n2026-09-29 2026-01-01 Foo dep:a\nD\nA id:a\n",
+        "moved 1 task; relinked 1",
+    ],
 ];
 
 // A dependent of two cut lines waits for each as pasted, copied or moved,
-// also after an undo, whatever the order of its links.
+// also after an undo, whatever the order of its links, and for none that is
+// not.
 #[test]
 fn a_dependent_of_two_cut_lines_waits_for_both_as_pasted() {
     for [waits, typed, file, said] in TWO_CUT {
@@ -1474,7 +2030,7 @@ fn a_dependent_of_two_cut_lines_waits_for_both_as_pasted() {
         let board = Board::default();
         let mut model = model_with(dir.path(), &board);
         board.take(&press(&mut model, "2dd"));
-        keys(&mut model, typed);
+        type_keys(&mut model, &board, typed);
         assert_eq!(todo_of(dir.path()), *file, "{waits:?} {typed}");
         assert_eq!(model.message.text(), Some(*said), "{waits:?} {typed}");
     }

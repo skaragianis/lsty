@@ -28,7 +28,7 @@ use crate::{
     errs::{Clause, Code, Error, Fixed, Msg, Nr, Result, Source, Way},
     lineid,
     list::{Snapshot, TaskId},
-    todotxt::{Line, raw_id, share},
+    todotxt::{Line, raw_id, share, wanted_id},
 };
 
 /// Reverts `rec`, or refuses when a line it wrote no longer stands.
@@ -244,14 +244,10 @@ fn held<'a>(
         if left == 0 {
             break;
         }
-        // only a line with a word `id:` of one of them is read as a line
-        let mut words = line.split(|&b| b == b' ' || b == b'\t');
-        if !words.any(|w| w.strip_prefix(b"id:").and_then(at).is_some()) {
-            continue;
-        }
-        if let Some(i) = raw_id(line).and_then(at) {
-            held[i] += 1;
-            left -= usize::from(held[i] == 2);
+        let id = wanted_id(line, |id| at(id).is_some());
+        if let Some(n) = id.and_then(at).and_then(|i| held.get_mut(i)) {
+            *n += 1;
+            left -= usize::from(*n == 2);
         }
     }
     held

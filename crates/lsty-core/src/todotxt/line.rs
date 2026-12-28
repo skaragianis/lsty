@@ -470,8 +470,15 @@ impl Line {
     }
 
     pub(super) fn view(&self, t: Token) -> TokenView<'_> {
-        let slice = |from: usize, to: usize| -> &[u8] {
-            self.raw.get(from..to).unwrap_or_default()
+        TokenView::of(&self.raw, t)
+    }
+}
+
+impl<'a> TokenView<'a> {
+    /// The token `t` of the line `raw`.
+    pub(super) fn of(raw: &'a [u8], t: Token) -> Self {
+        let slice = |from: usize, to: usize| -> &'a [u8] {
+            raw.get(from..to).unwrap_or_default()
         };
         let (key, value) = match t.kind {
             Kind::Word => (slice(0, 0), slice(0, 0)),
@@ -489,7 +496,9 @@ impl Line {
             quoted: t.kind == Kind::Word && t.colon != 0,
         }
     }
+}
 
+impl Line {
     /// The tokens of `kind`, in order; no other is looked at past its kind.
     pub fn of_kind(
         &self,
@@ -657,6 +666,14 @@ impl Line {
         // The first word, when cut, takes the gap after it.
         shed_first_gap(&mut raw, first);
         self.rebuilt(raw)
+    }
+
+    /// [`Line::cut`], refused as [`Line::remove_token`] is.
+    pub(crate) fn cut_checked(
+        &self,
+        matches: impl Fn(&TokenView<'_>) -> bool,
+    ) -> Result<Self, EditError> {
+        self.checked(self.cut(matches))
     }
 
     /// Drops the `i`-th token and one adjoining space (the one before it,

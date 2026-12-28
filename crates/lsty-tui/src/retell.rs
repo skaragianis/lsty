@@ -457,7 +457,7 @@ impl<'a> Origins<'a> {
             let at = nr.map(|nr| Place { source, nr });
             emptied.entry(text).or_default().extend(at);
         };
-        let todo = rec.files.iter().find(|f| f.source == Source::Todo);
+        let todo = rec.file(Source::Todo);
         let gone = todo.into_iter().flat_map(|f| &f.changes);
         gone.filter(|c| c.after.is_empty())
             .for_each(|c| empty(c.nr_before, &*c.before));

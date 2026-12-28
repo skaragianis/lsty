@@ -401,6 +401,7 @@ impl Model {
     /// last selection and the jump list (`jumps.rs`).
     pub(crate) fn remap_places(&mut self, moves: &Moves<'_>) {
         self.hist.follow(&moves.remap);
+        self.watch_edit(moves);
         self.remap_clip(moves);
         self.sticky.remap(moves);
         self.remap_peek(moves);

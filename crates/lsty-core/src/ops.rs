@@ -54,6 +54,7 @@ mod undo_apply;
 
 pub use add::{AddParams, IdChoice, Place, add};
 pub use archive::{archive, archive_named};
+pub use cascade::may_name;
 pub use claim::claim_after;
 pub use del::del;
 pub use dep::{dep, undep};

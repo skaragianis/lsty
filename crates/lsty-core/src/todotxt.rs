@@ -29,7 +29,7 @@ pub use file::File;
 pub use filelink::FileLink;
 pub(crate) use filelink::clean;
 pub(crate) use id::ID_ALPHABET;
-pub use id::{FoundId, Id};
+pub use id::{FoundId, Id, wanted_id};
 pub(crate) use line::{Day, Eol, Holds, Stamp, is_stamp, is_wontdo};
 pub use line::{Holder, Kind, Line, Owner, Priority, TokenView, starts_key};
 pub use name::{SEPARATORS, name_levels, name_parent, sigil};
@@ -38,7 +38,7 @@ pub use nr::Nr;
 pub(crate) use parse::{
     BOM, day_of, exact, is_date, needs_date, raw_id, typed_parts,
 };
-pub use parse::{inside_span, is_gap};
+pub use parse::{inside_span, is_gap, raw_tokens};
 pub(crate) use tags::{
     FEW, Firsts, Key, RecUnit, compared, first_of_each, parse_stamp, scan,
 };

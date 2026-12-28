@@ -405,7 +405,7 @@ impl Line {
     pub fn tags(&self) -> Tags<'_> {
         let mut tags = Tags::default();
         let mut seen = [false; Key::FLAGS];
-        for tok in self.tokens().filter(|t| t.kind == Kind::Tag) {
+        for tok in self.of_kind(Kind::Tag) {
             tags.add(tok, &mut seen);
         }
         tags

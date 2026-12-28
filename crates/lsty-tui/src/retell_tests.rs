@@ -162,7 +162,7 @@ const LINE_LOOP_LOST: &str = "can't undo: line 1 → 1 → line 1 would be a \
 
 /// An undo or a redo that is refused for good drops its step: the key again
 /// takes the next one, and what only the step still held is what `p` pastes.
-const REFUSED: [Row<'_>; 58] = [
+const REFUSED: [Row<'_>; 69] = [
     (
         LOOPED,
         &[UNDEP, LOOPED_NOW, Keys("u")],
@@ -429,6 +429,44 @@ const REFUSED: [Row<'_>; 58] = [
         ],
         LOST,
     ),
+    // of two yanked, the one lost, with the links a delete made since cut
+    (
+        "A id:a\nB\nH dep:a\nI dep:a\nD\n",
+        &[
+            Keys("gg2yy"),
+            Keys(":append 1 w<CR>"),
+            Outside("A w q id:a\nB\nH dep:a\nI dep:a\nD\n"),
+            Keys("u"),
+            Holds("A id:a\nB"),
+            Keys(":del 1<CR>"),
+            Copies("other"),
+            Keys("G"),
+            Pastes("\nB\nH dep:a\nI dep:a\nD\nA id:a\n"),
+            Holds("A id:a"),
+            // what the paste said
+            Keys(""),
+        ],
+        "moved 1 task; relinked 2, 3",
+    ),
+    // but not with them once the undo of that delete is refused for a loop
+    (
+        "A id:a dep:b\nB id:b\nC dep:a\nD\n",
+        &[
+            Keys("gg2yy:append 1 w<CR>"),
+            Outside("A w q id:a dep:b\nB id:b\nC dep:a\nD\n"),
+            Keys("u"),
+            Keys(":del 1<CR>"),
+            Shown("\nB id:b dep:a\nC\nD\n"),
+            Keys("u"),
+            Shown("\nB id:b\nC\nD\n"),
+            Copies("Other"),
+            Pastes(
+                "\nB id:b\nA id:a dep:b\n2026-09-29 A w q dep:b id:t001\n\
+                 C\nD\n",
+            ),
+        ],
+        LINE_LOOP_LOST,
+    ),
     // but for one that lost nothing
     (
         "A id:a\nB id:b\n",
@@ -439,6 +477,150 @@ const REFUSED: [Row<'_>; 58] = [
             Copies("Other"),
             Pastes("A id:a\n2026-09-29 Other id:t001\nB id:b\n"),
             Holds("Other"),
+        ],
+        LOST,
+    ),
+    // both of two yanked, while the clipboard still holds them
+    (
+        "A\nB\nD\n",
+        &[
+            Keys("gg2yy"),
+            Keys(":append 1 w<CR>"),
+            Shown("A w q\nB\nD\n"),
+            Keys("u"),
+            Shown("A w q\nB\nZ\n"),
+            Pastes("A w q\nA\n2026-09-29 B id:t001\nB\nZ\n"),
+        ],
+        LOST,
+    ),
+    // of three yanked, the lost ones of three steps, in the order dropped:
+    // two sought at one write, the last at the `p`
+    (
+        "A\nB\nC\nD\n",
+        &[
+            Keys("gg3yy:append 1 w<CR>:append 2 w<CR>"),
+            Outside("A w q\nB w q\nC\nD\n"),
+            Keys("uu"),
+            Keys(":append 4 w<CR>"),
+            Shown("A w q\nB w q\nC\nD w q\n"),
+            Keys("u"),
+            Copies("Other"),
+            Pastes("A w q\nB\nA\nD\nB w q\nC\nD w q\n"),
+            Holds("B\nA\nD"),
+        ],
+        LOST,
+    ),
+    // the yank itself, once settled, is copied out over another text
+    (
+        "A\nD\n",
+        &[
+            Keys("ggyy:append 1 w<CR>"),
+            Shown("A w q\nD\n"),
+            Keys("u"),
+            Shown("A w q\nZ\n"),
+            Copies("Other"),
+            Pastes("A w q\nA\nZ\n"),
+            Holds("A"),
+        ],
+        LOST,
+    ),
+    // a yank made since is lost lines of its own, not those of the last
+    (
+        "A\nB\nC\nD\nE\n",
+        &[
+            Keys("gg2yy"),
+            Keys(":append 1 w<CR>"),
+            Shown("A w q\nB\nC\nD\nE\n"),
+            Keys("u"),
+            Shown("A w q\nB\nC\nD\nZ\n"),
+            Keys("Gkyy:append 3 w<CR>"),
+            Shown("A w q\nB\nC w q\nD\nZ\n"),
+            Keys("u"),
+            Shown("A w q\nB\nC w q\nD\nY\n"),
+            Copies("Other"),
+            Pastes("A w q\nB\nC w q\nD\nC\nY\n"),
+        ],
+        LOST,
+    ),
+    // and so is a cut
+    (
+        "A\nB\nC\nD\nE\n",
+        &[
+            Keys("gg2yy"),
+            Keys(":append 1 w<CR>"),
+            Shown("A w q\nB\nC\nD\nE\n"),
+            Keys("u"),
+            Shown("A w q\nB\nC\nD\nZ\n"),
+            Keys("Gkdd:append 3 w<CR>"),
+            Shown("A w q\nB\nC w q\n\nZ\n"),
+            Keys("u"),
+            Shown("A w q\nB\nC w q\n\nY\n"),
+            Copies("Other"),
+            Pastes("A w q\nB\nC w q\n\nY\nC\n"),
+        ],
+        LOST,
+    ),
+    // a first step that lost nothing does not make the yank the lost text
+    (
+        "A\nB\nC\nD\nE\n",
+        &[
+            Keys("gg2yy"),
+            Keys(":append 1 w<CR>:append 4 w<CR>"),
+            Shown("A w q\nB\nC\nD\nE\n"),
+            Keys("uu"),
+            Shown("A w q\nB\nC\nD\nZ\n"),
+            Copies("Other"),
+            Pastes("A w q\nA\nB\nC\nD\nZ\n"),
+        ],
+        LOST,
+    ),
+    // the lost ones are copied out too when the clipboard holds the yank and
+    // a second step lost a line it lacks
+    (
+        "A\nB\nD\n",
+        &[
+            Keys("gg2yy"),
+            Keys(":append 1 w<CR>"),
+            Shown("A w q\nB\nD\n"),
+            Keys("u"),
+            Keys(":append 3 w<CR>"),
+            Shown("A w q\nB\nD w q\n"),
+            Keys("u"),
+            Shown("A w q\nB\nZ\n"),
+            Pastes("A w q\nA\nD\nB\nZ\n"),
+            Holds("A\nD"),
+        ],
+        LOST,
+    ),
+    // a second that lost nothing leaves the first's
+    (
+        "A\nD\nD\n",
+        &[
+            Keys(":append 1 w<CR>"),
+            Shown("A w q\nD\nD\n"),
+            Keys("u"),
+            Keys(":append 2 w<CR>"),
+            Shown("A w q\nD w q\nD\n"),
+            Keys("u"),
+            Shown("A w q\nZ\nD\n"),
+            Copies("Other"),
+            Pastes("A w q\nA\nZ\nD\n"),
+        ],
+        LOST,
+    ),
+    // as does one that lost again a line of two that were put back
+    (
+        "A\nB\n",
+        &[
+            Keys("Vj:append w<CR>"),
+            Outside("Now\n"),
+            Keys("u"),
+            Shown("A\nB\n"),
+            Keys(":append 2 w<CR>"),
+            Outside("A\nB w q\n"),
+            Keys("u"),
+            Copies("Other"),
+            Pastes("A\n2026-09-29 A id:t001\nB\nB w q\n"),
         ],
         LOST,
     ),
@@ -868,8 +1050,8 @@ fn pressed(model: &mut Model, board: &Board, k: &str, owes: bool) -> bool {
     // a yank with no line is none: no paste is tried
     let none = said == "nothing to paste";
     assert!(!none || model.message.tone == Tone::Warning, "{k}");
-    // a refused key looks for no line of its step; once some are owed, a new
-    // reading does
+    // a refused key looks for no line of its step; once some are owed, the
+    // next write or reading does
     assert!(owes || SOUGHT.get() == 0, "{k}");
     // a new yank or cut owes nothing, nor does a paste
     let new = said.starts_with("yanked")
@@ -890,7 +1072,10 @@ fn check(rows: &[Row<'_>]) {
         let mut message = shown(&model);
         let mut owes = false;
         for step in *steps {
-            SOUGHT.set(0);
+            // counted from the key that dropped a step to the paste
+            if !owes {
+                SOUGHT.set(0);
+            }
             match step {
                 Keys(k) => {
                     owes = pressed(&mut model, &board, k, owes);
@@ -963,9 +1148,10 @@ fn a_refused_step_is_dropped_and_its_text_yanked() {
             check(&[(&todo, &steps, LOST)]);
         }
     }
-    // the dependents of the step's lines, deleted since, go each with its
-    // line in one look over the yank, which one with none is spared: the
-    // other look is for the step's lines in the list
+    // the step's lines are looked for once in the list it was dropped on,
+    // and once each among those found, by the reading after the refused
+    // key: the dependents of the lines, deleted after it, go with them as
+    // with any yanked line, with no look more
     let linked = [(" dep:i", "; unblocked ", 2), (" ", "", 1)];
     let sizes = linked.iter().flat_map(|row| [(row, 25), (row, 100)]);
     for (&(dep, unblocked, looks), n) in sizes {
@@ -990,6 +1176,6 @@ fn a_refused_step_is_dropped_and_its_text_yanked() {
         let unblocked = rows(unblocked, "").repeat(looks - 1);
         let said = format!("{n} tasks changed{unblocked}");
         check(&[(&todo, &steps, &said)]);
-        assert_eq!(SOUGHT.get(), looks * n, "{n} lines with{dep}");
+        assert_eq!(SOUGHT.get(), 2 * n, "{n} lines with{dep}");
     }
 }

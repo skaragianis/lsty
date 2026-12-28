@@ -402,13 +402,46 @@ fn a_move_gives_its_dependents_their_link_back() {
     assert_eq!(out.changed().len(), 1);
 }
 
+// Each is given only the links that the messages say, in place, whatever
+// the order the dependents come in and the twins without any.
 #[test]
 fn a_dependent_of_two_moves_is_named_once() {
-    let dir = folder("\n\nC\n", None);
-    let relinks = || vec![relink(3, "C dep:a dep:b", "C")];
-    let lines = [own_with("A id:a", relinks()), own_with("B id:b", relinks())];
-    let out = paste_at(&dir, &lines, &Place::After(anchor("3"))).expect("p");
-    assert_eq!(messages(&out), ["moved 2 tasks", "relinked 3"]);
+    let dir = folder("\n\nC +x\nD +x\nE +x\nF +x\n", None);
+    let both = |nr, name: &str| {
+        let before = format!("{name} dep:a dep:b +x");
+        relink(nr, &before, &format!("{name} +x"))
+    };
+    let a = vec![both(3, "C"), both(4, "D"), both(5, "E"), both(6, "F")];
+    let lost = Relink {
+        lost: true,
+        ..both(6, "F")
+    };
+    let b = vec![
+        lost,
+        both(4, "D"),
+        both(3, "C"),
+        relink(5, "E dep:b +y", "E +y"),
+    ];
+    let lines = [
+        own_with("A id:a", a),
+        own_with("B id:b", b),
+        own_with("B id:b", vec![]),
+    ];
+    let out = paste_at(&dir, &lines, &Place::End).expect("p");
+    assert_eq!(
+        dir.todo(),
+        "\n\nC dep:a dep:b +x\nD dep:a dep:b +x\nE dep:a +x\nF dep:a +x\n\
+         A id:a\nB id:b\n2026-09-29 B id:aaaa\n"
+    );
+    assert_eq!(
+        messages(&out),
+        [
+            "pasted 3 tasks (2 tasks moved)",
+            "relinked 3, 4, 5, 6",
+            "a dependent of b changed since; 5 changed since; \
+             dep:b not restored",
+        ]
+    );
 }
 
 #[test]
@@ -588,11 +621,13 @@ fn copies_and_foreign_text_get_an_id_and_moves_keep_theirs() {
 }
 
 /// The list, the lines pasted, their dependent on line 2 before the cut
-/// took its `dep:` on them, the list after and what the paste says.
+/// took its `dep:` on them, the ids of the other lines of the cut, the list
+/// after and what the paste says.
 type Copied = (
     &'static str,
     &'static [&'static str],
     &'static str,
+    &'static [&'static str],
     &'static str,
     &'static [&'static str],
 );
@@ -602,6 +637,7 @@ const COPIED: &[Copied] = &[
         "A id:a\nB dep:c\n",
         &["A id:a"],
         "B dep:a dep:c",
+        &[],
         "A id:a\nB dep:aaaa dep:c\n2026-09-29 A id:aaaa\n",
         &["pasted 1 task", "relinked 2"],
     ),
@@ -610,6 +646,7 @@ const COPIED: &[Copied] = &[
         "A id:a\nB dep:a\n",
         &["A id:a"],
         "B dep:a",
+        &[],
         "A id:a\nB dep:a\n2026-09-29 A id:aaaa\n",
         &["pasted 1 task"],
     ),
@@ -618,6 +655,7 @@ const COPIED: &[Copied] = &[
         "A id:a\n\n",
         &["A id:a"],
         "B dep:a",
+        &[],
         "A id:a\n\n2026-09-29 A id:aaaa\n",
         &["pasted 1 task", "a dependent of a is gone"],
     ),
@@ -625,6 +663,7 @@ const COPIED: &[Copied] = &[
         "A id:a\nB +y\n",
         &["A id:a"],
         "B dep:a",
+        &[],
         "A id:a\nB +y\n2026-09-29 A id:aaaa\n",
         &["pasted 1 task", "2 changed since; dep:a not restored"],
     ),
@@ -633,6 +672,7 @@ const COPIED: &[Copied] = &[
         "A id:a\nC\n",
         &["A id:a", "B id:b"],
         "C dep:a dep:b",
+        &[],
         "A id:a\nC dep:aaaa dep:b\n2026-09-29 A id:aaaa\nB id:b\n",
         &["pasted 2 tasks (1 task moved)", "relinked 2"],
     ),
@@ -641,6 +681,7 @@ const COPIED: &[Copied] = &[
         "X\nC\n",
         &["A id:a", "A id:a"],
         "C dep:a",
+        &[],
         "X\nC dep:a\nA id:a\n2026-09-29 A id:aaaa\n",
         &["pasted 2 tasks (1 task moved)", "relinked 2"],
     ),
@@ -649,6 +690,7 @@ const COPIED: &[Copied] = &[
         "A id:a\nC\nB id:b\n",
         &["A id:a", "B id:b"],
         "C dep:a dep:b",
+        &[],
         "A id:a\nC dep:aaaa dep:bbbb\nB id:b\n2026-09-29 A id:aaaa\n2026-09-29 B id:bbbb\n",
         &["pasted 2 tasks", "relinked 2"],
     ),
@@ -657,22 +699,34 @@ const COPIED: &[Copied] = &[
         "A id:a dep:b\nB id:b dep:a\n",
         &["C id:c"],
         "B id:b dep:a dep:c",
+        &[],
         "A id:a dep:b\nB id:b dep:a dep:c\nC id:c\n",
         &["moved 1 task", "relinked 2"],
+    ),
+    // of a line cut that is not pasted, not again
+    (
+        "A id:a\nH +x\n",
+        &["A id:a", "C id:c"],
+        "H dep:a dep:b dep:c +x",
+        &["b"],
+        "A id:a\nH dep:aaaa dep:c +x\n2026-09-29 A id:aaaa\nC id:c\n",
+        &["pasted 2 tasks (1 task moved)", "relinked 2"],
     ),
 ];
 
 #[test]
 fn a_paste_gives_its_dependents_a_link_to_it() {
-    for &(list, pasted, waited, after, said) in COPIED {
+    for &(list, pasted, waited, others, after, said) in COPIED {
         let dir = folder(list, None);
         let ids = pasted
             .iter()
             .flat_map(|p| p.split(' '))
             .filter_map(|w| w.strip_prefix("id:"));
-        let left = ids.fold(waited.to_owned(), |left, id| {
-            left.replace(&format!(" dep:{id}"), "")
-        });
+        let left = ids
+            .chain(others.iter().copied())
+            .fold(waited.to_owned(), |left, id| {
+                left.replace(&format!(" dep:{id}"), "")
+            });
         let lines: Vec<_> = (pasted.iter())
             .map(|p| own_with(p, vec![relink(2, waited, &left)]))
             .collect();

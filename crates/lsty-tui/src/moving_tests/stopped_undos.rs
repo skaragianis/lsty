@@ -232,6 +232,40 @@ pub(super) const ROWS: &[StoppedCut] = &[
             "x 2026-09-01 Other\n",
         ],
     ),
+    // And without that line, once a second undo of the step has put it back:
+    // the refused one between them did not take it for lost.
+    (
+        TEXT,
+        &[
+            Keys("jVjjd", "3 tasks changed", (1, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("<Esc>u", UNDO_HELD, (0, 1)),
+            Hold(None),
+            WriteDone("x 2026-09-01 Other\n"),
+            Keys(
+                "<Esc>gg2dd",
+                "did not finish the write that stopped: done.txt changed \
+                 since; 1 deleted; 2 deleted; unblocked 1; p pastes the \
+                 lost text, if any",
+                (2, 0),
+            ),
+            Write("\n\nBeta q\n"),
+            Read,
+            Keys("u", LOST, (1, 0)),
+            Keys("u", "undid: 3 tasks changed", (0, 1)),
+            Keys(
+                "p",
+                "pasted 2 tasks (1 task moved); a dependent of a changed \
+                 since; dep:a not restored",
+                (1, 0),
+            ),
+        ],
+        [
+            "Alpha id:a\nOld\n2026-09-29 Alpha id:t001\nBeta dep:a\n\
+             Beta q\n",
+            "x 2026-09-01 pri:B\nx 2026-09-01 Other\n",
+        ],
+    ),
     // One that stops too says why first.
     (
         TEXT,
@@ -419,7 +453,12 @@ pub(super) const ROWS: &[StoppedCut] = &[
             Write("C z\n"),
             WriteDone("x 2026-09-01 Other\n"),
             Keys("u", LOST, (0, 0)),
-            Keys("ggp", "pasted 3 tasks (2 tasks moved)", (1, 0)),
+            Keys(
+                "ggp",
+                "pasted 3 tasks (2 tasks moved); a dependent of a changed \
+                 since; dep:a not restored",
+                (1, 0),
+            ),
         ],
         [
             "C z\n(B) 2026-09-29 id:t001\nA id:a\nx 2026-09-01 pri:B\n",
@@ -652,10 +691,10 @@ pub(super) const ROWS: &[StoppedCut] = &[
                  done.txt changed since",
                 (0, 0),
             ),
-            Keys("p", "moved 2 tasks", (1, 0)),
+            Keys("p", "moved 2 tasks; relinked 1", (1, 0)),
             Copied("Alpha id:a\nBeta"),
         ],
-        ["Old\nAlpha id:a\nBeta\n\n\n", "x 2026-09-01 Other\n"],
+        ["Old dep:a\nAlpha id:a\nBeta\n\n\n", "x 2026-09-01 Other\n"],
     ),
     // Nor is one that is in neither file now, as it was or as it was to be.
     (
@@ -680,6 +719,44 @@ pub(super) const ROWS: &[StoppedCut] = &[
             ),
         ],
         ["Old\n", "x 2026-09-01 Other\n"],
+    ),
+    // The links of an older cut follow the write that stopped, whatever was
+    // yanked since: their line is found where that write left it.
+    (
+        "A id:a\nH dep:a\nI dep:a\nJ dep:a\nx 2026-09-01 Z\nD\n",
+        &[
+            Keys(
+                "Gyy:del 1<CR>GoX id:a<CR><Esc>:tag 1,2 dep:a<CR>",
+                "1 tagged dep:a; 2 tagged dep:a",
+                (3, 0),
+            ),
+            Write(
+                "\nH dep:a\nI dep:a q\nJ\nx 2026-09-01 Z\nD\n\
+                 2026-09-29 X id:a\n",
+            ),
+            Hold(Some(&Held("todo.txt"))),
+            Keys(
+                ":archive<CR>",
+                "done.txt was written, todo.txt was not; held — the next \
+                 write finishes it",
+                (4, 0),
+            ),
+            Hold(None),
+            Keys(
+                "u",
+                "finished the write that stopped: todo.txt; undid: archived \
+                 1 task to done.txt; removed 1 blank line",
+                (3, 1),
+            ),
+            Keys("u", LOST, (2, 1)),
+            Keys("u", "undid: 6 added as id:a: X", (1, 2)),
+            Keys("u", LOST, (0, 2)),
+            Keys("Gp", "moved 1 task; relinked 3", (1, 0)),
+        ],
+        [
+            "H dep:a\nI dep:a q\nJ dep:a\nx 2026-09-01 Z\nD\nA id:a\n",
+            DONE_LIST,
+        ],
     ),
     // A new write that ends the undo keeps the cut: refused while its line of
     // the todo file is back, and undone once that is out again.
@@ -729,6 +806,78 @@ pub(super) const ROWS: &[StoppedCut] = &[
             Keys("u", "undid: 2 tasks changed", (0, 2)),
         ],
         ["Old\nNew\nX\n", "x 2026-09-01 pri:B\n"],
+    ),
+    // An undo that stopped and was given up, then shown whole: the links it
+    // gave back end with it, for the text a refused undo lost too.
+    (
+        "A id:a\nH dep:a\nI dep:a\nJ dep:a\nD\n",
+        &[
+            Keys(":del 1<CR>", "1 deleted; unblocked 1, 2, 3", (1, 0)),
+            Write("\nH\nI dep:a\nJ\nD\n"),
+            Read,
+            Write("\nH\nI\nJ\nD\n"),
+            Read,
+            Keys("ggjjVjjd", "3 tasks changed", (2, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("<Esc>u", UNDO_HELD, (1, 1)),
+            Write("\nH q\nI\nJ\nD\n"),
+            Read,
+            Keys(
+                "u",
+                "can't undo: the list changed — look again; p pastes the \
+                 lost text, if any; did not finish the write that stopped: \
+                 todo.txt changed since",
+                (0, 1),
+            ),
+            Write("\nH\nI\nJ\nD\n"),
+            WriteDone(DONE_LIST),
+            Read,
+            Keys(
+                "Gkp",
+                "moved 1 task; relinked 3; 2 dependents of a changed since; \
+                 dep:a not restored",
+                (1, 0),
+            ),
+        ],
+        ["\nH\nI\nJ dep:a\nD\nA id:a\n", DONE_LIST],
+    ),
+    // So they do where a refused redo ends it, and only the paste asks.
+    (
+        "A id:a\nH dep:a\nI dep:a\nJ dep:a\nD\n",
+        &[
+            Keys(":del 1<CR>", "1 deleted; unblocked 1, 2, 3", (1, 0)),
+            Write("\nH\nI dep:a\nJ\nD\n"),
+            Read,
+            Write("\nH\nI\nJ\nD\n"),
+            Read,
+            Keys("ggjjVjjd", "3 tasks changed", (2, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("<Esc>u", UNDO_HELD, (1, 1)),
+            Write("\nH q\nI\nJ\nD\n"),
+            Read,
+            Keys(
+                "u",
+                "can't undo: the list changed — look again; p pastes the \
+                 lost text, if any; did not finish the write that stopped: \
+                 todo.txt changed since",
+                (0, 1),
+            ),
+            Keys(
+                "<C-r>",
+                "can't redo: the list changed — look again; p pastes the \
+                 lost text, if any",
+                (0, 0),
+            ),
+            Keys(
+                "Gkp",
+                "pasted 2 tasks (1 task moved); relinked 3; 2 dependents of a changed since; dep:a not restored",
+                (1, 0),
+            ),
+        ],
+        [
+            "\nH q\nI\nJ dep:a\nD\nA id:a\n(B) 2026-09-29 id:t001\n",
+            "\nx 2026-09-01 Archived\n",
+        ],
     ),
 ];
 
@@ -1160,6 +1309,28 @@ pub(super) const LINKED: &[Stops] = &[
             "Old started:2026-09-29T0900Z\nAlpha id:a\nBeta dep:a\n",
             "x 2026-09-01 D\n",
         ],
+    ),
+    // One made while the last yank owes the text of a refused undo.
+    (
+        "A id:a\nB id:b\nH dep:b\nI dep:b\nD\nx 2026-09-01 Z\n",
+        &[
+            Keys("ggyy", "yanked 1 task", (0, 0)),
+            Keys(":del 2<CR>", "2 deleted; unblocked 2, 3", (1, 0)),
+            Keys("ggyy", "yanked 1 task", (1, 0)),
+            Write("A id:a\n\nH q\nI\nD\nx 2026-09-01 Z\n"),
+            Keys("u", LOST, (0, 0)),
+            Hold(Some(&Held("todo.txt"))),
+            Keys(":archive<CR>", TODO_HELD, (1, 0)),
+            Hold(None),
+            Keys(
+                "Gp",
+                "finished the write that stopped: todo.txt; moved 1 task; \
+                 relinked 3; a dependent of b changed since; dep:b not \
+                 restored",
+                (2, 0),
+            ),
+        ],
+        ["A id:a\nH q\nI dep:b\nD\nB id:b\n", "x 2026-09-01 Z\n"],
     ),
     (
         "Old\nBeta id:b dep:a dep:c\nGamma id:c dep:b\nTwin id:c\nAlpha id:a\n",
