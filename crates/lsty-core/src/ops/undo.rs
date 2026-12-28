@@ -37,6 +37,11 @@ const TAGS_ONLY: [&str; 17] = [
 ];
 
 impl UndoRecord {
+    /// What it did to `source`, when it wrote that file.
+    pub fn file(&self, source: Source) -> Option<&FileRecord> {
+        self.files.iter().find(|f| f.source == source)
+    }
+
     /// Notes that the files were read as `snap`, and tells whether that is
     /// the first reading to show the write whole after it stopped: they hold
     /// every line as it was to leave them.

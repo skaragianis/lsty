@@ -1,7 +1,12 @@
 //! Keeping the list in step with the files: the watcher's notices, the
 //! debounce, the reload and what the status line says about it.
 
-use std::{borrow::Cow, cell::Cell, collections::HashSet, time::Duration};
+use std::{
+    borrow::Cow,
+    cell::{Cell, LazyCell},
+    collections::HashSet,
+    time::Duration,
+};
 
 use jiff::tz::TimeZone;
 use lsty_core::{
@@ -392,6 +397,7 @@ impl Model {
         clock: Clock,
         wrote: Option<&Wrote<'_>>,
     ) -> bool {
+        self.settle_owed();
         let unread = self.unread();
         if unread {
             self.kept = None;
@@ -413,8 +419,10 @@ impl Model {
         let owed = self.hist.owed.is_some();
         // It goes to the files as they were read again.
         let now = now.filter(|_| owed);
-        if let Some((yank, now)) = self.clip.as_mut().zip(now) {
-            yank.read(&Landing::of(&self.snap, now));
+        if let Some(now) = now {
+            let landing = LazyCell::new(|| Landing::of(&self.snap, now));
+            let yanks = self.clip.iter_mut().chain(self.hist.kept());
+            yanks.for_each(|yank| yank.read(&landing));
         }
         self.live.landed |= now.is_some();
         let landed = !unread && self.install(snap, clock, wrote);
@@ -453,6 +461,7 @@ impl Model {
         clock: Clock,
         wrote: Option<&Wrote<'_>>,
     ) -> bool {
+        self.settle_owed();
         self.flush_refilter();
         let place = self.cursor_place();
         let offset = self.view_offset();
@@ -510,9 +519,6 @@ impl Model {
         }
         if reveal {
             self.scroll();
-        }
-        if let Some(yank) = &mut self.clip {
-            yank.owes_of(&old, &self.hist);
         }
         chose
     }

@@ -1,5 +1,6 @@
 //! Where the lines of the reading an action was aimed from stand now.
 
+use super::undo::UndoRecord;
 /// What an action says when a line it was aimed at is not there to write.
 pub use crate::errs::LIST_CHANGED;
 use crate::{
@@ -16,16 +17,21 @@ pub(super) fn list_changed() -> Error {
 
 /// The lines `old` as they stand in `new`, for an action aimed at them:
 /// nothing when the two are the same lines, which costs a comparison.
-pub(super) fn kept_in<A: AsRef<[u8]>>(
+pub(super) fn kept_in<A: AsRef<[u8]>, B: AsRef<[u8]>>(
     old: &[A],
-    new: &[Line],
+    new: &[B],
 ) -> Option<Kept> {
     (!same(old, new)).then(|| lineid::kept(old, new))
 }
 
 /// Whether `old` and `new` are the same lines.
-pub(super) fn same<A: AsRef<[u8]>>(old: &[A], new: &[Line]) -> bool {
-    old.iter().map(AsRef::as_ref).eq(new.iter().map(Line::raw))
+pub(super) fn same<A: AsRef<[u8]>, B: AsRef<[u8]>>(
+    old: &[A],
+    new: &[B],
+) -> bool {
+    old.iter()
+        .map(AsRef::as_ref)
+        .eq(new.iter().map(AsRef::as_ref))
 }
 
 /// The lines of one reading as they stand in a later one, file by file.
@@ -116,6 +122,33 @@ impl Landing {
         }
     }
 
+    /// Compares the files as the operation of `rec` left them with the
+    /// reading `now`; one it did not write counts as the same.
+    pub fn since(rec: &UndoRecord, now: &Snapshot) -> Self {
+        Self::left(rec, |source| Some(&now.file(source).lines[..]))
+    }
+
+    /// Compares the files as the operation of `rec` left them with what the
+    /// one of `next` read; one that either did not write counts as the
+    /// same.
+    pub fn between(rec: &UndoRecord, next: &UndoRecord) -> Self {
+        Self::left(rec, |source| Some(next.file(source)?.pre()))
+    }
+
+    fn left<'a, A: AsRef<[u8]> + 'a>(
+        rec: &UndoRecord,
+        now: impl Fn(Source) -> Option<&'a [A]>,
+    ) -> Self {
+        let map = |source| {
+            let left = rec.file(source).zip(now(source));
+            Map::of(left.and_then(|(f, lines)| kept_in(f.post(), lines)))
+        };
+        Self {
+            todo: map(Source::Todo),
+            done: map(Source::Done),
+        }
+    }
+
     /// Compares the reading `from` with the reading `now` as
     /// [`Self::of`] does, and keeps what the one diff of each changed file
     /// told besides (see [`lineid::read_both`]).
@@ -149,6 +182,19 @@ impl Landing {
     /// action aimed at it writes nothing (see [`lineid::kept`]).
     pub fn line(&self, source: Source, index: usize) -> Option<usize> {
         source.pick(&self.todo, &self.done).line(index)
+    }
+
+    /// The lines of the todo file of the reading, `old`, that stand nowhere.
+    pub fn gone<'a>(
+        &self,
+        old: &'a Snapshot,
+    ) -> impl Iterator<Item = &'a Line> {
+        let kept = match &self.todo {
+            Map::Kept(kept) => &kept.lines[..],
+            Map::Same | Map::Unread => &[],
+        };
+        let lines = old.todo().lines.iter().zip(kept);
+        lines.filter(|(_, at)| at.is_none()).map(|(line, _)| line)
     }
 
     /// What became of the todo line at `index` (`None`: one already

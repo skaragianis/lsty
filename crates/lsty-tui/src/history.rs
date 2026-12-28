@@ -26,7 +26,7 @@ use crate::{
     retell::{Missing, Origins, Retelling},
     rows::Row,
     track::{Place, Remap, Stepped, Touched, Wrote},
-    yank::Given,
+    yank::{Given, Yank},
 };
 
 /// A todo line and the done line it moved to or came from.
@@ -59,14 +59,12 @@ pub(crate) struct StepId(u32);
 /// One recorded action.
 #[derive(Debug)]
 pub(crate) struct Step {
-    id: StepId,
+    pub(crate) id: StepId,
     pub(crate) rec: UndoRecord,
     /// What it said, as data: shown again, naming each task by its place.
     said: Vec<Heard>,
     pairs: Vec<Pair>,
-    /// What the step was before an undo or redo that stopped turned it into
-    /// this one: it goes back once that write is given up and undone.
-    was: Option<Box<Was>>,
+    pub(crate) aside: Option<Box<Aside>>,
     /// Whether its undo stopped and a new write came: it stands in one of its
     /// files only, `rec` as if it had stopped before the other, until a key
     /// that asks finds it whole again.
@@ -82,6 +80,18 @@ pub(crate) struct Step {
 // A long history holds many.
 #[cfg(target_pointer_width = "64")]
 const _: () = assert!(size_of::<Step>() == 128);
+
+/// What few steps have.
+#[derive(Debug, Default)]
+pub(crate) struct Aside {
+    /// What the step was before an undo or redo that stopped turned it into
+    /// this one: it goes back once that write is given up and undone.
+    was: Option<Was>,
+    /// What it cut, followed as if its lines were yanked, once a link it
+    /// cut came back and was taken off again: the list does not tell that.
+    /// Nothing, once it was refused for a loop.
+    pub(crate) kept: Option<Yank>,
+}
 
 /// A step as it was before an undo or redo that stopped.
 #[derive(Debug)]
@@ -125,7 +135,7 @@ impl Step {
             rec,
             said,
             pairs,
-            was: None,
+            aside: None,
             half: false,
             landed: Cell::new(None),
             landed_on: Cell::new(0),
@@ -148,14 +158,20 @@ impl Step {
 
     /// Whether the undo or redo that made it stopped and no reading has
     /// shown it whole: one may still show it undone.
-    const fn halted(&self) -> bool {
-        self.was.is_some() && self.rec.unwritten.is_some()
+    fn halted(&self) -> bool {
+        let was = self.aside.as_ref().is_some_and(|a| a.was.is_some());
+        was && self.rec.unwritten.is_some()
+    }
+
+    /// Lets go of what it was before an undo or redo that stopped.
+    fn take_was(&mut self) -> Option<Was> {
+        self.aside.as_mut()?.was.take()
     }
 
     /// The step as it was before an undo or redo that stopped, once
     /// [`Self::unmade`].
     fn turned_back(mut self) -> Option<Self> {
-        let was = self.was.take()?;
+        let was = self.take_was()?;
         self.rec = was.rec.unwrap_or_else(|| self.rec.turned_back());
         self.said = was.said;
         self.stamp = was.stamp;
@@ -220,6 +236,11 @@ pub(crate) struct History {
     /// Whether a step may be one that a reading puts back on the other stack
     /// ([`Step::halted`]): `u` and `<C-r>` ask it before each.
     pub(crate) halted: bool,
+    /// Whether what a step cut may be followed.
+    pub(crate) followed: bool,
+    /// The last yank as it is if the clipboard no longer holds it, while
+    /// only the paste can tell: followed as the last yank is.
+    pub(crate) either: Option<Box<Yank>>,
     /// Whether a step ceased to be one that may be unmade since
     /// [`Self::ended`] was asked.
     pub(crate) ended: bool,
@@ -269,7 +290,7 @@ impl History {
     /// Ends the retry of each undo and redo that stopped.
     fn end_halted(&mut self) {
         for step in &mut self.undo {
-            step.was = None;
+            step.take_was();
         }
         let ended = self.redo.drain(..).rev();
         for mut step in ended.filter_map(Step::half_undone) {
@@ -329,7 +350,7 @@ impl History {
         for step in steps.chain(&mut self.dropped) {
             if step.rec.seen(snap) {
                 // whole, it is no more to be turned back
-                self.ended |= step.was.take().is_some();
+                self.ended |= step.take_was().is_some();
                 whole = self.owed.take_if(|by| by.id() == step.id).or(whole);
             }
         }
@@ -375,6 +396,17 @@ impl History {
         let steps = self.undo.iter().chain(&self.redo).chain(&self.dropped);
         let mut ours = steps.filter(|step| step.id == by.id());
         ours.next().map(|step| &step.rec)
+    }
+
+    /// What the steps cut that is followed, and the other answer of the
+    /// last yank.
+    pub(crate) fn kept(&mut self) -> impl Iterator<Item = &mut Yank> {
+        let steps = self.undo.iter_mut().chain(&mut self.redo);
+        let steps = steps.chain(&mut self.dropped);
+        // Most sessions follow none, and a history can be long.
+        let steps = self.followed.then_some(steps).into_iter().flatten();
+        let kept = steps.filter_map(|step| step.aside.as_mut()?.kept.as_mut());
+        kept.chain(self.either.as_deref_mut())
     }
 
     const fn stack(&mut self, way: Way) -> &mut Vec<Step> {
@@ -506,7 +538,11 @@ impl Model {
     /// Finds the steps kept half undone that the list shown has whole, and
     /// turns back what their undo did to the last yank.
     pub(crate) fn find_whole(&mut self) {
-        for step in self.hist.whole_again(&self.snap) {
+        let whole = self.hist.whole_again(&self.snap);
+        if !whole.is_empty() {
+            self.settle_owed();
+        }
+        for step in whole {
             self.unmake_links(step);
         }
     }
@@ -515,12 +551,20 @@ impl Model {
     /// refused for a loop takes the links it cut or took with it: a paste
     /// that wrote them would close the same loop.
     fn let_go(&mut self, (way, id): (Way, StepId), code: Code) {
-        let step = self.hist.take(way, id);
-        let looped = step.as_ref().filter(|_| code == Code::Cycle);
-        if let Some((step, yank)) = looped.zip(self.clip.as_mut()) {
-            yank.forget(step.id);
+        self.watch_refused(way, id);
+        let Some(mut step) = self.hist.take(way, id) else {
+            return;
+        };
+        if code == Code::Cycle {
+            step.aside.get_or_insert_default().kept = Some(Yank::default());
+            // the lines owed take their dependents before any is let go
+            self.settle_owed();
+            let other = self.hist.either.as_deref_mut();
+            for yank in self.clip.iter_mut().chain(other) {
+                yank.forget(id);
+            }
         }
-        self.hist.dropped.extend(step);
+        self.hist.dropped.push(step);
     }
 
     /// Shows the files an undo or redo wrote and keeps its record on
@@ -543,8 +587,7 @@ impl Model {
             rows.unwrap_or_else(|| self.lines())
         };
         let was = self.accept_from(rows, outcome.read(), &clock);
-        let step = self.hist.take(way, id);
-        let (Some(record), Some(step)) = (record, step) else {
+        let Some((record, step)) = record.zip(self.hist.take(way, id)) else {
             return;
         };
         let touched = moves_of(&record, &step.pairs);
@@ -589,9 +632,10 @@ impl Model {
         }
         let stamp = step.stamp;
         let mut next = Step::new(step.id, record, said, step.pairs);
-        next.was = had.map(|said| {
+        next.aside = had.map(|said| {
             let rec = next.rec.keep_back(step.rec);
-            Box::new(Was { stamp, rec, said })
+            let was = Some(Was { stamp, rec, said });
+            Box::new(Aside { was, kept: None })
         });
         next.stamp = self.hist.new_step().0;
         self.hist.halted |= stopped;
@@ -693,7 +737,7 @@ fn line_at<'a>(
     at: Place,
     side: impl Fn(&'a FileRecord) -> &'a [Arc<[u8]>],
 ) -> &'a [u8] {
-    let Some(file) = rec.files.iter().find(|f| f.source == at.source) else {
+    let Some(file) = rec.file(at.source) else {
         return &[];
     };
     side(file).get(at.nr.index()).map_or(&[], |line| &**line)

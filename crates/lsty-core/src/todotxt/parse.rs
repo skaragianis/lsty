@@ -3,7 +3,9 @@ use std::sync::Arc;
 use super::{
     build::{Parts, build, same_head},
     file::File,
-    line::{Day, Eol, Kind, Line, Priority, Stamp, is_stamp, starts_key},
+    line::{
+        Day, Eol, Kind, Line, Priority, Stamp, TokenView, is_stamp, starts_key,
+    },
     name::trim_name,
     share,
     tokens::{Builder, Token, Tokens},
@@ -63,12 +65,23 @@ pub(crate) fn day_of(raw: &Arc<[u8]>) -> Day {
 
 /// The own id of `raw`, its first `id:` tag, read as [`parse_line`] reads
 /// it, without keeping its tokens.
-pub(crate) fn raw_id(raw: &Arc<[u8]>) -> Option<&[u8]> {
+pub(crate) fn raw_id<T: AsRef<[u8]> + ?Sized>(raw: &T) -> Option<&[u8]> {
+    let raw = raw.as_ref();
     let mut words = quoting_words(raw, Head::of(raw).desc_start);
     let id = words.find(|t| {
         t.kind == Kind::Tag && raw.get(t.start..t.colon) == Some(b"id")
     })?;
     raw.get(id.colon + 1..id.end)
+}
+
+/// The tokens of the description of `raw`, read as [`Line::parse`] reads
+/// them, without keeping them.
+pub fn raw_tokens<T: AsRef<[u8]> + ?Sized>(
+    raw: &T,
+) -> impl Iterator<Item = TokenView<'_>> {
+    let raw = raw.as_ref();
+    let words = quoting_words(raw, Head::of(raw).desc_start);
+    words.map(|t| TokenView::of(raw, t))
 }
 
 /// The done mark, priority and dates at the start of a line.

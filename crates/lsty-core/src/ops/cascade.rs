@@ -336,7 +336,10 @@ pub(super) fn follow<'a>(
 /// by an id `named` takes. A tag's value runs to a gap and has no colon,
 /// so every line whose `dep:` names one is kept, without parsing the many
 /// that do not.
-fn may_name(raw: &[u8], named: impl Fn(&[u8]) -> bool) -> bool {
+pub fn may_name<'a>(
+    raw: &'a [u8],
+    mut named: impl FnMut(&'a [u8]) -> bool,
+) -> bool {
     let mut parts = raw.split(|b| *b == b':');
     let mut key = parts.next().unwrap_or_default();
     parts.any(|rest| {

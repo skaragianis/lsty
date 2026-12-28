@@ -1,6 +1,7 @@
 //! Giving the dependents of a moved task their `dep:` back.
 
 use std::{
+    cell::OnceCell,
     collections::{HashMap, HashSet},
     iter,
     sync::Arc,
@@ -9,7 +10,7 @@ use std::{
 use super::{cascade::follow, landing::Stand, staged::Row, tx::Tx};
 use crate::{
     errs::{Clause, FoundId, Msg, Name, Nr, lossy},
-    todotxt::Line,
+    todotxt::{Line, TokenView},
 };
 
 /// A dependent that a delete unlinked: where its line is now, and its
@@ -23,9 +24,9 @@ pub struct Relink {
     /// written on, whatever it reads.
     pub lost: bool,
     /// The line before the delete took `dep:` from it.
-    pub before: Box<[u8]>,
+    pub before: Arc<[u8]>,
     /// The line as the delete left it.
-    pub after: Box<[u8]>,
+    pub after: Arc<[u8]>,
     /// The same, of the delete before it that unlinked the dependent from
     /// the id, when no paste took that.
     pub older: Option<Box<Self>>,
@@ -91,13 +92,18 @@ impl Losses {
 /// Restores the dependents of the pasted lines and says so.
 pub(super) fn relink(tx: &mut Tx, moved: &[Moved<'_>]) {
     let copies = copies_of(moved);
+    let paste = Pasted {
+        copies: &copies,
+        moved,
+        by_id: OnceCell::new(),
+    };
     let mut nrs = Vec::new();
     let mut back = HashSet::new();
     let mut unrestored = Vec::new();
     for line in moved {
         let mut losses = Losses::default();
         for dependent in line.relink {
-            match tx.restore(&copies, line, dependent) {
+            match tx.restore(&paste, line, dependent) {
                 Ok(Some(nr)) if back.insert(nr.row()) => nrs.push(nr),
                 Ok(_) => {}
                 Err(loss) => losses.add(loss),
@@ -125,15 +131,99 @@ fn copies_of(moved: &[Moved<'_>]) -> HashMap<Vec<u8>, FoundId> {
     copies
 }
 
+/// The lines of one paste, to ask which of them give a dependent a link.
+struct Pasted<'a> {
+    copies: &'a HashMap<Vec<u8>, FoundId>,
+    moved: &'a [Moved<'a>],
+    /// The lines that carry dependents, by id, once one is asked for.
+    by_id: OnceCell<HashMap<&'a [u8], Giver<'a>>>,
+}
+
+/// The dependents of one pasted line, to find one by its line number.
+struct Giver<'a> {
+    relink: &'a [Relink],
+    /// They in the order of their line numbers, once one is asked for.
+    sorted: OnceCell<Vec<&'a Relink>>,
+}
+
+/// The cut of `relink` whose links a paste gives back: the one that left
+/// the dependent as `orig`, the line as read.
+fn cut_of<'r>(relink: &'r Relink, orig: &[u8]) -> Option<&'r Relink> {
+    if relink.lost {
+        return None;
+    }
+    iter::successors(Some(relink), |r| r.older.as_deref())
+        .find(|r| *orig == *r.after)
+}
+
+impl Pasted<'_> {
+    /// Whether a pasted line with the id `id` gives the dependent on line
+    /// `nr`, which reads `orig`, its link back, as [`Tx::restore`] does for
+    /// that line.
+    fn gives(&self, id: &[u8], nr: Option<Nr>, orig: &[u8]) -> bool {
+        let by_id = self.by_id.get_or_init(|| {
+            let carry = self.moved.iter().filter(|m| !m.relink.is_empty());
+            let giver = |relink| Giver {
+                relink,
+                sorted: OnceCell::new(),
+            };
+            carry.map(|m| (&m.id[..], giver(m.relink))).collect()
+        });
+        let Some(giver) = by_id.get(id) else {
+            return false;
+        };
+        let sorted = giver.sorted.get_or_init(|| {
+            let mut all: Vec<_> = giver.relink.iter().collect();
+            all.sort_unstable_by_key(|r| r.nr);
+            all
+        });
+        let at = sorted.binary_search_by_key(&nr, |r| r.nr);
+        at.is_ok_and(|at| cut_of(sorted[at], orig).is_some())
+    }
+
+    /// The line that `cut` left as `had`, as it found it: less each `dep:`
+    /// it took and the paste does not give back, and with each on an id
+    /// copied made one on the copy. `None` when its text would then read as
+    /// a stamp.
+    fn before_cut(
+        &self,
+        cut: &Relink,
+        nr: Option<Nr>,
+        had: &Line,
+    ) -> Option<Line> {
+        // sized at once: a set that grows hashes them all again
+        let mut still = HashSet::with_capacity(had.deps().count());
+        still.extend(had.deps());
+        let lost = |t: &TokenView<'_>| {
+            t.is_tag(b"dep")
+                && !still.contains(t.value)
+                && !self.gives(t.value, nr, had.raw())
+        };
+        let line = Line::parse_shared(&cut.before).cut_checked(lost).ok()?;
+        if self.copies.is_empty() {
+            return Some(line);
+        }
+        // a `dep:` it still has, no cut took
+        let copy =
+            |d: &[u8]| self.copies.get(d).filter(|_| !still.contains(d));
+        follow(copy, &line)
+    }
+}
+
+/// Whether `line` has a `dep:` on `id`.
+fn waits(line: &Line, id: &[u8]) -> bool {
+    line.deps().any(|d| d == id)
+}
+
 impl Tx {
-    /// Puts the dependent of `relink` back as a cut that left it as it is
-    /// found it, each `dep:` it lost on an id copied made one on the copy:
-    /// its name, or why not. A dependent that waits for the line's id again
-    /// is left as it is, unsaid. One another line of the paste put back gets
-    /// only the `dep:` it lacks.
+    /// Gives the dependent of `relink` back the `dep:` a cut took: its name,
+    /// or why not. The first line of the paste to give it one writes all
+    /// that the paste gives it, in place ([`Pasted::before_cut`]); where that
+    /// can't be, each line puts its own at the end. A dependent that waits
+    /// for the line's id again is left as it is, unsaid.
     fn restore(
         &mut self,
-        copies: &HashMap<Vec<u8>, FoundId>,
+        paste: &Pasted<'_>,
         line: &Moved<'_>,
         relink: &Relink,
     ) -> Result<Option<Name>, Loss> {
@@ -143,35 +233,36 @@ impl Tx {
         let name =
             Self::named_at(at, position, None).map_err(|_| Loss::Gone)?;
         let row = &self.todo.rows()[index];
-        let waits = |text: &Arc<[u8]>, id: &[u8]| {
-            Line::parse_shared(text).tags().deps.contains(&id)
-        };
-        if waits(&row.orig, &line.id) {
+        let had = Line::parse_shared(&row.orig);
+        if waits(&had, &line.id) {
             return Ok(None);
         }
-        let written = !row.as_read();
-        let id = copies.get(&line.id).map_or(&line.id[..], FoundId::bytes);
-        if written && waits(&row.raw, id) {
+        let now = (!row.as_read()).then(|| Line::parse_shared(&row.raw));
+        let copy = paste.copies.get(&line.id);
+        let id = copy.map_or(&line.id[..], FoundId::bytes);
+        if now.as_ref().is_some_and(|now| waits(now, id)) {
             return Ok(Some(name));
         }
-        let cut = iter::successors(Some(relink), |r| r.older.as_deref())
-            .find(|r| *row.orig == *r.after);
-        let back = cut.and_then(|cut| {
-            if written {
+        let back = cut_of(relink, &row.orig).and_then(|cut| {
+            let whole = match now {
+                None => paste.before_cut(cut, relink.nr, &had),
+                Some(_) => None,
+            };
+            let appended = || {
                 let dep = [b"dep:", id].concat();
-                Line::parse_shared(&row.raw).append_token(&dep).ok()
-            } else {
-                // a `dep:` it still has, no cut took
-                let copy =
-                    |d: &[u8]| copies.get(d).filter(|_| !waits(&row.orig, d));
-                follow(copy, &Line::parse(&cut.before))
-            }
+                now.as_ref().unwrap_or(&had).append_token(&dep).ok()
+            };
+            whole.or_else(appended)
         });
         let Some(back) = back else {
             return Err(Loss::Changed(Box::new(name)));
         };
+        debug_assert!(
+            waits(&back, id),
+            "each dependent comes once, on one line of the id"
+        );
         if let Some(row) = self.todo.row_mut(index) {
-            row.raw = back.shared();
+            row.set_line(back);
         }
         self.side.push(at);
         Ok(Some(name))

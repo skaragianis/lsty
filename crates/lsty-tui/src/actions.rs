@@ -606,9 +606,14 @@ impl Model {
     /// and has the last yank follow them.
     fn settle_steps(&mut self, read: Option<&Snapshot>) {
         if let Some(whole) = self.hist.seen(read.unwrap_or(&self.snap)) {
+            self.settle_owed();
             self.live.landed = self.finish_links(whole);
         }
-        for step in self.hist.unmade(read.unwrap_or(&self.snap)) {
+        let unmade = self.hist.unmade(read.unwrap_or(&self.snap));
+        if !unmade.is_empty() {
+            self.settle_owed();
+        }
+        for step in unmade {
             self.unmake_links(step);
         }
         // before the write of the same key takes its room

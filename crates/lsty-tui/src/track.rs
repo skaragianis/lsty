@@ -659,9 +659,7 @@ impl Remap {
                 if let Some(s) = stands.filter(|s| s.source() == source) {
                     return FileMap::kept(s.file);
                 }
-                match record
-                    .and_then(|r| r.files.iter().find(|f| f.source == source))
-                {
+                match record.and_then(|r| r.file(source)) {
                     Some(file) => {
                         debug_assert!(
                             same(&before.lines, file.pre())
@@ -683,8 +681,7 @@ impl Remap {
     pub(crate) fn written(record: &UndoRecord) -> Self {
         Self {
             files: [Source::Todo, Source::Done].map(|source| {
-                let mut files = record.files.iter();
-                files.find(|f| f.source == source).map_or_else(
+                (record.file(source)).map_or_else(
                     || FileMap::plain(Vec::new(), 0),
                     FileMap::written,
                 )

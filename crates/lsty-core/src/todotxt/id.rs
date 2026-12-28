@@ -1,5 +1,7 @@
 use std::{fmt, str};
 
+use super::raw_id;
+
 /// The characters of a generated id: lowercase Crockford base32, which has
 /// no `i`, `l`, `o` or `u`.
 pub(crate) const ID_ALPHABET: &[u8; 32] = b"0123456789abcdefghjkmnpqrstvwxyz";
@@ -47,6 +49,14 @@ impl fmt::Display for Id {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.0)
     }
+}
+
+/// The own id of `raw`, read only when a word `id:` of the line is of an id
+/// that is `wanted`; its own may be another.
+pub fn wanted_id(raw: &[u8], wanted: impl Fn(&[u8]) -> bool) -> Option<&[u8]> {
+    let mut words = raw.split(|&b| b == b' ' || b == b'\t');
+    let has = words.any(|w| w.strip_prefix(b"id:").is_some_and(&wanted));
+    has.then(|| raw_id(raw)).flatten()
 }
 
 /// An id that finds its task: lsty may write it and no other line has it

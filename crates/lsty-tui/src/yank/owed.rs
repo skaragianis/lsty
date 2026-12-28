@@ -3,20 +3,24 @@
 
 use std::{
     cell::LazyCell,
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map::Entry},
+    mem,
     sync::Arc,
 };
 
 use lsty_core::{
     errs::{Count, Source},
     list::Snapshot,
-    ops::UndoRecord,
-    todotxt::{Kind, Line, is_structural, trim},
+    ops::{Change, FileRecord, Landing, UndoRecord},
+    todotxt::{Kind, is_structural, raw_tokens, trim, wanted_id},
 };
 
-use super::{At, Yank, YankLine};
+use super::{
+    Given, Kept, Links, Unlinked, Yank, YankLine, todo_changes, todo_of,
+    took_out, unlinked_by_id, unlinks,
+};
 use crate::{
-    history::{History, StepId, lost_text},
+    history::{History, Step, StepId, lost_text},
     model::Model,
     text::{shared, shared_end},
 };
@@ -60,6 +64,9 @@ impl<'a> Texts<'a> {
     }
 }
 
+/// The dependents a step cut, by the id they waited for.
+type Cut = HashMap<Vec<u8>, Links>;
+
 /// The steps an input dropped, of which the yank has not worked out yet
 /// which of the lines they held are lost.
 #[derive(Clone, Debug)]
@@ -70,16 +77,46 @@ pub(super) struct Owed {
     near: Option<Vec<Arc<[u8]>>>,
     /// The input cut the yank: all of its lines stay.
     cut: bool,
+    /// The dependents each of the steps cut, by the id they waited for, as
+    /// the list they were dropped on has them: they go with the first line
+    /// of the yank that has the id, if the steps lost a line.
+    links: Vec<(StepId, Cut)>,
 }
 
 impl Owed {
     /// The text of each line held.
-    pub(super) fn texts<'a>(
+    fn texts<'a>(
         &'a self,
         hist: &'a History,
     ) -> impl Iterator<Item = &'a [u8]> {
         self.held.iter().flat_map(|held| held.texts(hist))
     }
+
+    /// Whether these are steps kept half undone: whether their lines are
+    /// lost only the paste can tell.
+    fn half(&self) -> bool {
+        self.held.iter().all(|held| matches!(held, Held::Half(..)))
+    }
+}
+
+/// What a settle before the paste found, for the paste.
+#[derive(Clone, Debug, Default)]
+pub(super) enum Early {
+    /// No step was settled since the last paste.
+    #[default]
+    No,
+    /// None of them lost a line.
+    Asked,
+    /// The yank holds lost lines that no paste took up: the next puts it
+    /// in whatever the clipboard holds. `unsent`: its text changed since
+    /// the clipboard was given it.
+    Lost { unsent: bool },
+    /// The same, when the yank had every lost line and holds others too:
+    /// it stands as it is if the clipboard still holds it, and is
+    /// [`History::either`], of the lost lines only, if not. Both are
+    /// followed until the paste reads the clipboard, and the text stays
+    /// the one the clipboard was given. `unsent`: the lines changed since.
+    Either { unsent: bool },
 }
 
 /// What a dropped step held.
@@ -151,15 +188,20 @@ impl Written {
 }
 
 impl Held {
-    /// What the step `rec` held; `None` when it lost no text.
-    fn of(rec: UndoRecord) -> Option<Self> {
+    /// Whether the step `rec` lost text. To take it apart costs more.
+    fn any(rec: &UndoRecord) -> bool {
         if let Some(file) = rec.unwritten {
-            return lost_text(&rec, file).then_some(Self::Stopped(rec, file));
+            return lost_text(rec, file);
         }
-        // asked first: to take a step apart costs more than to ask it
-        let any = !rec.tags_only()
-            && rec.own().any(|(_, c)| !trim(&c.before).is_empty());
-        any.then(|| Self::Step(Lines::of(rec)))
+        !rec.tags_only() && rec.own().any(|(_, c)| !trim(&c.before).is_empty())
+    }
+
+    /// What the step `rec` held.
+    fn of(rec: UndoRecord) -> Self {
+        match rec.unwritten {
+            Some(file) => Self::Stopped(rec, file),
+            None => Self::Step(Lines::of(rec)),
+        }
     }
 
     /// The lines a write that stopped left in neither file, each with the
@@ -266,9 +308,14 @@ impl Lines {
         sought(self.all.len());
         // a cut wrote none: the words of its lines are then not read
         let wrote = LazyCell::new(|| self.words_wrote());
+        let mut words = Vec::new();
         let lost = |l: &Lens| {
             !here.contains(&l.had[..])
-                && (wrote.is_empty() || !wrote.contains(&words_of(&l.had)))
+                && (wrote.is_empty() || {
+                    words.clear();
+                    words_into(&mut words, &l.had);
+                    !wrote.contains(&words[..])
+                })
         };
         let lost: Vec<_> = self.all.iter().map(lost).collect();
         drop(wrote);
@@ -305,9 +352,54 @@ fn first_word(raw: &[u8]) -> Option<&[u8]> {
 }
 
 impl Yank {
-    /// Keeps what may be asked of the list `old`, no longer shown, when a
-    /// step was dropped on it.
-    pub(crate) fn owes_of(&mut self, old: &Snapshot, hist: &History) {
+    /// Whether no step is owed but those kept half undone: the state in
+    /// which alone a yank follows a write, a reading or a turn of a step
+    /// ([`Model::settle_owed`]).
+    pub(super) fn settled(&self) -> bool {
+        self.owed.iter().all(Owed::half)
+    }
+
+    /// Whether a paste may still give the text of a dropped step: also of an
+    /// earlier one, settled since.
+    const fn has_dropped(&self) -> bool {
+        !(self.owed.is_empty() && matches!(self.early, Early::No))
+    }
+
+    /// Ends what a settle before the paste found, at the paste: the yank is
+    /// `other` when it was to be that unless the clipboard holds it, and it
+    /// is not `ours`. Tells whether it has lost lines that no paste took up,
+    /// and whether it is to be copied out.
+    fn end_early(
+        &mut self,
+        ours: bool,
+        other: &mut Option<Box<Self>>,
+    ) -> (bool, bool) {
+        match mem::take(&mut self.early) {
+            Early::No | Early::Asked => (false, false),
+            Early::Lost { unsent } => (true, unsent || !ours),
+            Early::Either { unsent } => {
+                if let Some(mut other) = other.take().filter(|_| !ours) {
+                    // the steps kept half undone are owed by either
+                    other.owed = mem::take(&mut self.owed);
+                    *self = *other;
+                }
+                (true, unsent || !ours)
+            }
+        }
+    }
+
+    /// Every dependent it keeps, and those of the steps owed: what ends for
+    /// one ends for the other, so that no settle brings it in later.
+    pub(super) fn kept_or_owed(&mut self) -> impl Iterator<Item = &mut Kept> {
+        let owed = self.owed.iter_mut().flat_map(|owed| &mut owed.links);
+        let owed = owed.flat_map(|(_, cut)| cut.values_mut());
+        let links = self.links.values_mut().chain(owed);
+        links.flat_map(|links| &mut links.kept)
+    }
+
+    /// Keeps what may be asked of the list `old`, the one a step was dropped
+    /// on, once it is no longer shown.
+    fn owes_of(&mut self, old: &Snapshot, hist: &History) {
         let Some(first) = self.owed.iter().position(|o| o.near.is_none())
         else {
             return;
@@ -325,26 +417,56 @@ impl Yank {
     }
 
     /// Works out the lines of the steps owed, in order, each on the list it
-    /// was dropped on; `ours` says whether the clipboard holds the yank.
-    /// Tells whether the yank changed.
-    fn settle(&mut self, mut ours: bool, hist: &History) -> bool {
-        let mut changed = false;
-        let owed = std::mem::take(&mut self.owed);
-        for (at, owed) in owed.into_iter().enumerate() {
-            let grew = self.take_owed(owed, ours, hist);
-            (ours, changed) = (ours || grew, changed || grew);
-            self.found(at + 1);
+    /// was dropped on: all of them at the paste (`whole`), else all but
+    /// those kept half undone. `ours` says whether the clipboard holds the
+    /// yank, `None` when only the paste will know; `other` is the yank as it
+    /// is if not ([`Early::Either`]), which this may make. Tells whether a
+    /// line was lost, and whether the yank changed.
+    fn settle(
+        &mut self,
+        (mut ours, whole): (Option<bool>, bool),
+        hist: &History,
+        other: &mut Option<Box<Self>>,
+    ) -> (bool, bool) {
+        let (mut lost, mut changed) = (false, false);
+        for owed in mem::take(&mut self.owed) {
+            if !whole && owed.half() {
+                self.owed.push(owed);
+                continue;
+            }
+            if let Some(other) = other {
+                other.take_owed(owed.clone(), Some(true), hist);
+            }
+            let (any, grew, new) = self.take_owed(owed, ours, hist);
+            if any {
+                ours = Some(true);
+            }
+            lost |= any;
+            changed |= grew;
+            if new.is_some() {
+                *other = new;
+            }
         }
-        if changed {
-            let raws: Vec<_> = self.lines.iter().map(|l| &l.raw[..]).collect();
-            self.text = raws.join(&b'\n');
-        }
-        changed
+        (lost, changed)
     }
 
-    /// Takes in the lost lines of the steps one input dropped. Tells whether
-    /// the yank changed: not when it had them all, unless it is not `ours`.
-    fn take_owed(&mut self, owed: Owed, ours: bool, hist: &History) -> bool {
+    /// Makes the text of the lines.
+    fn join(&mut self) {
+        let raws: Vec<_> = self.lines.iter().map(|l| &l.raw[..]).collect();
+        self.text = raws.join(&b'\n');
+    }
+
+    /// Takes in the lost lines of the steps one input dropped, and the
+    /// dependents those cut if there are any. Tells whether there are, and
+    /// whether the yank changed: not when it had them all, unless it is not
+    /// `ours`. Where only the paste will know that (`None`) and the answer
+    /// would let a line go, it gives the yank as it is if not.
+    fn take_owed(
+        &mut self,
+        owed: Owed,
+        ours: Option<bool>,
+        hist: &History,
+    ) -> (bool, bool, Option<Box<Self>>) {
         let here = owed.near.iter().flatten().map(|raw| &raw[..]);
         let here: HashSet<&[u8]> = here.collect();
         let (had, mut any) = (self.lines.len(), false);
@@ -359,37 +481,72 @@ impl Yank {
                 self.take_in(lost)
             };
         }
-        let grew = any && (self.lines.len() != had || !ours);
+        if !any {
+            return (false, false, None);
+        }
+        let mut other = None;
+        let grew = self.lines.len() != had
+            || ours.map_or_else(
+                || {
+                    other = self.if_not_ours(&owed.links, &here);
+                    false
+                },
+                |ours| !ours,
+            );
         if grew && !owed.cut {
             // what was just taken in is known to be gone
             let new = self.lines.split_off(had);
             self.keep_lost(&here);
             self.lines.extend(new);
         }
-        grew
+        self.keep_dropped(owed.links);
+        (true, grew, other)
     }
 
-    /// Puts the links of the lines owed until the steps of `settled` inputs
-    /// were on their line, or lets go of them when the yank has none.
-    fn found(&mut self, settled: usize) {
-        // where each text stands first, read once the first link asks
-        let first = LazyCell::new(|| -> HashMap<_, _> {
-            sought(self.lines.len());
-            let lines = self.lines.iter().enumerate().rev();
-            lines.map(|(at, line)| (&line.raw[..], at)).collect()
-        });
-        self.links.retain(|_, links| match &links.line {
-            At::Owed(raw, by) if *by == settled => {
-                let at = first.get(&raw[..]).copied();
-                at.inspect(|at| links.line = At::Line(*at)).is_some()
-            }
-            At::Owed(..) | At::Line(_) => true,
-        });
+    /// The yank as it is if the clipboard holds another text, when that is
+    /// not as it stands: of its lines that are lost only, with the
+    /// dependents `links` of the steps that lost them.
+    fn if_not_ours(
+        &self,
+        links: &[(StepId, Cut)],
+        here: &HashSet<&[u8]>,
+    ) -> Option<Box<Self>> {
+        if self.lines.iter().all(|l| lost(l, here)) {
+            return None;
+        }
+        let mut new = Box::new(self.clone());
+        new.owed.clear();
+        new.keep_lost(here);
+        new.keep_dropped(links.to_vec());
+        Some(new)
+    }
+
+    /// Puts the dependents that the steps `dropped` cut with the lines of
+    /// the yank: each id's with the first line that has it, unless that has
+    /// some the step cut already.
+    fn keep_dropped(&mut self, dropped: Vec<(StepId, Cut)>) {
+        if dropped.is_empty() {
+            return;
+        }
+        // where each id stands first
+        sought(self.lines.len());
+        let yanked = self.lines.iter().enumerate().rev();
+        let first: HashMap<&[u8], usize> = yanked
+            .filter_map(|(at, line)| {
+                Some((wanted_id(&line.raw, |_| true)?, at))
+            })
+            .collect();
+        for (step, cut) in dropped {
+            keep_cut(&mut self.links, &first, (step, cut));
+        }
     }
 
     /// Takes in `only`, the lines that only a step now dropped still holds
     /// ([`Lines::lost`]). Tells whether there are any.
-    fn take_in<T: AsRef<[u8]>>(&mut self, only: Vec<(Source, T)>) -> bool {
+    fn take_in<T>(&mut self, only: Vec<(Source, T)>) -> bool
+    where
+        T: AsRef<[u8]> + Into<Box<[u8]>>,
+    {
         if only.is_empty() {
             return false;
         }
@@ -428,7 +585,7 @@ impl Yank {
         self.lines.extend(
             only.into_iter().zip(lacks).filter(|(_, lacks)| *lacks).map(
                 |((file, raw), _)| YankLine {
-                    raw: raw.as_ref().into(),
+                    raw: raw.into(),
                     had: file.pick(1, 0),
                     lost: true,
                 },
@@ -438,13 +595,12 @@ impl Yank {
     }
 
     /// Lets go of the lines that are not lost, or that `here`, the list,
-    /// has again.
+    /// has again, each with its dependents.
     fn keep_lost(&mut self, here: &HashSet<&[u8]>) {
-        let keep = |l: &YankLine| l.lost && !here.contains(&l.raw[..]);
         if self.links.is_empty() {
-            self.lines.retain(keep);
+            self.lines.retain(|line| lost(line, here));
         } else {
-            self.keep_linked(keep);
+            self.keep_linked(|line| lost(line, here));
         }
     }
 
@@ -463,73 +619,239 @@ impl Yank {
             kept
         });
         self.links.retain(|_, links| {
-            let At::Line(line) = &mut links.line else {
-                return true;
-            };
-            let place = places[*line];
-            *line = place.unwrap_or_default();
+            let place = places[links.line];
+            links.line = place.unwrap_or_default();
             place.is_some()
         });
     }
 }
 
+/// Puts `cut`, the dependents the dropped step `step` cut, with `links`,
+/// those of a yank: each id's at the line `first` gives the id.
+fn keep_cut(
+    links: &mut Cut,
+    first: &HashMap<&[u8], usize>,
+    (step, cut): (StepId, Cut),
+) {
+    links.reserve(cut.len());
+    for (id, mut new) in cut {
+        let Some(line) = first.get(&id[..]) else {
+            continue;
+        };
+        new.line = *line;
+        match links.entry(id) {
+            // the usual: nothing to weigh them against, and no copy
+            Entry::Vacant(to) => drop(to.insert(new)),
+            Entry::Occupied(to) if to.get().by(step) => {}
+            Entry::Occupied(to) => {
+                let to = to.into_mut();
+                to.names.extend(new.names);
+                to.cut(new.kept.into_iter());
+            }
+        }
+    }
+}
+
+/// Whether the line of a yank is lost, and `here`, the list, lacks it.
+fn lost(line: &YankLine, here: &HashSet<&[u8]>) -> bool {
+    line.lost && !here.contains(&line.raw[..])
+}
+
+impl Yank {
+    /// The dependents the dropped step `step` cut, as they stand in the
+    /// list `now.0`: as followed since a link it cut came back, if one did.
+    fn links_dropped(step: &mut Step, now: (&Snapshot, &[Given])) -> Cut {
+        let kept = step.aside.take().and_then(|aside| aside.kept);
+        let Some(mut cut) = kept else {
+            return Self::links_owed((step.id, &step.rec), now);
+        };
+        for links in cut.links.values_mut() {
+            links.kept.retain(|k| k.cut_or_took(step.id));
+        }
+        cut.links
+    }
+
+    /// The dependents the dropped step `step` of `rec` cut, as they stand
+    /// in `list`.
+    fn links_owed(
+        (step, rec): (StepId, &UndoRecord),
+        (list, given): (&Snapshot, &[Given]),
+    ) -> Cut {
+        let Some(file) = links_owed(rec) else {
+            return HashMap::new();
+        };
+        let off = unlinked_by_id(file, |_| true);
+        let mut cut = Self::cut_of(step, &file.changes, &off, given);
+        if !cut.links.is_empty() {
+            cut.read(&Landing::since(rec, list));
+        }
+        cut.links
+    }
+
+    /// The dependents `off` that the step `step` cut by `changes`, as a yank
+    /// of the lines it took out.
+    pub(super) fn cut_of(
+        step: StepId,
+        changes: &[Change],
+        off: &Unlinked,
+        given: &[Given],
+    ) -> Self {
+        let has = |c: &&Change| {
+            took_out(c)
+                && wanted_id(&c.before, |id| off.contains_key(id)).is_some()
+        };
+        let lines = changes.iter().filter(has).map(|c| YankLine {
+            raw: c.before.as_slice().into(),
+            had: 0,
+            lost: false,
+        });
+        let mut yank = Self {
+            lines: lines.collect(),
+            ..Self::default()
+        };
+        yank.cut(step, off, given);
+        yank
+    }
+}
+
+/// What `rec` did to the todo file, unless it stopped before it wrote it.
+pub(super) fn wrote_todo(rec: &UndoRecord) -> Option<&FileRecord> {
+    todo_of(rec).filter(|_| rec.unwritten != Some(Source::Todo))
+}
+
+/// What the step `rec` did to the todo file, when it took a line out and may
+/// have taken a link off.
+fn links_owed(rec: &UndoRecord) -> Option<&FileRecord> {
+    let any = |of: fn(&Change) -> bool| todo_changes(rec).iter().any(of);
+    wrote_todo(rec).filter(|_| any(took_out) && any(unlinks))
+}
+
 /// The person's own text of the line `raw`, a space after each word: all but
 /// the tags that lsty writes or acts on. A `file:` is the person's.
 fn words_of(raw: &[u8]) -> Vec<u8> {
-    let line = Line::parse(raw);
+    let mut words = Vec::with_capacity(raw.len() + 1);
+    words_into(&mut words, raw);
+    words
+}
+
+/// Adds the words of the line `raw` to `words`.
+fn words_into(words: &mut Vec<u8>, raw: &[u8]) {
     let own = |key: &[u8]| {
         key == b"file" || key != b"wontdo" && !is_structural(key, true)
     };
-    let mut words = Vec::with_capacity(raw.len() + 1);
-    for t in line.tokens().filter(|t| t.kind != Kind::Tag || own(t.key)) {
+    for t in raw_tokens(raw).filter(|t| t.kind != Kind::Tag || own(t.key)) {
         words.extend_from_slice(t.text);
         words.push(b' ');
     }
-    words
 }
 
 impl Model {
     /// Keeps the steps the input dropped, for the lines that only they still
     /// hold: a paste adds them to those of the last yank that an earlier drop
     /// put there and no paste took; or, when the input `cut` the last yank,
-    /// to all of its lines.
+    /// to all of its lines. Which they are is worked out before the next
+    /// write, reading or turn of a step ([`Self::settle_owed`]), else by the
+    /// paste.
     pub(crate) fn hold_dropped(&mut self, cut: bool) {
-        let dropped = std::mem::take(&mut self.hist.dropped);
-        let left = std::mem::take(&mut self.hist.left);
+        let mut dropped = mem::take(&mut self.hist.dropped);
+        let left = mem::take(&mut self.hist.left);
         if dropped.is_empty() && left.is_empty() {
             return;
         }
-        let held = dropped.into_iter().filter_map(|step| Held::of(step.rec));
-        let left = left.into_iter().map(|(step, file)| Held::Half(step, file));
-        let held: Vec<_> = held.chain(left).collect();
-        if !held.is_empty() {
-            let owed = &mut self.clip.get_or_insert_default().owed;
-            owed.reserve_exact(1);
-            owed.push(Owed {
+        dropped.retain(|step| Held::any(&step.rec));
+        let yank = if dropped.is_empty() && left.is_empty() {
+            self.clip.as_mut()
+        } else {
+            Some(self.clip.get_or_insert_default())
+        };
+        let Some(yank) = yank else {
+            return;
+        };
+        if !dropped.is_empty() {
+            let now = (&self.snap, &self.hist.given[..]);
+            let links = dropped
+                .iter_mut()
+                .map(|step| (step.id, Yank::links_dropped(step, now)));
+            let links = links.filter(|(_, cut)| !cut.is_empty()).collect();
+            let held = dropped.into_iter().map(|step| Held::of(step.rec));
+            let held = held.collect();
+            yank.owed.reserve_exact(1);
+            yank.owed.push(Owed {
                 held,
                 near: None,
                 cut,
+                links,
             });
         }
-        // the text of an earlier step is still to be had
-        if self.clip.as_ref().is_some_and(|y| !y.owed.is_empty()) {
+        if !left.is_empty() {
+            let left = left.into_iter();
+            yank.owed.push(Owed {
+                held: left
+                    .map(|(step, file)| Held::Half(step, file))
+                    .collect(),
+                near: None,
+                cut,
+                links: Vec::new(),
+            });
+        }
+        if yank.has_dropped() {
             self.message.push(Count::Dropped);
         }
     }
 
-    /// Works out the lines of the steps the last yank owes; `read` is what
-    /// the clipboard holds. Tells whether the yank changed.
-    pub(super) fn settle_yank(&mut self, read: Option<&[u8]>) -> bool {
+    /// Works out the lines of the steps the last yank owes, and the
+    /// dependents that go with them, on the list shown: before a write, a
+    /// reading or a turn of a step follows the input that dropped them, so
+    /// that none of those meets a line still owed. What the clipboard holds
+    /// is the paste's to ask.
+    pub(crate) fn settle_owed(&mut self) {
         let Some(yank) = self.clip.as_mut().filter(|y| !y.owed.is_empty())
         else {
+            return;
+        };
+        yank.owes_of(&self.snap, &self.hist);
+        if yank.owed.iter().all(Owed::half) {
+            return;
+        }
+        let (ours, mut unsent) = match mem::take(&mut yank.early) {
+            Early::No | Early::Asked => (None, false),
+            Early::Lost { unsent } | Early::Either { unsent } => {
+                (Some(true), unsent)
+            }
+        };
+        let mut other = self.hist.either.take();
+        let (lost, changed) =
+            yank.settle((ours, false), &self.hist, &mut other);
+        unsent |= changed;
+        yank.early = match other {
+            Some(_) => Early::Either { unsent },
+            None if lost || ours.is_some() => Early::Lost { unsent },
+            None => Early::Asked,
+        };
+        self.hist.either = other;
+    }
+
+    /// Works out the lines of the steps the last yank still owes; `read` is
+    /// what the clipboard holds. Tells whether the paste is to put the yank
+    /// in whatever that is, and to copy it out.
+    pub(super) fn settle_yank(&mut self, read: Option<&[u8]>) -> bool {
+        let Some(yank) = self.clip.as_mut() else {
             return false;
         };
         let ours = read.is_none_or(|text| text == yank.text);
-        yank.owes_of(&self.snap, &self.hist);
-        let changed = yank.settle(ours, &self.hist);
+        let (had, mut own) = yank.end_early(ours, &mut self.hist.either);
+        if !yank.owed.is_empty() {
+            yank.owes_of(&self.snap, &self.hist);
+            let ours = (Some(ours || had), true);
+            own |= yank.settle(ours, &self.hist, &mut None).1;
+        }
+        if own {
+            // only now: no key before the paste reads the text
+            yank.join();
+        }
         if yank.lines.is_empty() {
             self.clip = None;
         }
-        changed
+        own
     }
 }
