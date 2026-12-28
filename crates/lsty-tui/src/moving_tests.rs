@@ -1,5 +1,6 @@
 use std::{
     fs, io, mem,
+    os::unix::fs::PermissionsExt,
     path::Path,
     time::{Duration, SystemTime},
 };
@@ -19,7 +20,7 @@ use crate::{
     Deps,
     messages::Tone,
     model::Model,
-    msg::Msg,
+    msg::{Cmd, Msg},
     test_util::{
         Board, alone, click, deps, expiry, files, held_lock, keys, load_of,
         model_with, press, reload, screen, started, todo_of, workdir,
@@ -1419,6 +1420,21 @@ impl Hooks for Taken {
     }
 }
 
+/// An undo that stops before the done file, which stays as it is, and whose
+/// todo file no one can read until [`Do::Opened`]: no reading succeeds.
+struct Shut;
+
+impl Hooks for Shut {
+    fn before_rename(&self, target: &Path) -> io::Result<()> {
+        if target.ends_with("done.txt") {
+            let todo = target.with_file_name("todo.txt");
+            fs::set_permissions(todo, fs::Permissions::from_mode(0o000))?;
+            return Err(io::Error::other("held"));
+        }
+        Ok(())
+    }
+}
+
 const TODO_HELD: &str = "done.txt was written, todo.txt was not; held — the \
                          next write finishes it";
 const DONE_HELD: &str = "todo.txt was written, done.txt was not; held — the \
@@ -1427,6 +1443,8 @@ const FINISHED: &str = "finished the write that stopped: todo.txt; undid: 1 \
                         done: A";
 const REDONE: &str = "redid: 1 done: A; archived to done.txt; hides at the \
                       next key or in 2 seconds";
+const REDONE_TOO: &str = "finished the write that stopped: done.txt; redid: \
+    1 done: A; archived to done.txt; hides at the next key or in 2 seconds";
 const DONE: &str = "1 done: A; archived to done.txt; hides at the next key \
                     or in 2 seconds";
 const CANNOT: &str = "can't undo: the list changed — look again";
@@ -1443,6 +1461,14 @@ enum Do {
     WriteDone(&'static str),
     /// The watch reads the files.
     Read,
+    /// The watch reads the files, and its reading is on its way until
+    /// [`Do::Back`].
+    Begin,
+    /// That reading comes back, and the files are read once more for each
+    /// reading it owes: as many as this, and no more.
+    Back(usize),
+    /// The todo file can be read again.
+    Opened,
     /// What the list shows, a line kept in sight with a `*`.
     Rows(&'static [&'static str]),
     /// A folder comes to the record's name, or goes: while it is there
@@ -1461,8 +1487,8 @@ enum Do {
 }
 
 use Do::{
-    Blocked, Copied, Folder, Hold, Keys, Lock, NoBoard, Read, Rows, Write,
-    WriteDone,
+    Back, Begin, Blocked, Copied, Folder, Hold, Keys, Lock, NoBoard, Opened,
+    Read, Rows, Write, WriteDone,
 };
 
 /// The todo file, what happens, and the todo and the done file then.
@@ -1700,13 +1726,7 @@ const STOPS: &[Stops] = &[
             Hold(Some(&Held("done.txt"))),
             Keys("u", DONE_HELD, (0, 1)),
             Hold(None),
-            Keys(
-                "<C-r>",
-                "finished the write that stopped: done.txt; redid: 1 done: \
-                 A; archived to done.txt; hides at the next key or in 2 \
-                 seconds",
-                (1, 0),
-            ),
+            Keys("<C-r>", REDONE_TOO, (1, 0)),
             Keys("u", "undid: 1 done: A", (0, 1)),
             Hold(Some(&Held("todo.txt"))),
             Keys("<C-r>", TODO_HELD, (1, 0)),
@@ -1749,13 +1769,7 @@ const STOPS: &[Stops] = &[
                 (0, 1),
             ),
             Hold(None),
-            Keys(
-                "<C-r>",
-                "finished the write that stopped: done.txt; redid: 1 done: \
-                 A; archived to done.txt; hides at the next key or in 2 \
-                 seconds",
-                (1, 0),
-            ),
+            Keys("<C-r>", REDONE_TOO, (1, 0)),
         ],
         ["\nB\n", "x 2026-09-29 A\n"],
     ),
@@ -1929,12 +1943,65 @@ const STOPS: &[Stops] = &[
         ],
         ["A\n\n", "x 2026-09-29 B\n"],
     ),
+    // An undo that stopped, where the files cannot be read as it left them,
+    // shows nothing of what it did: a reading from after it does, and the
+    // step is to be redone.
+    (
+        "A\nB\n",
+        &[
+            Keys("x", DONE, (1, 0)),
+            Hold(Some(&Shut)),
+            Keys("u", DONE_HELD, (0, 1)),
+            Rows(&["B"]),
+            Hold(None),
+            Opened,
+            Read,
+            Rows(&["A", "B"]),
+            Keys("<C-r>", REDONE_TOO, (1, 0)),
+            Keys("u", "undid: 1 done: A", (0, 1)),
+        ],
+        ["A\nB\n", ""],
+    ),
+    // A reading from before it is not one of the list it left: the files
+    // are read again, once.
+    (
+        "A\nB\n",
+        &[
+            Keys("x", DONE, (1, 0)),
+            Begin,
+            Hold(Some(&Shut)),
+            Keys("u", DONE_HELD, (0, 1)),
+            Rows(&["B"]),
+            Hold(None),
+            Opened,
+            Back(1),
+            Rows(&["A", "B"]),
+            Keys("<C-r>", REDONE_TOO, (1, 0)),
+            Keys("u", "undid: 1 done: A", (0, 1)),
+        ],
+        ["A\nB\n", ""],
+    ),
 ];
 
 /// `u` has as many steps as the first of `steps`, `<C-r>` as the second.
 fn holds_steps(model: &Model, steps: (usize, usize), name: &str) {
     let held = (model.hist.undo.len(), model.hist.redo.len());
     assert_eq!(held, steps, "{name}");
+}
+
+/// Hands `model` the reading `back` that was on its way, then reads the
+/// files once more for each of the `owed` readings it asks for, and no more.
+fn come_back(model: &mut Model, back: Option<Msg>, owed: usize, row: &str) {
+    let back = back.unwrap_or_else(|| panic!("{row}: no reading began"));
+    let mut asked = model.update(back);
+    for _ in 0..owed {
+        let [Cmd::After { msg, .. }] = &asked[..] else {
+            panic!("{row}: {asked:?}");
+        };
+        assert_eq!(msg, &Msg::Reload, "{row}");
+        asked = reload(model);
+    }
+    assert_eq!(asked, Vec::new(), "{row}");
 }
 
 /// Runs `script` in `model`, whose terminal fills `board`.
@@ -1948,9 +2015,17 @@ fn play(model: &mut Model, board: &Board, script: &[Do], row: &str) {
         fs::write(path, text).unwrap_or_else(|e| panic!("{e}"));
     };
     let mut lock = None;
+    let mut back = None;
     for step in script {
         match step {
             Hold(hooks) => model.live.hooks = *hooks,
+            Begin => back = Some(load_of(model.update(Msg::Reload)).read()),
+            Back(owed) => come_back(model, back.take(), *owed, row),
+            Opened => {
+                let mode = fs::Permissions::from_mode(0o644);
+                fs::set_permissions(dir.join("todo.txt"), mode)
+                    .unwrap_or_else(|e| panic!("{e}"));
+            }
             Lock(held) => {
                 drop(mem::replace(&mut lock, held.then(|| held_lock(&dir))));
             }

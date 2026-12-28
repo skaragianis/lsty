@@ -178,8 +178,9 @@ pub(crate) struct Live {
     pub(crate) shown: Shown,
     /// How many sync conflict copies there were at the last look.
     copies: usize,
-    /// Counts what changes the state shown. A reading that started under
-    /// an older number is out of date and dropped.
+    /// Counts what changes the state shown, and each write that left files
+    /// that cannot be read. A reading that started under an older number
+    /// is out of date and dropped.
     serial: u64,
     /// Whether the input being handled wrote the files.
     pub(crate) wrote: bool,
@@ -323,7 +324,8 @@ impl Model {
     }
 
     /// A reading is back. One that started before the state shown last
-    /// changed is dropped and owed again.
+    /// changed, or before a write that left nothing to show, is dropped and
+    /// owed again.
     pub(crate) fn on_loaded(&mut self, reading: Reading) -> Vec<Cmd> {
         let stale = reading.serial != self.live.serial;
         let owed =
@@ -393,6 +395,8 @@ impl Model {
         let unread = self.unread();
         if unread {
             self.kept = None;
+            // A reading on its way began before the write.
+            self.live.serial += 1;
         }
         let now = self.live.read.get_mut().as_ref().map(|(now, _)| now);
         let stands = wrote.and_then(|w| w.stands.as_ref());
