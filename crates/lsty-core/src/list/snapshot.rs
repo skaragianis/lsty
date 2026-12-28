@@ -190,6 +190,11 @@ impl TaskSet {
         }
     }
 
+    /// Takes every task out of the set, which keeps its room.
+    pub(super) fn clear(&mut self) {
+        self.0.fill(0);
+    }
+
     /// Puts `id` in the set, which has room for it, and says whether it was
     /// not in it yet.
     #[inline]

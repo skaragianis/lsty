@@ -10,6 +10,10 @@ use std::{
 
 use super::snapshot::{Snapshot, Task, TaskId, TaskSet};
 
+mod on_loop;
+
+pub(crate) use on_loop::OnLoop;
+
 /// Which links of a task a walk follows: `Snapshot::waits` or
 /// `Snapshot::blockers`.
 pub(crate) type Links = for<'a> fn(&'a Snapshot, &Task) -> &'a [TaskId];

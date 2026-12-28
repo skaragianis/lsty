@@ -682,6 +682,34 @@ fn beside(
     })
 }
 
+/// The first line, `A id:a/k` with `deps`, given a new id beside `n` done
+/// lines that `rest` gives.
+fn renewed_beside(
+    deps: &str,
+    n: usize,
+    rest: impl Fn(usize) -> String,
+) -> Counted {
+    let done = |i| format!("x 2026-09-01 {}\n", rest(i));
+    let new = |env: &Env<'_>| id(env, &target("1"), None);
+    beside(&format!("A id:a/k{deps}\n"), n, done, new)
+}
+
+/// `n` done lines X that wait for the first line, which gets a new id, and
+/// for a chain of `n` done lines, whose last waits for a done line for each
+/// X, which waits for that X: each is on a loop only a walk of the chain
+/// finds, and none says anything of the next.
+fn loops_through_a_chain(n: usize) -> Counted {
+    let end = |i: usize| format!(" dep:d{i}");
+    let ends: String = (0..n).map(end).collect();
+    let rest = |i: usize| match (i / n, i % n) {
+        (0, i) => format!("X id:x{i} dep:a/k dep:c0"),
+        (1, i) if i + 1 < n => format!("C id:c{i} dep:c{}", i + 1),
+        (1, i) => format!("C id:c{i}{ends}"),
+        (_, i) => format!("D id:d{i} dep:x{i}"),
+    };
+    renewed_beside("", 3 * n, rest)
+}
+
 /// A chain of done tasks, each waiting for the next, after a task that
 /// waits for itself, for the second line and for the chain, and one that
 /// waits for an id no line has.
@@ -943,6 +971,17 @@ const GROWTH_ROWS: &[Growth] = &[
         let each = |i| format!("T{i} id:t{i} dep:a/k\n");
         let new = |env: &Env<'_>| id(env, &target("1"), None);
         beside(&format!("A id:a/k{deps}\n"), n, each, new)
+    }),
+    // a walk for each done line on a loop as read would walk them all
+    ("an id given to a task on loops with many done", |n| {
+        let dep = |i: usize| format!(" dep:t{i}");
+        let deps: String = (0..n).map(dep).collect();
+        renewed_beside(&deps, n, |i| format!("T{i} id:t{i} dep:a/k"))
+    }),
+    ("an id given to a task a loop of many done waits for", |n| {
+        let next = |i: usize| (i + 1) % n;
+        let rest = |i| format!("T{i} id:t{i} dep:a/k dep:t{}", next(i));
+        renewed_beside("", n, rest)
     }),
     ("ids given to plain lines between twins", ids_between_twins),
     ("many with ids removed", |n| {
@@ -1216,6 +1255,20 @@ fn one_id_on_many_lines_costs_each_line_the_same() {
     for (step, days, most) in [(2, 100, 600), (100, 100, 450), (2, 1, 300)] {
         let looked = refused_on_halves(100, step, days).looked;
         assert!(looked < most, "halves, each {step}th of {days}: {looked}");
+    }
+}
+
+/// The walks that ask which tasks were on a loop stop once they reached 160
+/// tasks for each of the list, so a small list shows nothing: twice the lines
+/// cost twice as much.
+#[test]
+fn many_tasks_asked_for_their_loops_cost_each_the_same() {
+    let [small, large] = [600, 1200].map(loops_through_a_chain);
+    for (what, small, large) in [
+        ("reached", small.reached, large.reached),
+        ("entered", small.entered, large.entered),
+    ] {
+        assert!(large < 3 * small, "{small} {what}, then {large}");
     }
 }
 
