@@ -18,7 +18,7 @@ mod snapshot;
 mod sort;
 
 pub use counts::{Count, Rolled};
-pub(crate) use cycle::{Alone, Loops, Opening, Walk};
+pub(crate) use cycle::{Alone, Loops, OnLoop, Opening, Walk};
 #[cfg(test)]
 pub(crate) use cycle::{ENTERED, REACHED};
 #[cfg(test)]

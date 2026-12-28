@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     errs::{Clause, Code, Error, Field, Name, Ref, Result, Source},
-    list::{Loops, Snapshot, Task, TaskId, TaskSet},
+    list::{Loops, OnLoop, Snapshot, Task, TaskId, TaskSet},
     todotxt::{FEW, Line, scan},
 };
 
@@ -54,6 +54,7 @@ impl Tx {
             tx: self,
             after,
             loops,
+            were: OnLoop::new(&self.snap),
             gives_back: rules != Rules::Apply,
             ruled: RefCell::default(),
         };
@@ -62,11 +63,6 @@ impl Tx {
         let mut rows = self.rows_where(|row| row.moved || row.changed());
         rows.find_map(|(at, row)| look.row(row, task_at(at)))
             .or_else(|| look.closed())
-    }
-
-    /// Whether `task`, as read, was on a loop, through tasks open or done.
-    fn was_on_loop(&self, task: &Task) -> bool {
-        task.cycle() || self.snap.leads_to(task, task.task_id())
     }
 
     /// The task `task` of the list the write leaves as the write read it, in
@@ -259,6 +255,8 @@ struct Look<'a> {
     tx: &'a Tx,
     after: &'a Snapshot,
     loops: Loops<'a>,
+    /// The loops of the list as read.
+    were: OnLoop<'a>,
     /// Whether the write puts texts back, with links they had: an undo, a
     /// redo or a paste.
     gives_back: bool,
@@ -337,7 +335,7 @@ impl<'a> Look<'a> {
         if !self.loops.any(task) {
             return None;
         }
-        if !tx.led(task).is_some_and(|t| tx.was_on_loop(t)) {
+        if !tx.led(task).is_some_and(|t| self.were.has(t)) {
             return self.any(task);
         }
         self.ruled.borrow_mut().push(task);

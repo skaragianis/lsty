@@ -791,6 +791,109 @@ fn claim_and_threshold_words() {
     assert_eq!(tasks[6].threshold_text("2026-09-29"), "2026-09-29");
 }
 
+/// Line 1 and `n` done lines that wait for it. It waits for them all
+/// (`hub`), for the first alone (`far`), for none (`beside`), or for two done
+/// lines that share them (`split`); in `far` and `beside` each of the `n`
+/// waits for the next one too, round to the first.
+fn ringed(shape: &str, n: usize) -> Snapshot {
+    let dep = |i: usize| format!(" dep:t{i}");
+    let deps = |odd: &[usize]| -> String {
+        (0..n).filter(|i| odd.contains(&(i % 2))).map(dep).collect()
+    };
+    let round = matches!(shape, "far" | "beside");
+    let mut lines = match shape {
+        "hub" => vec![format!("A id:a{}", deps(&[0, 1]))],
+        "far" => vec!["A id:a dep:t0".to_owned()],
+        "beside" => vec!["A id:a".to_owned()],
+        _ => vec![
+            "A id:a dep:g dep:h".to_owned(),
+            format!("x 2026-09-28 G id:g{}", deps(&[0])),
+            format!("x 2026-09-28 H id:h{}", deps(&[1])),
+        ],
+    };
+    lines.extend((0..n).map(|i| {
+        let next = round.then(|| format!(" dep:t{}", (i + 1) % n));
+        format!("x 2026-09-28 T id:t{i} dep:a{}", next.unwrap_or_default())
+    }));
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    snapshot(&lines, &[])
+}
+
+/// The numbers below `n` in each order.
+fn orders(n: usize) -> Vec<Vec<usize>> {
+    let Some(last) = n.checked_sub(1) else {
+        return vec![Vec::new()];
+    };
+    let put = |order: Vec<usize>| {
+        (0..n).map(move |at| {
+            let mut order = order.clone();
+            order.insert(at, last);
+            order
+        })
+    };
+    orders(last).into_iter().flat_map(put).collect()
+}
+
+/// The numbers below `n` from each of them on, round, and each of those
+/// backwards.
+fn turns(n: usize) -> Vec<Vec<usize>> {
+    let turn = |by| (0..n).map(move |i| (i + by) % n);
+    let both = |by| [turn(by).collect(), turn(by).rev().collect()];
+    (0..n).flat_map(both).collect()
+}
+
+/// What is said of each task, asked one after another and all again, is what
+/// a walk from it says: in each list of three lines, in rings, and where a
+/// line stands between two loops, however few tasks the walks may reach
+/// before the classes are searched.
+#[test]
+fn a_task_is_said_to_be_on_a_loop_as_a_walk_from_it_says() {
+    let rings = ["hub", "far", "beside", "split"]
+        .into_iter()
+        .flat_map(|shape| [2, 3, 5, 9].map(|n| ringed(shape, n)));
+    let turned = (0..1 << 12).map(three).chain(rings).map(|snap| {
+        let turns = turns(snap.tasks().len());
+        (snap, turns)
+    });
+    // a walk from P goes over the other loop too: a class started there and
+    // one started here are not one
+    let apart = snapshot(
+        &[
+            "x 2026-09-28 P id:p dep:q dep:r dep:v dep:x",
+            "x 2026-09-28 Q id:q dep:p",
+            "x 2026-09-28 R id:r dep:p",
+            "x 2026-09-28 V id:v dep:p",
+            "x 2026-09-28 M id:m dep:m",
+            "x 2026-09-28 X id:x dep:m",
+        ],
+        &[],
+    );
+    let mut said = [false; 2];
+    let (mut reached, mut entered) = (0, 0);
+    let lists = turned.chain([(apart, orders(6))]);
+    for (nth, (snap, orders)) in lists.enumerate() {
+        let walk = |t: &Task| t.cycle() || snap.leads_to(t, t.task_id());
+        let walks: Vec<bool> = snap.tasks().iter().map(walk).collect();
+        REACHED.set(0);
+        ENTERED.set(0);
+        let dears = [0, 1, 4, 12, usize::MAX];
+        let each = orders.iter().flat_map(|o| dears.map(|dear| (o, dear)));
+        for (order, dear) in each {
+            let on = cycle::OnLoop::within(&snap, dear);
+            for &i in order.iter().chain(order) {
+                let has = on.has(&snap.tasks()[i]);
+                assert_eq!(has, walks[i], "{nth}: {i} of {order:?}, {dear}");
+                said[usize::from(has)] = true;
+            }
+        }
+        reached += REACHED.get();
+        entered += ENTERED.get();
+    }
+    assert_eq!(said, [true; 2], "both are said");
+    // what a walk found and the next forgot moves no answer, only these
+    assert_eq!((reached, entered), (260_003, 59_318), "walked, searched");
+}
+
 /// The line, then the text of its started and ended stamps.
 type Stamps = (
     &'static str,
