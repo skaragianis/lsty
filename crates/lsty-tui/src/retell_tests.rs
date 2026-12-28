@@ -9,7 +9,7 @@ use crate::{
     messages::Tone,
     model::Model,
     test_util::{Board, alone, deps, keys, reload, started, workdir},
-    yank::{FEW, SOUGHT},
+    yank::owed::{FEW, SOUGHT},
 };
 
 /// A press of keys and the message after them; what another writer does to
