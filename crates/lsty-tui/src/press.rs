@@ -14,11 +14,12 @@ use lsty_core::{
 };
 
 use crate::{
+    again::Again,
     cmdline::{NamedRows, split_line},
     field::Field,
     focus::Focus,
     hints,
-    history::{Again, Step},
+    history::Step,
     model::{Lost, Model},
     panel::Panel,
     prompt::Kind as PromptKind,

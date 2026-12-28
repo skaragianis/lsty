@@ -17,6 +17,7 @@ use lsty_core::{
 
 use super::{super::archived::claimed_by, *};
 use crate::{
+    again::Again,
     fuzzing::{
         At, Link, Said, Same, Side, Tagged, archived_as, asked,
         clip::{self, Clip, clip_after, unrelinked, unrestored},
@@ -33,7 +34,7 @@ use crate::{
         shown,
         waits::{blocked_at, no_loop_closed, waits_on},
     },
-    history::{Again, Pair},
+    history::Pair,
     msg::Cmd,
     test_util::{Board, keys},
 };
