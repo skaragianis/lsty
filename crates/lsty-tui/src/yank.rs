@@ -20,8 +20,9 @@ use lsty_core::{
 
 use crate::{
     actions::Stands,
+    again::Again,
     hints::dim,
-    history::{Again, History, StepId, Way},
+    history::{History, StepId, Way},
     messages::{Tone, notice},
     model::Model,
     msg::Cmd,

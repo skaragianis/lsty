@@ -15,6 +15,7 @@ use lsty_core::{
 };
 
 use crate::{
+    again::Again,
     candidates::Sources,
     chips::title_path,
     columns::Natural,
@@ -24,7 +25,7 @@ use crate::{
     filters::Refilter,
     focus::{Focus, Keys, WindowOnly},
     hints,
-    history::{Again, History, Way},
+    history::{History, Way},
     insert::Draft,
     layout::shown_detail,
     line::Line,
