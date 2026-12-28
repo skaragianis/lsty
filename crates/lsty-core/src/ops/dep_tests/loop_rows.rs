@@ -102,6 +102,29 @@ pub(super) const ROWS: &[Case] = &[
             ok("A id:new dep:new dep:b\nB id:b dep:new\nC dep:new\n"),
         )],
     },
+    // each done task was on a loop when read: the new id closes none
+    Case {
+        name: "a new id of a task on loops with two done ones is written",
+        todo: "A id:a/k dep:b dep:c\nx 2026-09-28 B id:b dep:a/k\n\
+               x 2026-09-28 C id:c dep:a/k\n",
+        done: None,
+        steps: &[step(
+            Call::Id("1", Some("new")),
+            ok("A id:new dep:b dep:c\nx 2026-09-28 B id:b dep:new\n\
+                x 2026-09-28 C id:c dep:new\n"),
+        )],
+    },
+    Case {
+        name: "a new id two done tasks on a loop wait for is written",
+        todo: "A id:a/k\nx 2026-09-28 B id:b dep:a/k dep:c\n\
+               x 2026-09-28 C id:c dep:a/k dep:b\n",
+        done: None,
+        steps: &[step(
+            Call::Id("1", Some("new")),
+            ok("A id:new\nx 2026-09-28 B id:b dep:new dep:c\n\
+                x 2026-09-28 C id:c dep:new dep:b\n"),
+        )],
+    },
     // more links go than are looked over for the next that stood
     Case {
         name: "del of nine tasks before the one on a cycle is written",
