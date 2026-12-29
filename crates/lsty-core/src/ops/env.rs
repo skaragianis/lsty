@@ -6,6 +6,7 @@ use super::{
     ids::{IdSource, OsIds},
     refs::Target,
     result::Outcome,
+    tx::Tx,
 };
 use crate::{
     config::Config,
@@ -106,6 +107,20 @@ pub enum Unmarked {
 #[cfg(feature = "fuzzing")]
 pub(crate) type Staged = [Vec<u8>; 2];
 
+/// What an operation read and staged when it refused with a hint that
+/// quotes a line, for a caller that prints the refusal before it lets them
+/// go: to make room for a long line, the allocator goes over every small
+/// block given back before it. Memory alone: the lock is let go with the
+/// refusal.
+#[derive(Default)]
+pub struct Kept(Cell<Option<Box<Tx>>>);
+
+impl Kept {
+    pub(super) fn keep(&self, tx: Tx) {
+        self.0.set(Some(Box::new(tx)));
+    }
+}
+
 /// Everything an operation reads from outside the list: the files, the
 /// configuration, the clock and how to wait for the lock.
 #[derive(Clone)]
@@ -150,6 +165,9 @@ pub struct Env<'a> {
     /// the caller can show them and name its tasks by them; and a write
     /// that stopped the lists as it left them, when they can be read.
     pub read_back: Option<&'a Cell<Option<Snapshot>>>,
+    /// Where a refusal whose hint quotes a line leaves all it read, which
+    /// `read_back` then does not get.
+    pub kept: Option<&'a Kept>,
     /// Where a refusal leaves the todo and done files as its write staged
     /// them when it refused, for a check to read the refusal against.
     #[cfg(feature = "fuzzing")]
@@ -206,6 +224,7 @@ impl<'a> Env<'a> {
             dry: false,
             unmarked: Unmarked::Complete,
             read_back: None,
+            kept: None,
             #[cfg(feature = "fuzzing")]
             would_back: None,
             stopped: None,
