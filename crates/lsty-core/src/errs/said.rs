@@ -7,12 +7,12 @@ use std::{
 };
 
 use super::{
-    FoundId, Nr, Source,
+    FoundId, Guard, Nr, Source,
     clause::{
         Before, ById, Clause, Count, Fail, Fixed, Hint, Of, Settle, Shown,
         Words,
     },
-    quote::shell_words,
+    quote::{SHELL, shell_words},
     words,
 };
 
@@ -317,6 +317,8 @@ pub(crate) struct LineRef {
 pub(crate) enum Part<'a> {
     /// Text, which may be the text of a task and is never read again.
     Text(Cow<'a, [u8]>),
+    /// The guard of a hint: the text of the line it quotes.
+    Guard(&'a Guard),
     /// A task.
     Name(&'a Name),
     /// Tasks, set apart by commas.
@@ -397,6 +399,11 @@ impl Part<'_> {
     ) -> Option<()> {
         match self {
             Self::Text(text) => append(out, text),
+            Self::Guard(text) => {
+                out.extend_from_slice(b"--expect '");
+                text.write(&SHELL, out).ok();
+                out.push(b'\'');
+            }
             Self::Name(n) => n.say(out, name, selected)?,
             Self::Names(names) => {
                 for (i, n) in names.iter().enumerate() {

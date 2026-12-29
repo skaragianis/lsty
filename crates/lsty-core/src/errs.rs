@@ -21,14 +21,12 @@ pub use clause::{
     Status, Sys, TaskWords, Tasks, Token, Tui, Usage, Verb, Waits, Way, Why,
     Words,
 };
-pub(crate) use quote::quoted;
-pub use quote::{quote, shown};
+pub use quote::{Escapes, Guard, SHELL, quote, shown};
 pub(crate) use said::{LineRef, Staged, StagedRow};
 pub use said::{Lsty, Msg, Name, Place, render_all};
 pub use words::{LIST_CHANGED, counted, pass_words};
 
 pub use crate::todotxt::{FoundId, Id, Nr};
-use crate::visible::is_gap;
 
 #[cfg(test)]
 mod quote_tests;
@@ -46,30 +44,15 @@ fn text_of(bytes: Vec<u8>) -> String {
 /// `bytes` as text, with one U+FFFD for each byte that is not part of a
 /// valid UTF-8 sequence.
 pub fn lossy(bytes: &[u8]) -> String {
+    if let Ok(text) = str::from_utf8(bytes) {
+        return text.to_owned();
+    }
     let mut out = String::with_capacity(bytes.len());
     for chunk in bytes.utf8_chunks() {
         out.push_str(chunk.valid());
         out.extend(chunk.invalid().iter().map(|_| '\u{fffd}'));
     }
     out
-}
-
-/// Collapses every run of gaps, as drawn, to one space and trims both
-/// ends; a byte that is not UTF-8 is part of a word.
-pub(crate) fn squash_bytes(bytes: &[u8]) -> Vec<u8> {
-    let mut spaced = Vec::with_capacity(bytes.len());
-    for chunk in bytes.utf8_chunks() {
-        for c in chunk.valid().chars() {
-            let c = if is_gap(c) { ' ' } else { c };
-            spaced.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
-        }
-        spaced.extend_from_slice(chunk.invalid());
-    }
-    let words: Vec<&[u8]> = spaced
-        .split(|b| *b == b' ')
-        .filter(|w| !w.is_empty())
-        .collect();
-    words.join(&b' ')
 }
 
 /// Exit code of an I/O or internal error.

@@ -300,7 +300,7 @@ fn hinted(hint: &mut Hint) -> Result<Vec<Part<'_>>, Unchecked> {
         Hint::StartFirst(call) => named(call.parts_mut().1, []),
         Hint::NewId(at, expect) | Hint::RenewId(at, expect) => vec![
             Part::Name(Slot::One(at)),
-            Part::Text(Lie::HintExpect, expect),
+            Part::Text(Lie::HintExpect, &mut expect.0),
         ],
         Hint::ById(by) => by_id(by),
         Hint::PriorityFirst(p) => {
@@ -332,7 +332,7 @@ fn by_id(by: &mut ById) -> Vec<Part<'_>> {
             vec![
                 Part::Sibling(Leaf::Verb(verb)),
                 Part::Text(Lie::ByIdText, handle),
-                Part::Text(Lie::ByIdText, text),
+                Part::Text(Lie::ByIdText, &mut text.0),
             ]
         }
         ById::Call(id, command, rest) => {

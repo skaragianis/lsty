@@ -1,17 +1,17 @@
 //! The id index: task indices sorted by id, then by position, so one id's
 //! tasks are a contiguous run in file order.
 
-use std::{ops::Range, path::Path};
+use std::{io::Write as _, ops::Range, path::Path};
 
 use super::snapshot::{Next, Snapshot, Task, Twins};
 use crate::{
     errs::{
-        Clause, Code, Error, Field, FoundId, Hint, Id, Msg, Name, Nr, Ref,
-        Result, Shown, Source, lossy, quoted, squash_bytes,
+        Clause, Code, Error, Field, FoundId, Guard, Hint, Id, Msg, Name, Nr,
+        Ref, Result, Shown, Source, lossy,
     },
     fsio,
     todotxt::Line,
-    visible::visible_bytes,
+    visible::write_seen,
 };
 
 impl Name {
@@ -507,14 +507,15 @@ pub(crate) fn twin_error(
 /// A task's text as a person sees it, its whitespace squashed: the one
 /// form a guard is printed and compared in.
 pub(crate) fn seen_text(text: &[u8]) -> Vec<u8> {
-    visible_bytes(&squash_bytes(text)).into_owned()
+    let mut seen = Vec::with_capacity(text.len());
+    write_seen(text, |part| seen.write_all(part)).ok();
+    seen
 }
 
-/// The `--expect` argument a hint gives to guard `task` by its own text,
-/// quoted so that a shell reads it back as that text.
-pub(crate) fn expect_arg(snap: &Snapshot, task: &Task) -> String {
-    let text = lossy(&seen_text(&snap.line(task).text()));
-    format!("--expect {}", quoted(&text))
+/// The argument of the `--expect` a hint gives to guard `task` by its own
+/// text.
+pub(crate) fn expect_arg(snap: &Snapshot, task: &Task) -> Guard {
+    Guard(snap.line(task).text())
 }
 
 pub(crate) fn no_task(id: &[u8]) -> Error {
