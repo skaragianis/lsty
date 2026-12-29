@@ -72,6 +72,9 @@ struct Session<'a> {
     todosh: Todosh,
     /// `TODOTXT_VERBOSE` not above 0: no confirmations, no footer.
     quiet: bool,
+    /// What a refused command read, when its hint quotes a line: let go
+    /// once the refusal is printed, under `--json` too.
+    read: ops::Kept,
 }
 
 impl<'a> Session<'a> {
@@ -88,6 +91,7 @@ impl<'a> Session<'a> {
             err_painter: None,
             todosh: Todosh::default(),
             quiet: false,
+            read: ops::Kept::default(),
         }
     }
 
@@ -193,6 +197,7 @@ impl<'a> Session<'a> {
         let mut ops = ops::Env::new(&found, &config, &clock);
         ops.create = self.has(Opt::Create);
         ops.actor = actor;
+        ops.kept = Some(&self.read);
         let call = Call {
             paint,
             by_number: Cell::default(),

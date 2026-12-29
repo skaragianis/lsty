@@ -132,24 +132,38 @@ where
     tx.actor = env.actor.clone();
     tx.archives = env.config.auto_archive;
     tx.records = env.record_undo && !env.dry;
-    if let Err(mut e) = planned(env, &mut tx, rules, plan) {
-        e.names_mut().for_each(|name| tx.as_read(name));
-        #[cfg(feature = "fuzzing")]
-        if let Some(slot) = env.would_back {
-            slot.set(Some([tx.todo.build(), tx.done.build()]));
-        }
-        // Only a reading made here is worth showing: it says what is there.
-        // The names in the error are lines of it.
-        if held.is_none() {
-            env.give_back(Arc::unwrap_or_clone(tx.snap));
-        }
-        return Err(told(e, tx.finished.as_ref()));
+    if let Err(e) = planned(env, &mut tx, rules, plan) {
+        return Err(refused(env, tx, held, e));
     }
     let sealed = tx.seal();
     if pass.done == Mode::Shared && sealed.stages_done() {
         return Ok(None);
     }
     sealed.write(env, action).map(Some)
+}
+
+/// The refusal `e` of the plan on `tx`, as it is told, once the caller has
+/// what it asked for of what was read; `held` when that is its own reading.
+fn refused(
+    env: &Env<'_>,
+    tx: Tx,
+    held: Option<&Snapshot>,
+    mut e: Error,
+) -> Error {
+    e.names_mut().for_each(|name| tx.as_read(name));
+    #[cfg(feature = "fuzzing")]
+    if let Some(slot) = env.would_back {
+        slot.set(Some([tx.todo.build(), tx.done.build()]));
+    }
+    let e = told(e, tx.finished.as_ref());
+    if let Some(kept) = env.kept.filter(|_| e.quotes_line()) {
+        kept.keep(tx);
+    } else if held.is_none() {
+        // Only a reading made here is worth showing: it says what is there.
+        // The names in the error are lines of it.
+        env.give_back(Arc::unwrap_or_clone(tx.snap));
+    }
+    e
 }
 
 /// Checks that the lines the action was aimed at are there, lets `plan`

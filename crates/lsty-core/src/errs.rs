@@ -402,8 +402,8 @@ impl Error {
     /// Sets the hint printed after the message. An empty hint is no hint.
     #[must_use]
     pub fn with_hint(mut self, hint: impl Into<Msg>) -> Self {
-        let hint = hint.into();
-        self.0.hinted = Some(hint).filter(|h| !h.cli().is_empty());
+        // not drawn to tell, for it can quote a line: each clause has words
+        self.0.hinted = Some(hint.into()).filter(|h| !h.clauses().is_empty());
         self
     }
 
@@ -505,10 +505,14 @@ impl Error {
         hint.map(|m| text_of(m.render(Name::cli, lsty, false)))
     }
 
-    /// Lets the hint go, for a caller that has drawn it: what it quotes
-    /// of a line is not held while the lines are printed.
-    pub fn drop_hint(&mut self) {
-        self.0.hinted = None;
+    /// Whether the hint gives a line's own text to give that line a new
+    /// id: the hint that is as long as a line of the list.
+    pub(crate) fn quotes_line(&self) -> bool {
+        let hint = self.0.hinted.as_ref().and_then(Msg::clause);
+        matches!(
+            hint,
+            Some(Clause::Hint(_, Hint::NewId(..) | Hint::RenewId(..)))
+        )
     }
 
     /// The hint, as [`Self::hint`] gives it, taken out of the error: the

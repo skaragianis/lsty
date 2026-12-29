@@ -59,7 +59,7 @@ pub use del::del;
 pub use dep::{dep, undep};
 pub use due::due;
 pub use edit::{EditPlan, edit, prepare_edit};
-pub use env::{Actor, Env, Owner, Toggle, Unmarked};
+pub use env::{Actor, Env, Kept, Owner, Toggle, Unmarked};
 pub use expect::{id_hint, name_by_id};
 pub use finish::finish;
 pub use grant::{DEAD_DEP, Grant};
