@@ -5,7 +5,7 @@ mod fail;
 use std::{borrow::Cow, fmt};
 
 use super::{
-    Name, Source,
+    Guard, Name, Source,
     clause::{
         Added, After, Back, Before, Blocker, ById, Call, Clause, Count, Did,
         Fail, Failed, File, First, Fixed, Given, Hidden, Hint, Notice, Of,
@@ -85,6 +85,13 @@ impl<'a> W<'a> {
         if !text.is_empty() {
             self.0.push(Part::Text(text));
         }
+        self
+    }
+
+    /// ` ` and the guard of a hint, for the line of this `text`.
+    fn guard(mut self, text: &'a Guard) -> Self {
+        self = self.t(" ");
+        self.0.push(Part::Guard(text));
         self
     }
 
@@ -620,13 +627,15 @@ fn hinted<'a>(w: W<'a>, keys: Before, hint: &'a Hint) -> W<'a> {
             .lsty(keys)
             .t("id ")
             .n(at)
-            .t(format!(" {expect} to give one a new id")),
+            .guard(expect)
+            .t(" to give one a new id"),
         Hint::RenewId(at, expect) => w
             .t("use ")
             .lsty(keys)
             .t("id ")
             .n(at)
-            .t(format!(" {expect} to give it a new id")),
+            .guard(expect)
+            .t(" to give it a new id"),
         Hint::ById(by) => by_id(w, keys, by),
         Hint::PriorityFirst(p) => {
             w.t(format!("give the priority first, as ({p})"))
@@ -646,9 +655,9 @@ fn hinted<'a>(w: W<'a>, keys: Before, hint: &'a Hint) -> W<'a> {
 fn ran<'a>(w: W<'a>, call: &'a Call) -> W<'a> {
     let mut w = w.t(call.verb().name());
     // with room for the words after them, for which it would double
-    w.0.reserve(call.names().len() + 8);
+    w.0.reserve(call.names().len() + 2 * call.guards().len() + 8);
     w.0.extend(call.names().iter().map(Part::Name));
-    let w = call.guards().iter().fold(w, |w, g| w.t(format!(" {g}")));
+    let w = call.guards().iter().fold(w, W::guard);
     let w = options(w, call.given());
     match call.after() {
         After::None => w,
@@ -679,7 +688,8 @@ fn by_id<'a>(w: W<'a>, keys: Before, by: &'a ById) -> W<'a> {
             let w = w
                 .t("use id: \u{2014} ")
                 .lsty(keys)
-                .t(format!("{} {handle} {expect}", verb.name()));
+                .t(format!("{} {handle}", verb.name()))
+                .guard(expect);
             options(w, *given)
         }
         ById::Call(id, ..) => w.t(format!("use id:{id}")).again(by),
@@ -1334,7 +1344,7 @@ mod tests {
                 Hint::ById(ById::Use(
                     Verb::Do,
                     "k3".into(),
-                    "--expect 't'".into(),
+                    Guard(b"t".into()),
                     Given::default(),
                 ))
                 .into(),
@@ -1552,7 +1562,7 @@ mod tests {
                 "2, 3 now wait for id:k",
             ),
             (
-                Hint::RenewId(n("1"), "--expect 'Fix'".into()).into(),
+                Hint::RenewId(n("1"), Guard(b"Fix".into())).into(),
                 "use lsty id 1 --expect 'Fix' to give it a new id",
             ),
             (

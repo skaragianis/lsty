@@ -120,11 +120,20 @@ fn read_back(shell: &[&str], line: &str) -> Option<String> {
 
 #[test]
 fn a_shell_reads_a_printed_word_back() {
-    let words: Vec<String> = WORDS.iter().map(|w| w.0.into()).collect();
+    // longer than what is written at a time, a character across its end,
+    // and nothing but quotes for longer than that
+    let [a, b, q] =
+        [("a", 127), ("b", 300), ("'", 300)].map(|(s, n)| s.repeat(n));
+    let r = r"'\''".repeat(300);
+    let long = (
+        format!(r"{a}é{b}'x\{a}{q}é"),
+        format!(r"'{a}é{b}'\''x'\\'{a}{r}é'"),
+    );
+    let rows = WORDS.iter().map(|w| (w.0.into(), w.1.into()));
+    let (words, want): (Vec<String>, Vec<String>) = rows.chain([long]).unzip();
     let newline = ["a\n".to_owned()];
     let printed = shell_words(&words, false).unwrap();
-    let want: String = WORDS.iter().map(|w| w.1.to_owned() + " ").collect();
-    assert_eq!(printed, want);
+    assert_eq!(printed, want.join(" ") + " ");
     assert!(!printed.contains(is_raw));
     // a command substitution would drop it; JSON holds it as it is
     assert_eq!(shell_words(&newline, false), None);

@@ -9,7 +9,7 @@ pub use fail::{
 };
 use jiff::civil::Date;
 
-use super::{Msg, Name, Nr, Source, lossy};
+use super::{Guard, Msg, Name, Nr, Source, lossy};
 use crate::{
     priority::Priority,
     todotxt::{Holder, Kind, Line, is_claim_key},
@@ -639,9 +639,9 @@ pub enum Hint {
     StartFirst(Call),
     /// Give the task, by its text, a new id: one of the lines it shares
     /// its id with.
-    NewId(Name, String),
+    NewId(Name, Guard),
     /// Give the task, by its text, a new id: its own does not find it.
-    RenewId(Name, String),
+    RenewId(Name, Guard),
     /// Name the tasks by id.
     ById(ById),
     /// Give the priority first.
@@ -664,7 +664,7 @@ pub enum Hint {
 pub struct Call {
     verb: Verb,
     names: Vec<Name>,
-    guards: Vec<String>,
+    guards: Vec<Guard>,
     given: Given,
     after: After,
 }
@@ -683,7 +683,7 @@ impl Call {
     pub(crate) const fn chosen(
         verb: Verb,
         names: Vec<Name>,
-        guards: Vec<String>,
+        guards: Vec<Guard>,
         after: After,
     ) -> Self {
         let given = Given {
@@ -721,8 +721,9 @@ impl Call {
         &mut self.names
     }
 
-    /// The `--expect` of each number it names, after the names.
-    pub fn guards(&self) -> &[String] {
+    /// The text of the line of each number it names, for its `--expect`,
+    /// after the names.
+    pub fn guards(&self) -> &[Guard] {
         &self.guards
     }
 
@@ -760,7 +761,7 @@ impl Call {
 pub enum ById {
     /// Run the command by id, on the handle, with the text and the
     /// options it takes.
-    Use(Verb, String, String, Given),
+    Use(Verb, String, Guard, Given),
     /// Run the call again with the id in place of its number: the id, the
     /// command and the words after the number.
     Call(String, String, Vec<String>),

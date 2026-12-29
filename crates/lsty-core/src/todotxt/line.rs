@@ -502,14 +502,24 @@ impl Line {
     /// The description's plain words, without projects, contexts or tags,
     /// joined by single spaces.
     pub fn text(&self) -> Vec<u8> {
+        let words = || self.tokens.iter().filter(|t| t.kind == Kind::Word);
         // Exactly as long as it gets: a list of blockers keeps the texts.
-        let len = self.of_kind(Kind::Word).map(|t| t.text.len() + 1).sum();
+        let len = words().map(|t| t.end - t.start + 1).sum();
         let mut out = Vec::with_capacity(usize::saturating_sub(len, 1));
-        for tok in self.of_kind(Kind::Word) {
+        // Words that follow each other, one space between, go in as one.
+        let mut words = words().peekable();
+        while let Some(Token { start, mut end, .. }) = words.next() {
+            let follows = |t: &Token, end| {
+                t.start == end + 1 && self.raw.get(end) == Some(&b' ')
+            };
+            while let Some(next) = words.next_if(|t| follows(t, end)) {
+                end = next.end;
+            }
             if !out.is_empty() {
                 out.push(b' ');
             }
-            out.extend_from_slice(tok.text);
+            let run = self.raw.get(start..end);
+            out.extend_from_slice(run.unwrap_or_default());
         }
         out
     }
