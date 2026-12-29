@@ -1,8 +1,11 @@
 //! `held_back`, which lights `x` and `T`, against the calls it speaks for.
 
-use super::{Code, Op, Source, Toggle, apply, folder};
+use std::{fs::File, io, ops::RangeInclusive};
+
+use super::{Code, Dir, Op, Source, Toggle, apply, folder};
 use crate::{
     errs::{After, Given, Verb},
+    fsio::Hooks,
     list::{Snapshot, State, Task, test_util::snapshot},
     ops::{
         Actor, Keeps, append, held_back, passing,
@@ -34,10 +37,28 @@ fn lists(lines: &'static [&str]) -> Vec<Vec<&'static str>> {
 /// A record of a third day.
 const OLDER: &str = "x 2026-09-26 B id:k";
 
+/// Writes that do not wait for the disk: the choices make thousands.
+struct Unsynced;
+
+impl Hooks for Unsynced {
+    fn sync_file(&self, _: &File) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn sync_dir(&self, _: &File) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 /// Asks `held_back` of the lines `chosen` by a bit each, in both files, as
-/// `op` moves them, and then runs `op`.
-fn agrees((todo, done): (&[&str], &[&str]), chosen: u32, op: Op) {
-    let snap = snapshot(todo, done);
+/// `op` moves them, and then runs `op`. The folder of the files is `kept`
+/// for the next choice when the call is refused, which writes nothing.
+fn agrees(
+    (todo, done): (&[&str], &[&str]),
+    (snap, kept): (&Snapshot, &mut Option<Dir>),
+    chosen: u32,
+    op: Op,
+) {
     let is_chosen = |t: &Task| chosen >> t.task_id().index() & 1 == 1;
     let is_open = |t: &Task| t.state() != State::Done;
     let archives = matches!(op, Op::Do(_));
@@ -53,7 +74,7 @@ fn agrees((todo, done): (&[&str], &[&str]), chosen: u32, op: Op) {
     // the first of a list this small walks its id, any other has the set
     let keeps = Keeps::default();
     let asked: Vec<_> = (picked.iter().filter(|t| leaves(t)))
-        .map(|t| held_back((&snap, &keeps), t, dest, leaves))
+        .map(|t| held_back((snap, &keeps), t, dest, leaves))
         .collect();
     let held = asked.contains(&Some(true)).then_some(Code::Ambiguous);
     if held.is_none() && asked.contains(&None) {
@@ -66,10 +87,14 @@ fn agrees((todo, done): (&[&str], &[&str]), chosen: u32, op: Op) {
     let text = |lines: &[&str]| {
         lines.iter().flat_map(|l| [*l, "\n"]).collect::<String>()
     };
-    let dir = folder(text(todo), Some(&text(done)));
-    let refused = apply(&dir.env(), op, &refs).err().map(|e| e.code());
+    let new = || folder(text(todo), Some(&text(done)));
+    let dir = kept.take().unwrap_or_else(new);
+    let mut env = dir.env();
+    env.hooks = &Unsynced;
+    let refused = apply(&env, op, &refs).err().map(|e| e.code());
     assert_eq!(held, refused, "{name}");
-    steps_agree((&snap, &keeps), &picked, refused.is_some(), &name);
+    steps_agree((snap, &keeps), &picked, refused.is_some(), &name);
+    *kept = refused.map(|_| dir);
 }
 
 /// Asks, of a line of the done file `picked` alone, for the step a hint
@@ -97,15 +122,21 @@ fn steps_agree(
     }
 }
 
-/// [`agrees`] for every choice of the first `n` lines.
-fn all_agree(files: (&[&str], &[&str]), n: usize, op: Op) {
-    for chosen in 1..1_u32 << n {
-        agrees(files, chosen, op);
+/// [`agrees`] for each of `choices`.
+fn all_agree(files: (&[&str], &[&str]), choices: RangeInclusive<u32>, op: Op) {
+    let (snap, mut kept) = (snapshot(files.0, files.1), None);
+    for chosen in choices {
+        agrees(files, (&snap, &mut kept), chosen, op);
     }
 }
 
-#[test]
-fn a_task_is_held_back_as_the_call_refuses_it() {
+/// Every choice of the first `n` lines.
+fn any(n: usize) -> RangeInclusive<u32> {
+    1..=(1 << n) - 1
+}
+
+/// The todo lists that are `part` of `PARTS`, each beside every done list.
+fn part_agrees(part: usize) {
     let mut dones = lists(&DONE);
     dones.retain(|done| done.is_sorted());
     // records of three days, where not each has its half in the todo file
@@ -113,19 +144,47 @@ fn a_task_is_held_back_as_the_call_refuses_it() {
     dones.extend([[a, b, c], [a, c, b], [b, a, c]].map(Vec::from));
     dones.extend([[b, c, a], [c, a, b], [c, b, a]].map(Vec::from));
     dones.push(DONE.to_vec());
-    // another text of its day, or a second record of it, is no half
-    agrees((&TODO[1..], &[DONE[2], b, c]), 0b01100, Op::Reopen);
-    agrees((&TODO[2..], &[a, a, b, c]), 0b01110, Op::Reopen);
-    // nor is the first of two copies
-    let tagged = "x 2026-09-28 B id:k t:1";
-    agrees((&[tagged, TODO[0]], &[a]), 0b100, Op::Reopen);
-    for todo in lists(&TODO) {
+    for todo in lists(&TODO).iter().skip(part).step_by(PARTS.len()) {
         for done in &dones {
-            all_agree((&todo, done), todo.len() + done.len(), Op::Reopen);
+            let n = todo.len() + done.len();
+            all_agree((todo, done), any(n), Op::Reopen);
         }
         let done = &DONE[..1];
-        all_agree((&todo, done), todo.len(), Op::Do(Toggle::On));
+        all_agree((todo, done), any(todo.len()), Op::Do(Toggle::On));
     }
+}
+
+/// The test of each part.
+macro_rules! parts {
+    ($($name:ident)*) => {
+        const PARTS: &[&str] = &[$(stringify!($name)),*];
+        $(
+            #[test]
+            fn $name() {
+                let name = stringify!($name);
+                part_agrees(PARTS.iter().position(|p| *p == name).unwrap());
+            }
+        )*
+    };
+}
+
+parts! {
+    a_task_is_held_back_as_the_call_refuses_it_0
+    a_task_is_held_back_as_the_call_refuses_it_1
+    a_task_is_held_back_as_the_call_refuses_it_2
+    a_task_is_held_back_as_the_call_refuses_it_3
+}
+
+#[test]
+fn a_task_beside_no_half_is_held_back_as_the_call_refuses_it() {
+    let [a, b, c] = [DONE[0], DONE[1], OLDER];
+    let one = |chosen| chosen..=chosen;
+    // another text of its day, or a second record of it
+    all_agree((&TODO[1..], &[DONE[2], b, c]), one(0b01100), Op::Reopen);
+    all_agree((&TODO[2..], &[a, a, b, c]), one(0b01110), Op::Reopen);
+    // the first of two copies
+    let tagged = "x 2026-09-28 B id:k t:1";
+    all_agree((&[tagged, TODO[0]], &[a]), one(0b100), Op::Reopen);
 }
 
 /// A line of the done file beside its twin needs a new id first, whatever is
