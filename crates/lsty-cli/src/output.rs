@@ -3,10 +3,11 @@
 use std::{
     borrow::Borrow,
     io::{self, Write},
+    mem,
 };
 
 use lsty_core::{
-    errs::{self, Error, Field as ErrField, Ref},
+    errs::{self, Drawn, Error, Escapes, Field as ErrField, Ref},
     visible::{is_raw, visible_bytes},
 };
 
@@ -103,7 +104,7 @@ impl Field {
 
     /// A field whose value is written by the [`Streamer`] of the output.
     pub(crate) fn streamed(key: &'static str) -> Self {
-        Self::new(key, Json::raw(STREAMED.to_owned()))
+        Self::new(key, Json::raw(STREAMED.to_string()))
     }
 
     /// A string field.
@@ -159,7 +160,7 @@ pub(crate) type Streamer = Box<dyn FnOnce(&mut dyn Write) -> io::Result<()>>;
 
 /// The text that stands in the envelope for the value of a streamed field.
 /// No JSON text holds it: a NUL is escaped in a string.
-const STREAMED: &str = "\0";
+const STREAMED: char = '\0';
 
 /// What a handler returns: the fields that follow `today` in the JSON
 /// envelope, and the lines printed without `--json`. Lines are bytes, so
@@ -253,6 +254,10 @@ const fn may_escape(b: u8) -> bool {
         | (b == 0xe2)
 }
 
+/// A text between the single quotes of a shell, as JSON.
+static QUOTED: Escapes<3> =
+    Escapes::new([(b'\'', br"'\\''"), (b'\\', br"'\\\\'"), (b'"', br#"\""#)]);
+
 fn push_escaped(out: &mut String, text: &str) {
     let mut rest = text;
     while let Some(at) = rest.bytes().enumerate().position(|(at, b)| {
@@ -294,14 +299,38 @@ pub(crate) fn json_object(fields: &[Field]) -> String {
     out
 }
 
+/// `hint` as a JSON string, with [`STREAMED`] for the text it quotes, which
+/// [`write_quoted`] writes.
+fn hint_json(hint: &Drawn) -> Json {
+    let [before, after] = hint.parts();
+    let mut out = String::with_capacity(before.len() + after.len() + 3);
+    out.push('"');
+    push_escaped(&mut out, before);
+    out.push(STREAMED);
+    push_escaped(&mut out, after);
+    out.push('"');
+    Json(out)
+}
+
+/// Writes the text that `hint` quotes, if any, to `w`, for a shell and as
+/// JSON at once: there is nothing raw in it.
+pub(crate) fn write_quoted(
+    hint: Option<&Drawn>,
+    w: &mut impl Write,
+) -> io::Result<()> {
+    let quoted = hint.and_then(|hint| hint.quoted.as_ref());
+    quoted.map_or(Ok(()), |quoted| quoted.write(&QUOTED, w))
+}
+
 /// The fields of the `error` object of the envelope, with the `hint` of
-/// `err` as the call prints it.
-pub(crate) fn error_fields(err: &Error, hint: Option<&str>) -> Vec<Field> {
+/// `err` as the call prints it, but for the text that hint quotes, which is
+/// streamed.
+pub(crate) fn error_fields(err: &Error, hint: Option<&Drawn>) -> Vec<Field> {
     let mut fields = vec![
         Field::string("code", err.code().as_str()),
         Field::int("exit", i64::from(err.exit())),
         Field::string("message", err.message()),
-        Field::opt_string("hint", hint),
+        Field::new("hint", hint.map_or_else(Json::null, hint_json)),
     ];
     if let Some(task) = err.task() {
         fields.extend(ref_fields(task));
@@ -354,8 +383,14 @@ pub(crate) fn write_lines(
     if lines.is_empty() {
         return Ok(());
     }
-    let mut data = lines.join(&b'\n');
-    data.push(b'\n');
+    // joined once, with the room the last newline takes: long lines are
+    // held once more, not twice
+    let long = lines.iter().map(|l| l.borrow().len() + 1).sum();
+    let mut data = Vec::with_capacity(long);
+    for line in lines {
+        data.extend_from_slice(line.borrow());
+        data.push(b'\n');
+    }
     w.write_all(&data).map_err(|e| write_error(device, &e))
 }
 
@@ -371,29 +406,69 @@ pub(crate) fn write_stream(
         .map_err(|e| write_error(device, &e))
 }
 
-/// Writes the fields as one JSON object and a newline. The value of the
-/// streamed field, if any, is written by `stream` as it is produced.
-pub(crate) fn write_object(
-    w: &mut dyn Write,
+/// Writes the fields as one JSON object and a newline. What [`STREAMED`]
+/// stands for in them, if any, is written by `stream` as it is produced.
+pub(crate) fn write_object<W: Write + ?Sized>(
+    w: &mut W,
     device: &str,
     fields: &[Field],
-    stream: Option<Streamer>,
+    stream: impl FnOnce(&mut W) -> io::Result<()>,
 ) -> errs::Result<()> {
     let text = json_object(fields);
     let (head, tail) = text.split_once(STREAMED).unwrap_or((&text, ""));
     (|| {
         w.write_all(head.as_bytes())?;
-        if let Some(stream) = stream {
-            stream(w)?;
-        }
+        stream(w)?;
         w.write_all(tail.as_bytes())?;
         w.write_all(b"\n")
     })()
     .map_err(|e| write_error(device, &e))
 }
 
+/// How many bytes a pipe takes whole: two calls that share one do not cut
+/// into what the other wrote at once.
+const WHOLE: usize = 4096;
+
+/// A stream that is written in pieces of [`WHOLE`] bytes, and the rest when
+/// it is flushed.
+pub(crate) struct Pieces<'a> {
+    w: &'a mut dyn Write,
+    held: [u8; WHOLE],
+    len: usize,
+}
+
+impl Write for Pieces<'_> {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if self.len == WHOLE {
+            self.flush()?;
+        }
+        let mut room = self.held.get_mut(self.len..).unwrap_or_default();
+        let n = room.write(data)?;
+        self.len += n;
+        Ok(n)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let len = mem::take(&mut self.len);
+        self.w.write_all(self.held.get(..len).unwrap_or_default())
+    }
+}
+
+/// Writes to `w` what `write` does, at once when it is [`WHOLE`] bytes or
+/// fewer.
+pub(crate) fn write_whole(
+    w: &mut dyn Write,
+    device: &str,
+    write: impl FnOnce(&mut Pieces<'_>) -> errs::Result<()>,
+) -> errs::Result<()> {
+    let held = [0; WHOLE];
+    let mut w = Pieces { w, held, len: 0 };
+    write(&mut w)?;
+    w.flush().map_err(|e| write_error(device, &e))
+}
+
 /// `write output: write /dev/stdout: broken pipe`.
-fn write_error(device: &str, err: &io::Error) -> Error {
+pub(crate) fn write_error(device: &str, err: &io::Error) -> Error {
     let failed = errs::Sys::WriteOutput(device.into(), err.into());
     Error::new(errs::Code::Io, failed)
 }
