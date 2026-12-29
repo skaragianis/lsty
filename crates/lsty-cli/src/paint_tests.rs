@@ -2,7 +2,7 @@ use std::path::Path;
 
 use lsty_core::{
     config::Warning,
-    errs::{self, Code, Error, Lsty},
+    errs::{self, Code, Drawn, Error, Guard, Lsty},
     theme::{self, Profile, Slot, Theme},
 };
 
@@ -144,12 +144,28 @@ fn text_that_is_not_utf8_is_drawn_in_a_plain_run() {
 #[test]
 fn errors_and_warnings_have_their_first_words_painted() {
     let p = painter("ansi", Profile::TrueColor);
-    let err =
+    let mut err =
         Error::new(Code::Usage, errs::Fail::of(&std::io::Error::other("bad")))
             .with_hint(errs::Words::Dd);
-    let lines = p.error_lines(&err, err.hint(&Lsty::CLI).as_deref());
-    assert_eq!(text(lines[0].clone()), "\x1b[1;91mlsty:\x1b[m bad");
-    assert_eq!(text(lines[1].clone()), "hint: use dd to delete");
+    let hint = err.take_hint(&Lsty::CLI);
+    let refusal = |hint: Option<&Drawn>| {
+        let mut out = Vec::new();
+        p.write_refusal(&err, hint, &mut out).unwrap();
+        text(out)
+    };
+    assert_eq!(
+        refusal(hint.as_ref()),
+        "\x1b[1;91mlsty:\x1b[m bad\nhint: use dd to delete\n"
+    );
+    for (part, drawn) in
+        [("a\x1bb", "hint: a␛b''a␛b"), ("ä\u{9b}b", "hint: ä�b''ä�b")]
+    {
+        let hint = Drawn {
+            hint: format!("{part}''{part}"),
+            quoted: Some(Guard::default()),
+        };
+        assert_eq!(refusal(Some(&hint)).lines().last(), Some(drawn));
+    }
     let warning =
         Warning::config(errs::Invalid::Renamed("wrap".into(), "list_lines"));
     assert_eq!(

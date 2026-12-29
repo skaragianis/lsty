@@ -74,6 +74,7 @@ fn a_colour_stderr_colours_the_error_and_paints_the_hint_as_text() {
         "{}",
         ran.err
     );
+    assert!(ran.err.ends_with("\x1b[m\n"), "{}", ran.err);
 }
 
 #[test]

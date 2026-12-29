@@ -15,6 +15,7 @@ use lsty_core::{
 
 use super::{
     commands::{COMMANDS, Command},
+    output::Json,
     parse::Opt,
     run_tests::{Fake, Ran},
 };
@@ -707,6 +708,19 @@ const CHAINS: &[(&str, Chain)] = &[
             ("start id:w", ""),
         ],
     ),
+    // text that a shell and JSON each write in their own way, after an
+    // option that is quoted too
+    (
+        "say \"it's\" a\\b ä id:k\nB id:k\n",
+        &[
+            (
+                r"--owner 'o'\''x' start id:k",
+                r#"use lsty --owner 'o'\''x' id 1 --expect 'say "it'\''s" a'\\'b ä' to give one a new id"#,
+            ),
+            (r#"id 1 --expect 'say "it'\''s" a'\\'b ä'"#, ""),
+            ("start id:NEW", ""),
+        ],
+    ),
     // off a cycle the message names the blocker, `1 (A)`
     (
         "A id:a+b\nB id:w dep:a+b\n",
@@ -739,6 +753,12 @@ fn an_agent_gets_from_a_blocked_start_to_a_start() {
             let want = hint.replace("NEW", &new);
             assert_eq!(hinted.unwrap_or_default(), want, "{list}{call}");
             assert_eq!(ran.code == 0, hint.is_empty(), "{list}{call}");
+            if !hint.is_empty() {
+                let json = fake.run(&[&words[..], &["--json"]].concat()).out;
+                let hint = Json::string(&want);
+                let field = format!("\"hint\":{}", hint.as_str());
+                assert!(json.contains(&field), "{list}{call}: {json}");
+            }
             let given = ran.out.split_once("is now id:");
             if let Some((id, _)) = given.and_then(|(_, r)| r.split_once(' ')) {
                 id.clone_into(&mut new);
@@ -1227,4 +1247,29 @@ parts! {
     every_printed_call_runs_13
     every_printed_call_runs_14
     every_printed_call_runs_15
+}
+
+/// A pipe takes 4096 bytes whole, so that two calls that share one do not
+/// cut into each other's refusal: up to that size it is one write, and a
+/// longer one goes out in pieces of it.
+#[test]
+fn a_refusal_a_pipe_takes_whole_is_one_write() {
+    for (stream, args) in
+        [(1, &["do", "id:z"][..]), (0, &["do", "id:z", "--json"])]
+    {
+        let writes = |long: usize| {
+            let text = format!("{} id:z\nB id:z\n", "w".repeat(long));
+            let ran = Fake::new().file("todo.txt", text).human(args);
+            assert_eq!(ran.code, 3);
+            ran.writes[stream].clone()
+        };
+        let around = writes(1).iter().sum::<usize>() - 1;
+        assert_eq!(writes(1), [around + 1]);
+        assert_eq!(writes(4096 - around), [4096]);
+        assert_eq!(writes(4097 - around), [4096, 1]);
+        assert_eq!(writes(3 * 4096 - around), [4096; 3]);
+        // one that is not written ends as any output that is not
+        let full = Fake::new().file("todo.txt", "A\n").full();
+        assert_eq!(full.human(args).code, 1);
+    }
 }

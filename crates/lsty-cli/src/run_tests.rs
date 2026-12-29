@@ -31,6 +31,7 @@ pub(crate) struct Fake {
     change: Option<Rc<EditorFn>>,
     pager_fails: bool,
     opener_fails: bool,
+    full: bool,
 }
 
 /// What the fake editor does to the file it is given.
@@ -41,6 +42,8 @@ pub(crate) struct Ran {
     pub(crate) out: String,
     pub(crate) out_bytes: Vec<u8>,
     pub(crate) err: String,
+    /// How long each write to stdout and to stderr was.
+    pub(crate) writes: [Vec<usize>; 2],
     pub(crate) tui: Vec<(PathBuf, bool)>,
     /// The program, arguments and file of each editor started.
     pub(crate) editor_words: Vec<Vec<OsString>>,
@@ -48,6 +51,24 @@ pub(crate) struct Ran {
     pub(crate) opened: Vec<PathBuf>,
     /// The pagers started: their words and what they were given.
     pub(crate) paged: Vec<(Vec<OsString>, String)>,
+}
+
+/// What a run wrote to a stream, and how long each write was; a full one
+/// takes nothing.
+struct Written(Vec<u8>, Vec<usize>, bool);
+
+impl io::Write for Written {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        if self.2 {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
+        self.1.push(data.len());
+        self.0.write(data)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
 }
 
 /// A watch whose change comes after the wait first reads the files, at
@@ -90,6 +111,7 @@ impl Fake {
             change: None,
             pager_fails: false,
             opener_fails: false,
+            full: false,
         }
     }
 
@@ -115,6 +137,12 @@ impl Fake {
     /// An opener that cannot be started.
     pub(crate) fn failing_opener(mut self) -> Self {
         self.opener_fails = true;
+        self
+    }
+
+    /// Streams that take nothing.
+    pub(crate) fn full(mut self) -> Self {
+        self.full = true;
         self
     }
 
@@ -191,7 +219,8 @@ impl Fake {
     }
 
     fn run_os(&self, args: Vec<OsString>) -> Ran {
-        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let stream = || Written(Vec::new(), Vec::new(), self.full);
+        let (mut out, mut err) = (stream(), stream());
         let tui = RefCell::new(Vec::new());
         let run_tui = |a: super::TuiArgs| {
             tui.borrow_mut().push((a.found.todo, a.config.no_config));
@@ -241,9 +270,10 @@ impl Fake {
         });
         Ran {
             code,
-            out: String::from_utf8_lossy(&out).into_owned(),
-            out_bytes: out,
-            err: String::from_utf8(err).unwrap(),
+            out: String::from_utf8_lossy(&out.0).into_owned(),
+            out_bytes: out.0,
+            err: String::from_utf8(err.0).unwrap(),
+            writes: [out.1, err.1],
             tui: tui.into_inner(),
             editor_words: editor_words.into_inner(),
             opened: opened.into_inner(),

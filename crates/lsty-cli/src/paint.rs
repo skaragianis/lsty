@@ -1,16 +1,20 @@
 //! Colour for the human output: the escape sequences of a theme's slots
 //! and the slot of each part of a list line.
 
-use std::{borrow::Cow, ops::Range};
+use std::{
+    borrow::Cow,
+    io::{self, Write},
+    ops::Range,
+};
 
 use lsty_core::{
     config::Warning,
     dates::Date,
-    errs::{Error, Source},
+    errs::{Drawn, Error, SHELL, Source},
     list::{State, Task},
     theme::{Colour, Parts, Profile, Slot, Style, Theme, Today},
     todotxt::{Line, trim_range},
-    visible::visible_bytes,
+    visible::{visible, visible_bytes},
 };
 
 /// Ends every colour.
@@ -167,17 +171,23 @@ impl Painter {
         gap(out, sequences, base, raw.get(at..).unwrap_or_default());
     }
 
-    /// The lines of an error for people: what the command did before it was
-    /// refused, if anything, then `lsty: message`, then the `hint` of
-    /// `err` as the call prints it, the first word in `error` and the rest
-    /// in `text`.
-    pub(crate) fn error_lines(
+    /// Writes the lines of an error for people to `w`: what the command did
+    /// before it was refused, if anything, then `lsty: message`, then the
+    /// `hint` of `err` as the call prints it, the first word in `error` and
+    /// the rest in `text`.
+    pub(crate) fn write_refusal(
         &self,
         err: &Error,
-        hint: Option<&str>,
-    ) -> Vec<Vec<u8>> {
-        let mut head = self.paint(Slot::Error, b"lsty:");
-        head.push(b' ');
+        hint: Option<&Drawn>,
+        w: &mut impl Write,
+    ) -> io::Result<()> {
+        let mut out = Vec::new();
+        if let Some(note) = err.note() {
+            out.extend_from_slice(&visible_bytes(&note.cli()));
+            out.push(b'\n');
+        }
+        self.put(&mut out, Slot::Error, b"lsty:");
+        out.push(b' ');
         let message = err.message().as_bytes();
         let drawn = if err.is_multiline() {
             let lines: Vec<_> =
@@ -186,16 +196,25 @@ impl Painter {
         } else {
             visible_bytes(message)
         };
-        self.put(&mut head, Slot::Text, &drawn);
-        let note = err.note().map(|m| visible_bytes(&m.cli()).into_owned());
-        let mut lines: Vec<_> = note.into_iter().collect();
-        lines.push(head);
-        if let Some(hint) = hint {
-            lines.push(
-                self.paint(Slot::Text, format!("hint: {hint}").as_bytes()),
-            );
+        self.put(&mut out, Slot::Text, &drawn);
+        out.push(b'\n');
+        let Some(hint) = hint else {
+            return w.write_all(&out);
+        };
+        let [before, after] = hint.parts();
+        let sequences = self.on.as_ref().map(|on| &on.sequences);
+        let open = opening(sequences, Slot::Text);
+        out.extend_from_slice(open.unwrap_or_default());
+        out.extend_from_slice(b"hint: ");
+        out.extend_from_slice(visible(before.into()).as_bytes());
+        w.write_all(&out)?;
+        // the line it quotes goes out as it is quoted, never held whole
+        if let Some(quoted) = &hint.quoted {
+            quoted.write(&SHELL, w)?;
         }
-        lines
+        w.write_all(visible(after.into()).as_bytes())?;
+        w.write_all(open.map_or(&[], |_| RESET))?;
+        w.write_all(b"\n")
     }
 
     /// The line of a warning: `lsty: warning:` in `warning`, the rest in
@@ -209,6 +228,13 @@ impl Painter {
     }
 }
 
+/// What starts the style of `slot` in `sequences`, `None` without them or
+/// when the style changes nothing.
+fn opening(sequences: Option<&Sequences>, slot: Slot) -> Option<&[u8]> {
+    let open = sequences.map(|s| &*s[slot.index()]);
+    open.filter(|open| !open.is_empty())
+}
+
 /// Writes `text` to `out` in the style of `slot` in `sequences`, or as it
 /// is without them or when the style changes nothing.
 fn write(
@@ -217,10 +243,7 @@ fn write(
     slot: Slot,
     text: &[u8],
 ) {
-    let open = sequences
-        .map(|s| &s[slot.index()])
-        .filter(|s| !s.is_empty());
-    match open {
+    match opening(sequences, slot) {
         Some(open) if !text.is_empty() => {
             out.extend_from_slice(open);
             out.extend_from_slice(text);

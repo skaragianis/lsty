@@ -14,7 +14,7 @@ use lsty_core::{
     conflicts,
     dates::Clock,
     discover::{self, FileState, Found, FoundBy},
-    errs::{self, Code, Error, Lsty, Msg, Result, Sys, Usage, Words},
+    errs::{self, Code, Drawn, Error, Lsty, Msg, Result, Sys, Usage, Words},
     ops::{self, Actor},
     theme::{self, Profile, Theme},
     todosh::Todosh,
@@ -26,7 +26,7 @@ use crate::{
     help, identity, inline,
     output::{
         self, ENVELOPE_VERSION, Field, Json, Output, Streamer, write_object,
-        write_stream,
+        write_quoted, write_stream,
     },
     paint::Painter,
     parse::{self, Opt, Parsed},
@@ -104,7 +104,7 @@ impl<'a> Session<'a> {
             return self.print_help();
         }
         if let Some(err) = self.parse_error.take() {
-            return self.refuse(&err, &Lsty::CLI);
+            return self.refuse(err, &Lsty::CLI);
         }
         self.dispatch()
     }
@@ -117,7 +117,7 @@ impl<'a> Session<'a> {
         };
         match help::command_page(&mut self.env, command) {
             Ok(()) => 0,
-            Err(e) => self.fail(&e),
+            Err(e) => self.fail(e),
         }
     }
 
@@ -137,14 +137,14 @@ impl<'a> Session<'a> {
             [one] if looks_like_file(&self.env.cwd, one) => {
                 self.open_checked(false, Some(one))
             }
-            [first, ..] => self.fail(&unknown_command(first)),
+            [first, ..] => self.fail(unknown_command(first)),
         }
     }
 
     fn open_checked(&mut self, bare: bool, file: Option<&str>) -> u8 {
         let tui = commands::TUI;
         if let Err(e) = parse::check_taken(tui, &self.parsed.opts) {
-            return self.refuse(&parse::with_synopsis(e, tui), &Lsty::CLI);
+            return self.refuse(parse::with_synopsis(e, tui), &Lsty::CLI);
         }
         if bare && !self.terminals.can_run_tui() {
             let wrote = self.env.err(&[USAGE_TEXT.as_bytes()]);
@@ -172,7 +172,7 @@ impl<'a> Session<'a> {
         };
         match result {
             Ok(output) => self.emit(output),
-            Err(e) => self.fail(&parse::with_generic_synopsis(e, command)),
+            Err(e) => self.fail(parse::with_generic_synopsis(e, command)),
         }
     }
 
@@ -345,6 +345,7 @@ impl<'a> Session<'a> {
         let painter = self.error_painter();
         let lines: Vec<Vec<u8>> =
             warnings.iter().map(|w| painter.warning_line(w)).collect();
+        self.err_painter = Some(painter);
         self.env.err(&lines)
     }
 
@@ -399,15 +400,12 @@ impl<'a> Session<'a> {
         }
     }
 
-    /// The painter for errors and warnings. When no command loaded the
-    /// theme yet, the config and the theme are read again, without their
-    /// warnings.
-    fn error_painter(&mut self) -> &Painter {
-        let painter = match self.err_painter.take() {
-            Some(painter) => painter,
-            None => self.build_error_painter(),
-        };
-        self.err_painter.insert(painter)
+    /// Takes the painter for errors and warnings. When no command loaded
+    /// the theme yet, the config and the theme are read again, without
+    /// their warnings.
+    fn error_painter(&mut self) -> Painter {
+        let loaded = self.err_painter.take();
+        loaded.unwrap_or_else(|| self.build_error_painter())
     }
 
     fn build_error_painter(&self) -> Painter {
@@ -462,7 +460,7 @@ impl<'a> Session<'a> {
     fn run_tui_command(&mut self) -> u8 {
         if self.parsed.args.len() > 1 {
             let err = parse::usage(Usage::TuiOneFile);
-            return self.fail(&parse::with_synopsis(err, commands::TUI));
+            return self.fail(parse::with_synopsis(err, commands::TUI));
         }
         let file = self.parsed.args.first().cloned();
         self.open_tui(file.as_deref())
@@ -471,7 +469,7 @@ impl<'a> Session<'a> {
     fn open_tui(&mut self, explicit: Option<&str>) -> u8 {
         match self.try_open_tui(explicit) {
             Ok(code) => code,
-            Err(e) => self.fail(&e),
+            Err(e) => self.fail(e),
         }
     }
 
@@ -521,30 +519,37 @@ impl<'a> Session<'a> {
 
     /// Prints `err`, each command it gives started as the call was, so that
     /// it runs as printed.
-    fn fail(&mut self, err: &Error) -> u8 {
-        let hint = err.hint(LazyCell::new(|| self.parsed.lsty()));
-        self.refused(err, hint.as_deref())
+    fn fail(&mut self, mut err: Error) -> u8 {
+        let hint = err.take_hint(LazyCell::new(|| self.parsed.lsty()));
+        self.refused(&err, hint.as_ref())
     }
 
     /// Prints `err`, each command it gives started by `lsty`: the bare
     /// program for a refusal of the call's options.
-    fn refuse(&mut self, err: &Error, lsty: &Lsty) -> u8 {
-        self.refused(err, err.hint(lsty).as_deref())
+    fn refuse(&mut self, mut err: Error, lsty: &Lsty) -> u8 {
+        let hint = err.take_hint(lsty);
+        self.refused(&err, hint.as_ref())
     }
 
-    /// Prints `err` with its `hint`.
-    fn refused(&mut self, err: &Error, hint: Option<&str>) -> u8 {
+    /// Prints `err` with its `hint`, last of all. A long line that this
+    /// quotes is written as it is quoted, and held once.
+    fn refused(&mut self, err: &Error, hint: Option<&Drawn>) -> u8 {
         let written = if self.has(Opt::Json) {
-            self.write_envelope(
-                &[Field::new(
-                    "error",
-                    Json::object(&output::error_fields(err, hint)),
-                )],
-                None,
-            )
+            let error = output::error_fields(err, hint);
+            let mut all = self.header();
+            all.push(Field::new("error", Json::object(&error)));
+            let device = "/dev/stdout";
+            output::write_whole(self.env.stdout, device, |w| {
+                write_object(w, device, &all, |w| write_quoted(hint, w))
+            })
         } else {
-            let lines = self.error_painter().error_lines(err, hint);
-            self.env.err(&lines)
+            let painter = self.error_painter();
+            let device = "/dev/stderr";
+            output::write_whole(self.env.stderr, device, |w| {
+                painter
+                    .write_refusal(err, hint, w)
+                    .map_err(|e| output::write_error(device, &e))
+            })
         };
         written.map_or(errs::EXIT_IO, |()| err.exit())
     }
@@ -556,7 +561,9 @@ impl<'a> Session<'a> {
     ) -> Result<()> {
         let mut all = self.header();
         all.extend_from_slice(fields);
-        write_object(self.env.stdout, "/dev/stdout", &all, stream)
+        write_object(self.env.stdout, "/dev/stdout", &all, |w| {
+            stream.map_or(Ok(()), |stream| stream(w))
+        })
     }
 }
 

@@ -1,7 +1,7 @@
 //! The error type and the code table.
 
 use std::{
-    borrow::Borrow, collections::BTreeMap, fmt, io, ops::Deref,
+    borrow::Borrow, collections::BTreeMap, fmt, io, mem, ops::Deref,
     os::unix::ffi::OsStrExt as _, path::Path,
 };
 
@@ -330,6 +330,27 @@ struct Inner {
 /// A result whose error is an lsty [`Error`].
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// A hint as it is printed.
+#[derive(Debug, Default)]
+pub struct Drawn {
+    /// The hint, with nothing between the quotes of a line's text.
+    pub hint: String,
+    /// The text of the line that it quotes, to be written as [`SHELL`]
+    /// does.
+    pub quoted: Option<Guard>,
+}
+
+impl Drawn {
+    /// The hint up to the text it quotes, if any, and what follows that.
+    pub fn parts(&self) -> [&str; 2] {
+        // the last quotes are the guard's: only words follow them. A hint
+        // that quotes nothing here can be as long as a line
+        let last = |_| self.hint.rfind("''");
+        let at = self.quoted.as_ref().and_then(last).map_or(0, |at| at + 1);
+        self.hint.split_at_checked(at).unwrap_or_default().into()
+    }
+}
+
 impl Error {
     /// An `invalid_value` error for the rejected `value`: the `problem`,
     /// then the forms the caller `accepted`.
@@ -482,6 +503,31 @@ impl Error {
     ) -> Option<String> {
         let hint = self.0.hinted.as_ref();
         hint.map(|m| text_of(m.render(Name::cli, lsty, false)))
+    }
+
+    /// Lets the hint go, for a caller that has drawn it: what it quotes
+    /// of a line is not held while the lines are printed.
+    pub fn drop_hint(&mut self) {
+        self.0.hinted = None;
+    }
+
+    /// The hint, as [`Self::hint`] gives it, taken out of the error: the
+    /// text of a line it quotes is as long as that line, and is neither
+    /// copied nor held twice.
+    pub fn take_hint(
+        &mut self,
+        lsty: impl Deref<Target: Borrow<Lsty>>,
+    ) -> Option<Drawn> {
+        let quoted = match self.0.hinted.as_mut()?.clauses_mut().as_mut_slice()
+        {
+            [
+                Clause::Hint(_, Hint::NewId(_, text) | Hint::RenewId(_, text)),
+            ] => Some(mem::take(text)),
+            _ => None,
+        };
+        let hint = self.hint(lsty)?;
+        self.0.hinted = None;
+        Some(Drawn { hint, quoted })
     }
 
     /// The hint, if there is one, as data: the tasks and commands it names

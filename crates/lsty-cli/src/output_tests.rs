@@ -1,10 +1,28 @@
+use std::io::Write as _;
+
 use lsty_core::errs::{
-    self, Code, Error, Field as ErrField, Lsty, Nr, Ref, Source,
+    self, Code, Drawn, Error, Field as ErrField, Guard, Lsty, Nr, Ref, SHELL,
+    Source,
 };
 
 use super::output::{
     Field, Json, error_fields, json_object, write_lines, write_object,
+    write_quoted, write_whole,
 };
+
+/// The `error` object of `err` as it is written.
+fn error_object(mut err: Error) -> String {
+    let hint = err.take_hint(&Lsty::CLI);
+    hinted_object(&err, hint.as_ref())
+}
+
+fn hinted_object(err: &Error, hint: Option<&Drawn>) -> String {
+    let error = error_fields(err, hint);
+    let mut out = Vec::new();
+    write_object(&mut out, "/dev/stdout", &error, |w| write_quoted(hint, w))
+        .unwrap();
+    String::from_utf8(out).unwrap()
+}
 
 const STRINGS: [(&str, &str); 18] = [
     ("plain", r#""plain""#),
@@ -34,6 +52,31 @@ const STRINGS: [(&str, &str); 18] = [
 fn json_strings() {
     for (text, want) in STRINGS {
         assert_eq!(Json::string(text).as_str(), want, "{text:?}");
+    }
+}
+
+/// Runs of what is escaped, of every length around the parts that are
+/// written at a time, in words that are escaped too.
+#[test]
+fn a_long_quoted_text_is_the_json_of_its_shell_form() {
+    let err =
+        Error::new(Code::Io, errs::Fail::of(&std::io::Error::other("m")));
+    for (byte, len) in ["\\", "'", "\"", "é"]
+        .iter()
+        .flat_map(|b| (0..=260).map(move |len| (b, len)))
+    {
+        let quoted = format!("a{}", byte.repeat(len));
+        let mut shell = b"\"'".to_vec();
+        SHELL.write(quoted.as_bytes(), &mut shell).unwrap();
+        shell.extend_from_slice(b"'\"");
+        let want = Json::string(&String::from_utf8(shell).unwrap());
+        let hint = Drawn {
+            hint: "\"''\"".into(),
+            quoted: Some(Guard(quoted.into())),
+        };
+        let object = hinted_object(&err, Some(&hint));
+        let field = format!("\"hint\":{}}}\n", want.as_str());
+        assert!(object.ends_with(&field), "{byte} {len}: {object}");
     }
 }
 
@@ -69,10 +112,11 @@ fn error_fields_with_an_task() {
     .with_task(task)
     .with_field("nr", ErrField::Int(5));
     assert_eq!(
-        json_object(&error_fields(&err, err.hint(&Lsty::CLI).as_deref())),
+        error_object(err),
         concat!(
             r#"{"code":"no_task","exit":3,"message":"no task 5","hint":null,"#,
-            r#""nr":5,"source":"todo","id":"k3f9","nr":5}"#
+            r#""nr":5,"source":"todo","id":"k3f9","nr":5}"#,
+            "\n"
         )
     );
 }
@@ -87,10 +131,8 @@ fn a_task_without_an_id_has_a_null_id() {
     let err =
         Error::new(Code::NoTask, errs::Fail::of(&std::io::Error::other("x")))
             .with_task(task);
-    assert!(
-        json_object(&error_fields(&err, err.hint(&Lsty::CLI).as_deref()))
-            .ends_with(r#""nr":2,"source":"done","id":null}"#)
-    );
+    let tail = "\"nr\":2,\"source\":\"done\",\"id\":null}\n";
+    assert!(error_object(err).ends_with(tail));
 }
 
 #[test]
@@ -111,14 +153,15 @@ fn extra_fields_of_every_kind() {
             .with_field("f_refs", ErrField::Refs(vec![r(2), r(3)]))
             .with_field("g_none", ErrField::Refs(vec![]));
     assert_eq!(
-        json_object(&error_fields(&err, err.hint(&Lsty::CLI).as_deref())),
+        error_object(err),
         concat!(
             r#"{"code":"blocked","exit":3,"message":"m","hint":"your text is in h","#,
             r#""a_null":null,"b_int":-3,"c_str":"s\"","#,
             r#""d_strs":["x","y"],"#,
             r#""e_ref":{"nr":1,"source":"todo","id":null},"#,
             r#""f_refs":[{"nr":2,"source":"todo","id":null},"#,
-            r#"{"nr":3,"source":"todo","id":null}],"g_none":[]}"#
+            r#"{"nr":3,"source":"todo","id":null}],"g_none":[]}"#,
+            "\n"
         )
     );
 }
@@ -194,12 +237,24 @@ fn a_failed_write_names_the_stream_in_the_system_s_words() {
         "write output: write /dev/stderr: broken pipe"
     );
     let fields = [Field::streamed("s")];
-    let stream = Box::new(|w: &mut dyn std::io::Write| w.write_all(b"[]"));
     let mut out = Broken(std::io::ErrorKind::BrokenPipe);
-    let err = write_object(&mut out, "/dev/stdout", &fields, Some(stream))
-        .unwrap_err();
+    let err =
+        write_object(&mut out, "/dev/stdout", &fields, |w| w.write_all(b"[]"))
+            .unwrap_err();
     assert_eq!(
         err.message(),
         "write output: write /dev/stdout: broken pipe"
     );
+    // held to the end, and too long for that
+    for len in [1, 5000] {
+        let err = write_whole(&mut out, "/dev/stdout", |w| {
+            write_lines(w, "/dev/stdout", &[vec![b'x'; len]])
+        })
+        .unwrap_err();
+        assert_eq!(
+            err.message(),
+            "write output: write /dev/stdout: broken pipe",
+            "{len}"
+        );
+    }
 }
