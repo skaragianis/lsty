@@ -747,6 +747,12 @@ impl Snapshot {
         task.links.waits(&self.links)
     }
 
+    /// Whether a line of either file names an id in a `dep:`.
+    #[must_use]
+    pub fn any_waits(&self) -> bool {
+        !self.links.is_empty() || !self.dangling.is_empty()
+    }
+
     /// Whether any task waits for another.
     pub(crate) const fn has_links(&self) -> bool {
         !self.links.is_empty()

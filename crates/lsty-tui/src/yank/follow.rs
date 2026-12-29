@@ -97,6 +97,9 @@ impl Model {
     /// Follows what a step cut from an id that an outside edit takes a link
     /// to off again.
     pub(crate) fn watch_edit(&mut self, moves: &Moves<'_>) {
+        if !self.hist.waited {
+            return;
+        }
         let Some(landing) = &moves.landing else {
             return;
         };
@@ -141,6 +144,9 @@ impl Model {
     /// an id that a line it wrote waits or waited on: it is refused, so what
     /// it did stands, and it leaves the stack.
     pub(crate) fn watch_refused(&mut self, way: Way, id: StepId) {
+        if !self.hist.waited {
+            return;
+        }
         let History {
             undo,
             redo,
