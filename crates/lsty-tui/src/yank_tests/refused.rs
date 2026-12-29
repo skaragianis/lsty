@@ -517,4 +517,73 @@ pub(super) const REFUSED_EDITS: &[Counted] = &[
             ),
         ],
     ),
+    // a cut whose lines the yank let go of for others that were lost
+    (
+        THREE,
+        ":append 5 w<CR>ggdd",
+        &[(
+            "\nuu<C-r>",
+            "uGp",
+            (
+                &[
+                    ("\nH\nI\nJ\nD w q\n", None),
+                    ("\nH q\nI\nJ\nD w q\n", None),
+                ],
+                "\nH q\nI dep:a\nJ dep:a\nD w q\nD\nA id:a\n",
+                "moved 2 tasks; relinked 2, 3; a dependent of a changed \
+                 since; dep:a not restored",
+            ),
+        )],
+    ),
+    // a cut whose links went with its paste, refused for a loop
+    (
+        "A id:a dep:d\nH id:h dep:a\nI dep:a\nJ dep:a\nD id:d\nE id:e dep:h\n",
+        "dd",
+        &[(
+            "Gpu\n<C-r>\n",
+            "uGp",
+            (
+                &[
+                    ("\nH id:h\nI\nJ\nD id:d dep:e\nE id:e dep:h\n", None),
+                    ("\nH id:h\nI\nJ\nD id:d\nE id:e dep:h\n", None),
+                    ("\nH id:h\nI q\nJ\nD id:d\nE id:e dep:h\n", None),
+                ],
+                "\nH id:h dep:a\nI q\nJ dep:a\nD id:d\nE id:e dep:h\n\
+                 A id:a dep:d\n",
+                "moved 1 task; relinked 1, 3; a dependent of a changed \
+                 since; dep:a not restored",
+            ),
+        )],
+    ),
+    // a cut dropped while the yank owes an earlier step its line
+    (
+        THREE,
+        ":append 5 w<CR>ggdd:append 4 z<CR>",
+        &[(
+            "",
+            "uu:append 1 y<CR>Gp",
+            (
+                &[("\nH\nI\nJ q\nD w z q\n", None)],
+                "\nH y\nI dep:a\nJ q\nD w z q\nD w\nA id:a\n",
+                "moved 2 tasks; relinked 2; a dependent of a changed since; \
+                 1 changed since; dep:a not restored",
+            ),
+        )],
+    ),
+    // a cut of two lines with one id, one put back: the other is pasted
+    (
+        "A id:a\nB id:a\nH dep:a\nI dep:a\nJ dep:a\nD\n",
+        "gg2dd",
+        &[(
+            "",
+            "u:tag 3 dep:a<CR>\nGp",
+            (
+                &[("\n\nH\nI\nJ q\nD\nA id:a\n", None)],
+                "\n\nH dep:t001\nI dep:t001\nJ q dep:a\nD\nA id:a\n\
+                 2026-09-29 B id:t001\n",
+                "pasted 1 task; relinked 1, 2; a dependent of a changed \
+                 since; dep:a not restored",
+            ),
+        )],
+    ),
 ];

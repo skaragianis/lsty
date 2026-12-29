@@ -511,6 +511,11 @@ pub(crate) struct Yank {
     links: HashMap<Vec<u8>, Links>,
     owed: Vec<Owed>,
     early: Early,
+    /// The step whose delete it was yanked with, when that may have cut a
+    /// link and no other line had the id of one of its lines, until it owes
+    /// a step ([`Model::hold_dropped`]): only a step owed puts a line in or
+    /// lets one go, so these are the lines the delete took out.
+    cut: Option<StepId>,
 }
 
 impl Yank {
@@ -886,8 +891,16 @@ impl Model {
             self.act(Action::Delete, count);
             return Vec::new();
         }
-        let yank = Yank::of(&self.snap, &self.tasks_of(count));
+        let ids = self.tasks_of(count);
+        let yank = Yank::of(&self.snap, &ids);
         let text = yank.text.clone();
+        // whether each has its id alone, asked only where a line of the list
+        // waits: no other delete takes a link off
+        let shares =
+            |id: &TaskId| self.snap.task(*id).is_some_and(Task::shares_id);
+        let lone = self.snap.any_waits() && !ids.iter().any(shares);
+        // the write needs its room
+        drop(ids);
         // the write is refused, or it is the first since a step was dropped
         self.settle_owed();
         let was = self.clip.replace(yank);
@@ -896,6 +909,10 @@ impl Model {
             // What the copy says comes after why a delete stopped, and its
             // hint.
             self.show_read();
+            let cut = self.hist.undo.last().filter(|_| lone);
+            if let Some(yank) = &mut self.clip {
+                yank.cut = cut.map(|step| step.id);
+            }
             self.hold_dropped(true);
             return self.copy_out(text);
         }

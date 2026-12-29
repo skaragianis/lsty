@@ -291,7 +291,7 @@ const OUTSIDE_EDITS: &[OutsideEdit] = &[
 ];
 
 /// The keys pressed before each write after the first and after the writes,
-/// and the writes.
+/// and the writes. Another program copies at each newline of the keys after.
 type Keyed = (&'static str, &'static str, OutsideEdit);
 
 /// Rows of [`OUTSIDE_EDITS`] with keys pressed after the cut, before each
@@ -685,6 +685,16 @@ const BLANKED_EDITS: &[Keyed] = &[
 /// Types `text`, with the clipboard written as each key asks.
 fn type_keys(model: &mut Model, board: &Board, text: &str) {
     each_key(model, text, |cmds| board.take(&cmds));
+}
+
+/// Types `text`, where another program copies at each newline.
+fn type_after(model: &mut Model, board: &Board, text: &str) {
+    for (n, keys) in text.split('\n').enumerate() {
+        if n > 0 {
+            board.set("Other");
+        }
+        type_keys(model, board, keys);
+    }
 }
 
 /// The list, the keys of the cut, and rows as in [`BLANKED_EDITS`], whose
@@ -1565,7 +1575,7 @@ fn a_kept_dependent_through_an_outside_change() {
                 reload(&mut model);
             }
         }
-        type_keys(&mut model, &board, &after);
+        type_after(&mut model, &board, &after);
         assert_eq!(todo_of(dir.path()), want, "{name}");
         assert_eq!(model.message.text(), Some(said.as_str()), "{name}");
         let noted = &model.hist.given;

@@ -336,7 +336,7 @@ impl Task {
     }
 
     /// Whether another line of either file has the task's id.
-    pub(crate) fn shares_id(&self) -> bool {
+    pub fn shares_id(&self) -> bool {
         self.twins != Twins::None
     }
 
