@@ -468,6 +468,7 @@ impl Model {
         let ends = self.selection_ends();
         let typed = self.typed_lines();
         let old = std::mem::replace(&mut self.snap, snap);
+        self.hist.waited |= old.any_waits() || self.snap.any_waits();
         let moves = Moves::new(&old, &self.snap, wrote);
         self.note_reading(&old, clock, wrote.is_some());
         self.remap_places(&moves);

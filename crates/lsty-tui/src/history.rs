@@ -214,6 +214,10 @@ pub(crate) struct Stopped {
 }
 
 /// The undo and redo stacks of the session. Neither is stored.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each spares a key a pass over the steps, on its own"
+)]
 #[derive(Debug, Default)]
 pub(crate) struct History {
     pub(crate) undo: Vec<Step>,
@@ -238,6 +242,9 @@ pub(crate) struct History {
     pub(crate) halted: bool,
     /// Whether what a step cut may be followed.
     pub(crate) followed: bool,
+    /// Whether a list read in the session named an id in a `dep:`: with
+    /// none, no step took a link off.
+    pub(crate) waited: bool,
     /// The last yank as it is if the clipboard no longer holds it, while
     /// only the paste can tell: followed as the last yank is.
     pub(crate) either: Option<Box<Yank>>,
