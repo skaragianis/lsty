@@ -38,7 +38,7 @@ pub use nr::Nr;
 pub(crate) use parse::{
     BOM, day_of, exact, is_date, needs_date, raw_id, typed_parts,
 };
-pub use parse::{inside_span, is_gap, raw_tokens};
+pub use parse::{inside_span, is_gap, raw_deps, raw_tokens};
 pub(crate) use tags::{
     FEW, Firsts, Key, RecUnit, compared, first_of_each, parse_stamp, scan,
 };
