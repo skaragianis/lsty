@@ -11,7 +11,7 @@ use lsty_core::{
 use super::{
     At, Files, Kind, Link, Name, Press, Rows, Spot,
     archived::{REOPEN, step_back},
-    claims::twins,
+    clip::blank,
     done_of, id_at, line_at,
     said::{Blocked, Clause, Cycle, Hinted, Then},
 };
@@ -610,15 +610,18 @@ fn worded(staged: &Files, n: &Name) -> Vec<Spot> {
 /// where it was, or moved with its text or, to the other file or by lines
 /// added to its own, with its id;
 /// nowhere when only a line that came from another place is where it was.
+/// A blank line is no task and has no text to move with: it stands where it
+/// was, or nowhere, whatever blank lines the write put elsewhere.
 fn stands([before, staged]: [&Files; 2], on: Spot) -> Vec<Spot> {
     let read = line_at(before, on);
     if line_at(staged, on) == read {
         return vec![on];
     }
+    let task = read.is_some_and(|l| !blank(l));
     let moved = |&to: &Spot| {
         let line = line_at(staged, to);
         let with_id = || took_id([before, staged], on, to);
-        line != line_at(before, to) && (line == read || with_id())
+        line != line_at(before, to) && (task && line == read || with_id())
     };
     let to: Vec<_> = spots(staged).filter(moved).collect();
     if to.is_empty() && !came([before, staged], on) {
@@ -664,10 +667,10 @@ fn pastes(press: &Press<'_>) -> bool {
     matches!(press.aim, Some(Action::PasteBelow | Action::PasteAbove))
 }
 
-/// Whether the key adds a task no list shows: a paste, or the commit of a
-/// new task it refused.
+/// Whether the key adds a task no list shows: a paste, the commit of a new
+/// task it refused, or an undo or a redo, which may put one back.
 fn adds(press: &Press<'_>) -> bool {
-    pastes(press) || press.draft.is_some()
+    pastes(press) || press.draft.is_some() || press.history()
 }
 
 /// The lines of the files `staged` in the first of the places `path` that a
@@ -703,8 +706,9 @@ fn staged_loop(press: &Press<'_>, path: &[Name], at: &[Option<Spot>]) {
     };
     loops.retain(|&first| shortest(first, prereqs));
     assert!(!loops.is_empty(), "{at:?} is not shortest: {key}");
-    // one a paste or a new task adds is its own; one read, a paste, an undo
-    // or a redo may write past those acted on
+    // one a paste or a new task adds, or an undo or a redo puts back, is
+    // its own; one read, a paste, an undo or a redo may write past those
+    // acted on
     let Some(on) = at[0] else {
         return assert!(adds(press), "{path:?} is not the key's: {key}");
     };
@@ -719,29 +723,6 @@ fn staged_loop(press: &Press<'_>, path: &[Name], at: &[Option<Spot>]) {
         wrote && acted || led.is_some_and(|led| led != on)
     });
     assert!(!loops.is_empty(), "{at:?} is not the key's: {key}");
-}
-
-/// Whether an undo or a redo that wrote nothing and said a loop was refused
-/// as the rule allows: a line its step writes, one its file now holds fewer
-/// of, waits for itself in the files the step gives back (`back`).
-pub(super) fn onto_loop(
-    press: &Press<'_>,
-    back: &Files,
-    [now, wrote]: [&Files; 2],
-) -> bool {
-    let writes = |&at: &Spot| {
-        let line = line_at(back, at);
-        let held = |f: &Files| twins(&f[at.0], |l| Some(l) == line);
-        held(back) > held(now)
-    };
-    let looped = |at| {
-        let mut on = prereqs(back, at).into_iter();
-        on.any(|b| reaches(back, b, at, prereqs))
-    };
-    let said = &press.said.clauses;
-    now == wrote
-        && said.iter().any(|c| matches!(c.kind, Kind::Cycle(_)))
-        && spots(back).filter(writes).any(looped)
 }
 
 /// A `dep:` of a line with an `id:`: that id, the dep's, the line, and the

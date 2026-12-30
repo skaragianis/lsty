@@ -25,7 +25,7 @@ use super::{
         Back, By, Clause, Count, Echo, Is, Kind, Link, Message, Name, Note,
         Of, Over, PASSES, Said, Shut, Unkept, Unwritten, Via, left_by,
     },
-    waits::{holders, onto_loop},
+    waits::holders,
     with_id,
 };
 use crate::{
@@ -673,13 +673,13 @@ fn tasks_held(press: &Press<'_>, files: [&Files; 2]) {
 
 /// What each step of the undo and redo stacks counted when its key ran,
 /// checked then, which an undo or a redo of it says again, and the files
-/// before that key, which it gives back while no other writer changed
-/// them since; and the files the last key followed left.
+/// before that key, which it gives back while it is held to them; and the
+/// files the last key followed left.
 #[derive(Default)]
 pub(super) struct Steps([Vec<Step>; 2], Option<Files>);
 
 /// What a step counted, the files it gives back and those it left, and
-/// whether no other writer changed them since.
+/// whether it is held to give them back whole ([`Steps::push`]).
 type Step = (Counted, [Files; 2], bool);
 
 /// A clause as an undo or a redo says it again: what it says past the
@@ -992,7 +992,8 @@ enum Went {
     /// It put a step on the undo stack and emptied the redo stack.
     Put,
     /// An undo or a redo took the step on top of stack `from`, which went
-    /// on the other one, or (`dropped`) was refused and went.
+    /// on the other one, or (`dropped`) was refused and went: what its key
+    /// did stays in the files, over the steps left beneath it.
     Took { from: usize, dropped: bool },
     /// It left them.
     Left,
@@ -1000,14 +1001,17 @@ enum Went {
 
 impl Steps {
     /// Checks the stacks through `press`, which named `heads` (read only
-    /// for an undo or a redo that takes a step), their lengths now
-    /// `stacks`: a key that put a step on the undo stack empties the redo
-    /// stack; an undo or a redo takes the step on top of its stack and says
-    /// it again ([`Counted::retells`]), or leaves it there when refused for
-    /// an id now on another line. Each step gives back the files `before`
-    /// its key while no other writer changed them since: while each key
-    /// found them as the one before it left them ([`Steps::push`]), or is
-    /// refused for a loop it would put back ([`onto_loop`]).
+    /// for an undo or a redo that says a step again: one refused may name a
+    /// task no file holds), their lengths now `stacks`: a key that put a
+    /// step on the undo stack empties the redo stack; an undo or a redo
+    /// takes the step on top of its stack and says it again
+    /// ([`Counted::retells`]), or leaves it there when refused for an id
+    /// now on another line. A step held to the files `before` its key
+    /// ([`Steps::push`]), which this key found as the one before it left
+    /// them, gives them back byte for byte, or is refused for a loop: it
+    /// wrote nothing and staged those very files, in which
+    /// [`cycle_in`](super::waits::cycle_in) looks for the loop, as for any
+    /// other key.
     pub(super) fn held(
         &self,
         press: &Press<'_>,
@@ -1021,9 +1025,11 @@ impl Steps {
         let top = self.0[from].last().filter(|_| press.history());
         let top =
             top.map(|(step, [back, _], kept)| (step, back, *kept && !stale));
+        let looped = |c: &Clause| matches!(c.kind, Kind::Cycle(_));
+        let refused = before == wrote && press.said.clauses.iter().any(looped);
         assert!(
             top.is_none_or(|(_, back, kept)| {
-                !kept || back == wrote || onto_loop(press, back, files)
+                !kept || back == wrote || refused && press.staged == Some(back)
             }),
             "not given back: {}",
             press.name
@@ -1036,13 +1042,13 @@ impl Steps {
         let kept = match self.went(press.way(), stacks) {
             Went::Put => [lens[0] + 1, 0],
             Went::Took { from, dropped } => {
-                let said = Counted::of(&press.said, heads());
-                let step = top.filter(|_| !dropped).map(|(step, ..)| step);
-                let held = step.is_none_or(|s| said.retells(s, press));
-                assert!(held, "{said:?} not of {step:?}: {}", press.name);
-                let linked =
-                    over.filter(|_| step.is_some()).is_none_or(unshared);
-                assert!(linked, "an id made shared: {}", press.name);
+                if let Some((step, ..)) = top.filter(|_| !dropped) {
+                    let said = Counted::of(&press.said, heads());
+                    let held = said.retells(step, press);
+                    assert!(held, "{said:?} not of {step:?}: {}", press.name);
+                    let linked = over.is_none_or(unshared);
+                    assert!(linked, "an id made shared: {}", press.name);
+                }
                 let mut kept = lens;
                 kept[from] -= 1;
                 kept[1 - from] += usize::from(!dropped);
@@ -1057,8 +1063,11 @@ impl Steps {
     /// a key that put a step on the undo stack keeps what it counted there
     /// (`heads`, read only then) with the files `before` it; an undo or a
     /// redo moves the step on top of its stack to the other one, which
-    /// gives back the files before it. A step no longer gives back its files
-    /// once a key found them otherwise than the one before it left them.
+    /// gives back the files before it. No step is held to its files any more
+    /// once a key found them otherwise than the one before it left them, nor
+    /// is one beneath a step that was refused and dropped: what that one's
+    /// key did stays, so an undo or a redo beneath it gives the files back
+    /// but for that. The other stack's steps still give theirs back whole.
     pub(super) fn push(
         &mut self,
         press: &Press<'_>,
@@ -1071,10 +1080,7 @@ impl Steps {
             .replace(wrote.clone())
             .is_some_and(|last| last != *before)
         {
-            self.0
-                .iter_mut()
-                .flatten()
-                .for_each(|(_, _, kept)| *kept = false);
+            self.0.iter_mut().flatten().for_each(|s| s.2 = false);
         }
         match went {
             Went::Put => {
@@ -1090,7 +1096,9 @@ impl Steps {
             }
             Went::Took { from, dropped } => {
                 let (step, ..) = self.0[from].pop().unwrap_or_default();
-                if !dropped {
+                if dropped {
+                    self.0[from].iter_mut().for_each(|s| s.2 = false);
+                } else {
                     let sides = [before, wrote].map(Files::clone);
                     self.0[1 - from].push((step, sides, true));
                 }
