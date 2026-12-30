@@ -82,13 +82,12 @@ pub fn raw_deps<T: AsRef<[u8]> + ?Sized>(
 ) -> impl Iterator<Item = &[u8]> {
     let raw = raw.as_ref();
     let quoted = raw.contains(&b'`');
-    let tokens = quoted.then(|| quoting_words(raw, 0)).into_iter().flatten();
-    let tags = tokens.filter(|t| t.kind == Kind::Tag);
-    let tags = tags.filter_map(|t| raw.get(t.start..t.end));
-    let words = (!quoted).then(|| raw.split(|b| is_gap(*b)));
-    (words.into_iter().flatten().chain(tags)).filter_map(|word| {
-        let id = word.strip_prefix(b"dep:")?;
-        (classify(word, 0).kind == Kind::Tag).then_some(id)
+    let parts = raw.split(move |b| !quoted && is_gap(*b));
+    let parts = parts.filter(move |p| quoted || p.starts_with(b"dep:"));
+    parts.flat_map(|part| {
+        // `classify` called here too is no longer inlined in the reader
+        let tags = quoting_words(part, 0).filter(|t| t.kind == Kind::Tag);
+        tags.filter_map(|t| part.get(t.start..t.end)?.strip_prefix(b"dep:"))
     })
 }
 
