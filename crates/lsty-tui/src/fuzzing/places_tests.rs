@@ -29,7 +29,7 @@ pub(super) fn lines_follow_the_step_that_wrote_them() {
             };
             let [pre, post] = [pre, post]
                 .map(|f| lines(f).into_iter().map(Into::into).collect());
-            FileRecord::new(source, pre, post, Vec::new(), vec![change])
+            FileRecord::new(source, pre, post, vec![change])
         };
     let [read, wrote] = [
         [b"A\nA\nB".to_vec(), b"x A\nx B".to_vec()],
