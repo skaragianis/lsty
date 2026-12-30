@@ -1064,7 +1064,7 @@ const REFUSED: [Row<'_>; 79] = [
     ),
     // or with its priority or its date gone
     (
-        "(A) B\ndue:2026-10-01 D\n",
+        "(A)  B\ndue:2026-10-01 D\n",
         &[
             Keys("I<Home><Del><Del><Del><Del><CR>:replace 2 D<CR>"),
             Outside("Now\n"),
