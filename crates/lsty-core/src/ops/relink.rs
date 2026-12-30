@@ -2,7 +2,6 @@
 
 use std::{
     cell::OnceCell,
-    cmp::Reverse,
     collections::{HashMap, HashSet},
     iter,
     sync::Arc,
@@ -101,8 +100,7 @@ pub(super) fn relink(tx: &mut Tx, moved: &[Moved<'_>]) {
     let mut nrs = Vec::new();
     let mut back = HashSet::new();
     let mut unrestored = Vec::new();
-    let mut said = Vec::new();
-    for (at, line) in oldest_first(moved) {
+    for line in moved {
         let mut losses = Losses::default();
         for dependent in line.relink {
             match tx.restore(&paste, line, dependent) {
@@ -111,10 +109,6 @@ pub(super) fn relink(tx: &mut Tx, moved: &[Moved<'_>]) {
                 Err(loss) => losses.add(loss),
             }
         }
-        said.push((at, line, losses));
-    }
-    said.sort_by_key(|(at, ..)| *at);
-    for (_, line, losses) in said {
         losses.say(&line.id, &mut unrestored);
     }
     if !nrs.is_empty() {
@@ -124,18 +118,6 @@ pub(super) fn relink(tx: &mut Tx, moved: &[Moved<'_>]) {
     for said in unrestored {
         tx.say(said);
     }
-}
-
-/// The lines of `moved` with dependents, each with its place, the one whose
-/// cut found a longer line first: an older cut found the links that later
-/// ones took too, and gives a dependent all of them in one write. Links that
-/// can only be put at the end of a dependent come there in this order too.
-fn oldest_first<'a>(moved: &'a [Moved<'a>]) -> Vec<(usize, &'a Moved<'a>)> {
-    let mut carry: Vec<_> = (moved.iter().enumerate())
-        .filter(|(_, m)| !m.relink.is_empty())
-        .collect();
-    carry.sort_by_key(|(_, m)| Reverse(m.relink[0].before.len()));
-    carry
 }
 
 /// For each id of `moved` that went in only as a copy, the copy's id.
@@ -245,7 +227,7 @@ impl Pasted<'_> {
     fn before_cut(
         &self,
         cut: &Relink,
-        (id, nr): (&[u8], Option<Nr>),
+        nr: Option<Nr>,
         row: &Row,
     ) -> Option<Line> {
         let had = &row.orig;
@@ -255,7 +237,6 @@ impl Pasted<'_> {
         let lost = |t: &TokenView<'_>| {
             t.is_tag(b"dep")
                 && !still.contains(t.value)
-                && t.value != id
                 && !self.gives(t.value, nr, had)
         };
         let line = Line::parse_shared(&cut.before).cut_checked(lost).ok()?;
@@ -298,7 +279,7 @@ impl Tx {
         }
         let back = cut_of(relink, &row.orig).and_then(|cut| {
             let whole = paste
-                .before_cut(cut, (&line.id, relink.nr), row)
+                .before_cut(cut, relink.nr, row)
                 // with every link the line has now, in its order
                 .filter(|whole| {
                     let mut has = raw_deps(whole.raw());
