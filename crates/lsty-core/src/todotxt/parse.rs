@@ -74,6 +74,24 @@ pub(crate) fn raw_id<T: AsRef<[u8]> + ?Sized>(raw: &T) -> Option<&[u8]> {
     raw.get(id.colon + 1..id.end)
 }
 
+/// The ids that the `dep:` tags of `raw` name, as [`Line::deps`], without
+/// keeping its tokens. Where nothing is quoted, only a word that starts with
+/// `dep:` is looked into.
+pub fn raw_deps<T: AsRef<[u8]> + ?Sized>(
+    raw: &T,
+) -> impl Iterator<Item = &[u8]> {
+    let raw = raw.as_ref();
+    let quoted = raw.contains(&b'`');
+    let tokens = quoted.then(|| quoting_words(raw, 0)).into_iter().flatten();
+    let tags = tokens.filter(|t| t.kind == Kind::Tag);
+    let tags = tags.filter_map(|t| raw.get(t.start..t.end));
+    let words = (!quoted).then(|| raw.split(|b| is_gap(*b)));
+    (words.into_iter().flatten().chain(tags)).filter_map(|word| {
+        let id = word.strip_prefix(b"dep:")?;
+        (classify(word, 0).kind == Kind::Tag).then_some(id)
+    })
+}
+
 /// The tokens of the description of `raw`, read as [`Line::parse`] reads
 /// them, without keeping them.
 pub fn raw_tokens<T: AsRef<[u8]> + ?Sized>(

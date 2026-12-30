@@ -1,7 +1,7 @@
 use super::{
     Kind,
     Kind::{Context, Project, Tag, Word},
-    Line, Nr, raw_id,
+    Line, Nr, raw_deps, raw_id,
 };
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -503,8 +503,9 @@ fn blank_lines_of_a_file_share_one_allocation() {
 /// the others.
 fn quoting(raw: impl AsRef<[u8]>) -> String {
     let line = Line::parse(raw.as_ref());
-    // the own id read alone is the line's
+    // the own id and the links read alone are the line's
     assert_eq!(raw_id(&line.shared()), line.tags().id, "{:?}", line.raw());
+    assert!(raw_deps(line.raw()).eq(line.deps()), "{:?}", line.raw());
     let words: Vec<String> = line
         .tokens()
         .map(|t| {
@@ -541,6 +542,10 @@ fn backticks_quote_words() {
         ("quoted id", "`a id:a` id:b id:c", "w* w* t t"),
         ("id in the head", "x 2026-01-01 id:z `id:y`", "t w*"),
         ("id of no value", "id: k:v", "w t"),
+        ("links", "x dep:a\tdep:b xdep:c", "t t t"),
+        ("words like links", "dep: dep:a:b dep://a dep", "w w w w"),
+        ("a link in a name", "+a@dep:b @c+dep:d", "p c c p"),
+        ("quoted links", "`a dep:a` dep:b dep:c`d`", "w* w* t w*"),
     ];
     for (name, raw, want) in rows {
         assert_eq!(quoting(raw), want, "{name}");

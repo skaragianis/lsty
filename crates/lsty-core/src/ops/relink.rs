@@ -11,7 +11,7 @@ use std::{
 use super::{cascade::follow, landing::Stand, staged::Row, tx::Tx};
 use crate::{
     errs::{Clause, FoundId, Msg, Name, Nr, lossy},
-    todotxt::{Line, TokenView, anchored_cut, is_gap},
+    todotxt::{Line, TokenView, anchored_cut, raw_deps},
 };
 
 /// A dependent that a delete unlinked: where its line is now, and its
@@ -238,24 +238,25 @@ impl Pasted<'_> {
         at.is_ok_and(|at| cut_of(sorted[at], orig).is_some())
     }
 
-    /// The line that `cut` left as `had`, as it found it: less each `dep:`
-    /// it took and the paste does not give back, and with each on an id
+    /// The line that `cut` left as `row` was read, as it found it: less each
+    /// `dep:` it took and the paste does not give back, and with each on an id
     /// copied made one on the copy. `None` when its text would then read as
     /// a stamp.
     fn before_cut(
         &self,
         cut: &Relink,
         (id, nr): (&[u8], Option<Nr>),
-        had: &Line,
+        row: &Row,
     ) -> Option<Line> {
+        let had = &row.orig;
         // sized at once: a set that grows hashes them all again
-        let mut still = HashSet::with_capacity(had.deps().count());
-        still.extend(had.deps());
+        let mut still = HashSet::with_capacity(raw_deps(had).count());
+        still.extend(raw_deps(had));
         let lost = |t: &TokenView<'_>| {
             t.is_tag(b"dep")
                 && !still.contains(t.value)
                 && t.value != id
-                && !self.gives(t.value, nr, had.raw())
+                && !self.gives(t.value, nr, had)
         };
         let line = Line::parse_shared(&cut.before).cut_checked(lost).ok()?;
         if self.copies.is_empty() {
@@ -266,25 +267,6 @@ impl Pasted<'_> {
             |d: &[u8]| self.copies.get(d).filter(|_| !still.contains(d));
         follow(copy, &line)
     }
-}
-
-/// Whether `line` has every link of `other`, in its order.
-fn holds(line: &Line, other: &Line) -> bool {
-    let mut has = line.deps();
-    other.deps().all(|dep| has.any(|d| d == dep))
-}
-
-/// Whether the line `row` was read as has a `dep:` on `id`: parsed only
-/// where a word of it says so, which a quoted one does too.
-fn waited(row: &Row, id: &[u8]) -> bool {
-    let mut words = row.orig.split(|b| is_gap(*b));
-    words.any(|w| w.strip_prefix(b"dep:") == Some(id))
-        && waits(&Line::parse_shared(&row.orig), id)
-}
-
-/// Whether `line` has a `dep:` on `id`.
-fn waits(line: &Line, id: &[u8]) -> bool {
-    line.deps().any(|d| d == id)
 }
 
 impl Tx {
@@ -305,24 +287,26 @@ impl Tx {
         let name =
             Self::named_at(at, position, None).map_err(|_| Loss::Gone)?;
         let row = &self.todo.rows()[index];
-        if waited(row, &line.id) {
+        let waits = |line: &[u8], id: &[u8]| raw_deps(line).any(|d| d == id);
+        if waits(&row.orig, &line.id) {
             return Ok(None);
         }
-        let now = (!row.as_read()).then(|| Line::parse_shared(&row.raw));
         let copy = paste.copies.get(&line.id);
         let id = copy.map_or(&line.id[..], FoundId::bytes);
-        if now.as_ref().is_some_and(|now| waits(now, id)) {
+        if waits(&row.raw, id) {
             return Ok(Some(name));
         }
-        let had = Line::parse_shared(&row.orig);
         let back = cut_of(relink, &row.orig).and_then(|cut| {
-            let reads = now.as_ref().unwrap_or(&had);
             let whole = paste
-                .before_cut(cut, (&line.id, relink.nr), &had)
-                .filter(|whole| holds(whole, reads));
+                .before_cut(cut, (&line.id, relink.nr), row)
+                // with every link the line has now, in its order
+                .filter(|whole| {
+                    let mut has = raw_deps(whole.raw());
+                    raw_deps(&row.raw).all(|now| has.any(|d| d == now))
+                });
             let appended = || {
                 let dep = [b"dep:", id].concat();
-                now.as_ref().unwrap_or(&had).append_token(&dep).ok()
+                Line::parse_shared(&row.raw).append_token(&dep).ok()
             };
             whole.or_else(appended)
         });
@@ -330,7 +314,7 @@ impl Tx {
             return Err(Loss::Changed(Box::new(name)));
         };
         debug_assert!(
-            waits(&back, id),
+            waits(back.raw(), id),
             "each dependent comes once, on one line of the id"
         );
         if let Some(row) = self.todo.row_mut(index) {

@@ -17,7 +17,7 @@ use lsty_core::{
         self, Change, ChangeKind, FileRecord, Landing, PasteLine, Place,
         Relink, Seen, Stand, UndoRecord, may_name,
     },
-    todotxt::{Line, trim, wanted_id},
+    todotxt::{raw_deps, trim, wanted_id},
 };
 
 use crate::{
@@ -815,7 +815,7 @@ fn may_wait(raw: &[u8]) -> bool {
 
 /// Whether the line `raw` waits for an id that is `named`.
 fn waits_for(raw: &[u8], named: impl Fn(&[u8]) -> bool + Copy) -> bool {
-    may_name(raw, named) && Line::parse(raw).deps().any(named)
+    raw_deps(raw).any(named)
 }
 
 /// The ids that are `wanted` which `from` waits on and `to` does not.
@@ -824,14 +824,9 @@ pub(crate) fn lost_deps(
     to: &[u8],
     wanted: impl Fn(&[u8]) -> bool,
 ) -> Vec<Vec<u8>> {
-    if !may_name(from, &wanted) {
-        return Vec::new();
-    }
-    let from = Line::parse(from);
-    let to = may_name(to, &wanted).then(|| Line::parse(to));
-    let still = to.iter().flat_map(Line::deps).filter(|d| wanted(d));
+    let still = raw_deps(to).filter(|d| wanted(d));
     let mut still: HashSet<_> = still.collect();
-    (from.deps())
+    raw_deps(from)
         // asked first: a full set grows before it finds one it has
         .filter(|d| wanted(d) && !still.contains(d) && still.insert(d))
         .map(<[u8]>::to_vec)
