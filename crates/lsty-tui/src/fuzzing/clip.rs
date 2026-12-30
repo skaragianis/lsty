@@ -977,8 +977,10 @@ fn given(
 /// The links a write left on the id of `line` when it took out a line with
 /// that id, whatever its words are by then, and the `dep:` on it, the undo
 /// and redo stacks then `stacks` long, the lines where `moved` put them;
-/// none when it took out no such line or unlinked nothing. An undo (`way`)
-/// undid a paste, which took them from the cut `gave` says.
+/// none when it took out no such line or unlinked nothing. A line it
+/// unlinked still stands: one that is blank after it was taken out too, as
+/// no unlink may leave a line without text. An undo (`way`) undid a paste,
+/// which took them from the cut `gave` says.
 fn unlinks(
     line: &[u8],
     ((stacks, way), moved): (Stacks, &Moved),
@@ -989,7 +991,8 @@ fn unlinks(
     let has_id = |l: &[u8]| Line::parse(l).tags().id == Some(&id[..]);
     taken_out(has_id, (before, wrote), moved).next()?;
     let has = |line: &[u8]| Line::parse(line).tags().deps.contains(&&id[..]);
-    let unlinked = |was: &[u8], now: &[u8]| has(was) && !has(now);
+    let unlinked =
+        |was: &[u8], now: &[u8]| has(was) && !has(now) && !blank(now);
     let pairs = Some(redepped(moved, (before, wrote), unlinked))
         .filter(|p| !p.is_empty())?;
     let undone = way == Some(Way::Undo);
