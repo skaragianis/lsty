@@ -57,6 +57,12 @@ pub(super) fn parse_line(raw: &Arc<[u8]>) -> Line {
     head.line(Arc::clone(raw), Eol::None, tokens)
 }
 
+/// How many bytes of `raw` are its done mark, priority and dates, as
+/// [`Line::head`], without its tokens.
+pub(crate) fn head_len<T: AsRef<[u8]> + ?Sized>(raw: &T) -> usize {
+    Head::of(raw.as_ref()).desc_start
+}
+
 /// The day `raw`, a done line, records, as [`Line::day`], from its head
 /// alone.
 pub(crate) fn day_of(raw: &Arc<[u8]>) -> Day {

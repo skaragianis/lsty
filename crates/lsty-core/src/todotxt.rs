@@ -36,7 +36,7 @@ pub use name::{SEPARATORS, name_levels, name_parent, sigil};
 pub(crate) use name::{holds_name, trim_name};
 pub use nr::Nr;
 pub(crate) use parse::{
-    BOM, day_of, exact, is_date, needs_date, raw_id, typed_parts,
+    BOM, day_of, exact, head_len, is_date, needs_date, raw_id, typed_parts,
 };
 pub use parse::{inside_span, is_gap, raw_deps, raw_tokens};
 pub(crate) use tags::{
