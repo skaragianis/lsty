@@ -4,7 +4,7 @@
 use std::{
     cell::LazyCell,
     collections::{HashMap, HashSet, hash_map::Entry},
-    mem,
+    iter, mem,
     sync::Arc,
 };
 
@@ -362,7 +362,14 @@ impl Lines {
     fn lost(self, here: &HashSet<&[u8]>) -> Vec<(Source, Vec<u8>)> {
         sought(self.all.len());
         // a cut wrote none: the words of its lines are then not read
-        let wrote = LazyCell::new(|| self.words_wrote());
+        let text = LazyCell::new(|| self.words_wrote());
+        let wrote = LazyCell::new(|| {
+            let (words, ends) = &*text;
+            let starts = iter::once(0).chain(ends.iter().copied());
+            let lines = starts.zip(ends);
+            let lines = lines.filter_map(|(from, to)| words.get(from..*to));
+            lines.collect::<HashSet<_>>()
+        });
         let mut words = Vec::new();
         let lost = |l: &Lens| {
             !here.contains(&l.had[..])
@@ -381,19 +388,27 @@ impl Lines {
             .collect()
     }
 
-    /// The words of each line the step wrote; a blank one has none.
-    fn words_wrote(&self) -> HashSet<Vec<u8>> {
-        let mut raw = Vec::new();
-        let words = self.all.iter().filter_map(|l| {
+    /// The words of the lines the step wrote, in one text, and where those of
+    /// each line end in it; a blank one has none.
+    fn words_wrote(&self) -> (Vec<u8>, Vec<usize>) {
+        let (mut raw, mut words) = (Vec::new(), Vec::new());
+        let ends = self.all.iter().filter_map(|l| {
             let rest = (l.wrote? as usize).checked_sub(1);
             let wrote = rest.map_or(&self.first, |at| &self.rest[at]);
             raw.clear();
             raw.extend_from_slice(&l.had[..l.start as usize]);
             raw.extend_from_slice(wrote.own());
             raw.extend_from_slice(&l.had[l.had.len() - l.end as usize..]);
-            (!trim(&raw).is_empty()).then(|| words_of(&raw))
+            // to trim a line reads all of it: most start with a letter
+            let blank = !raw.first().is_some_and(u8::is_ascii_graphic)
+                && trim(&raw).is_empty();
+            (!blank).then(|| {
+                words_into(&mut words, &raw);
+                words.len()
+            })
         });
-        words.collect()
+        let ends = ends.collect();
+        (words, ends)
     }
 }
 
@@ -561,7 +576,7 @@ impl Yank {
         self.keep_dropped(owed.links);
         #[cfg(debug_assertions)]
         debug_assert!(
-            std::iter::once(&*self)
+            iter::once(&*self)
                 .chain(other.as_deref())
                 .all(|yank| yank.has_all(&owed.had)),
             "a yank found to have what a dropped step cut has it still"
@@ -805,15 +820,9 @@ fn may_cut(rec: &UndoRecord) -> bool {
     wrote_todo(rec).is_some() && any(took_out) && any(unlinks)
 }
 
-/// The person's own text of the line `raw`, a space after each word: all but
-/// the tags that lsty writes or acts on. A `file:` is the person's.
-fn words_of(raw: &[u8]) -> Vec<u8> {
-    let mut words = Vec::with_capacity(raw.len() + 1);
-    words_into(&mut words, raw);
-    words
-}
-
-/// Adds the words of the line `raw` to `words`.
+/// Adds the person's own text of the line `raw` to `words`, a space after each
+/// word: all but the tags that lsty writes or acts on. A `file:` is the
+/// person's.
 fn words_into(words: &mut Vec<u8>, raw: &[u8]) {
     let own = |key: &[u8]| {
         key == b"file" || key != b"wontdo" && !is_structural(key, true)
