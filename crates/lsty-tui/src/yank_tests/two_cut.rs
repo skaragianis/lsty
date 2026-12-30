@@ -201,6 +201,40 @@ const TWO_CUT: &[[&str; 4]] = &[
         "\nB id:b\nC dep:zz dep:b dep:a\nD\nA id:a\n",
         "moved 1 task; relinked 2",
     ],
+    // also in a line that quotes, with the link back where it was
+    [
+        "2026-01-01 C `q` dep:a dep:x k\nX id:x\n",
+        "uggyy:del 1<CR>:untag 2 dep:x<CR>:tag 2 dep:x<CR>Gp",
+        "\nB id:b\n2026-01-01 C `q` dep:a dep:x k\nX id:x\nD\nA id:a\n",
+        "moved 1 task; relinked 2",
+    ],
+    [
+        "(A) dep:b  dep:x\t`q` dep:a\n",
+        "uggyy:del 1<CR>:untag 2 dep:b<CR>Gp",
+        "\nB id:b\n(A)  dep:x\t`q` dep:a\nD\nA id:a\n",
+        "moved 1 task; relinked 2",
+    ],
+    // but not where a gap in front, or a link put there, makes the
+    // priority text
+    [
+        "(A) C dep:a\n",
+        "uggyy:del 1<CR>GkI<Home> <CR>Gp",
+        "\nB id:b\n (A) C\nD\nA id:a\n",
+        "moved 1 task; 2 changed since; dep:a not restored",
+    ],
+    [
+        "(A) C dep:a\nX id:x\n",
+        "uggyy:del 1<CR>GkkI<Home>dep:x <End><CR>Gp",
+        "\nB id:b\ndep:x (A) C\nX id:x\nD\nA id:a\n",
+        "moved 1 task; 2 changed since; dep:a not restored",
+    ],
+    // nor where a word changed behind a link that keeps it text
+    [
+        "dep:x dep:a (A) C\nX id:x\n",
+        "uggyy:del 1<CR>GkkI<End>q<CR>Gp",
+        "\nB id:b\ndep:x (A) Cq\nX id:x\nD\nA id:a\n",
+        "moved 1 task; 2 changed since; dep:a not restored",
+    ],
     // and one taken off that no cut took stays off
     [
         "C dep:b dep:a\n",
@@ -218,7 +252,7 @@ const TWO_CUT: &[[&str; 4]] = &[
         "moved 1 task; relinked 2",
     ],
     // a date a later cut put in front, with a link given since; and one
-    // the person put, where no cut would
+    // the person put, where no cut would, or of a day that is not the cut's
     [
         "dep:b dep:a 2026-01-01 Foo\n",
         "uggjyy:del 2<CR>:del 1<CR>GoN id:n<CR><Esc>gggtdep:n<CR>Gp",
@@ -230,6 +264,20 @@ const TWO_CUT: &[[&str; 4]] = &[
         "uggyy:del 1<CR>:untag 2 dep:zz<CR>GkI2026-09-29 <CR>Gp",
         "\nB id:b\n2026-09-29 dep:b 2026-01-01 Foo\nD\nA id:a\n",
         "moved 1 task; 2 changed since; dep:a not restored",
+    ],
+    [
+        "dep:x dep:a 2026-01-01 Foo\nX id:x\n",
+        "uggyy:del 1<CR>GkkI<Home><Del><Del><Del><Del><Del><Del>2020-05-05 <CR>Gp",
+        "\nB id:b\n2020-05-05 2026-01-01 Foo\nX id:x\nD\nA id:a\n",
+        "moved 1 task; 2 changed since; dep:a not restored",
+    ],
+    // a link in front of such a text changed for another: no cut of either
+    // can be made, and the words say that they are one
+    [
+        "dep:x dep:a 2026-01-01 Foo\nX id:x\nZ id:z\n",
+        "uggyy:del 1<CR>GkkkI<Home><Del><Del><Del><Del><Del><Del>dep:z <End><CR>Gp",
+        "\nB id:b\ndep:z 2026-01-01 Foo dep:a\nX id:x\nZ id:z\nD\nA id:a\n",
+        "moved 1 task; relinked 2",
     ],
     // a quoted `dep:` is text: it is no link, and changed it stays so
     [
@@ -261,6 +309,14 @@ const TWO_CUT: &[[&str; 4]] = &[
         "uggyy:del 1<CR>:replace 2 C<CR>Gp",
         "\nB id:b\nC\nD\nA id:a\n",
         "moved 1 task; 2 changed since; dep:a not restored",
+    ],
+    // one write leaves both, one of them with the link given back
+    [
+        "C dep:a dep:z\nE dep:a\n",
+        "GoA id:a<CR><Esc>:tag 2 dep:a<CR>:tag 1,2 +q<CR>Gp",
+        "\n\nC dep:z +q\nE dep:a +q\nD\n2026-09-29 A id:a\n\
+         2026-09-29 A id:t001\nB id:b\n",
+        "pasted 2 tasks (1 task moved); 1 changed since; dep:a not restored",
     ],
     // where the text would become a date, the link goes at the end
     [

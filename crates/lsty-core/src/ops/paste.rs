@@ -206,7 +206,7 @@ fn stage(
         tx.say_not_valid(&name, warning);
         tx.say_repeats(&name, &Line::parse([]), &Line::parse(&raw));
     }
-    relink(tx, &p.moved);
+    relink(tx, &p.moved, env.clock.today_stamp());
     Ok(())
 }
 
