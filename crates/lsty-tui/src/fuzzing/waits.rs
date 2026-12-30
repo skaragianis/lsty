@@ -610,9 +610,14 @@ fn worded(staged: &Files, n: &Name) -> Vec<Spot> {
 /// where it was, or moved with its text or, to the other file or by lines
 /// added to its own, with its id;
 /// nowhere when only a line that came from another place is where it was.
+/// Where any line of its text is when the write kept as many of them
+/// ([`as_many`]).
 /// A blank line is no task and has no text to move with: it stands where it
 /// was, or nowhere, whatever blank lines the write put elsewhere.
 fn stands([before, staged]: [&Files; 2], on: Spot) -> Vec<Spot> {
+    if let Some(same) = as_many([before, staged], on) {
+        return same;
+    }
     let read = line_at(before, on);
     if line_at(staged, on) == read {
         return vec![on];
@@ -629,6 +634,19 @@ fn stands([before, staged]: [&Files; 2], on: Spot) -> Vec<Spot> {
     } else {
         to
     }
+}
+
+/// The lines of the files `staged` with the text of the task `on` of
+/// `before`, when the write kept as many of them: they stand for each other,
+/// as a move of one past another changes no line.
+fn as_many([before, staged]: [&Files; 2], on: Spot) -> Option<Vec<Spot>> {
+    let read = line_at(before, on).filter(|l| !blank(l));
+    let same = |files| {
+        let held = |&at: &Spot| line_at(files, at) == read;
+        spots(files).filter(held).collect::<Vec<_>>()
+    };
+    let has = same(staged);
+    (read.is_some() && same(before).len() == has.len()).then_some(has)
 }
 
 /// Whether the line `to` of the files `staged` has the id the line `on` of

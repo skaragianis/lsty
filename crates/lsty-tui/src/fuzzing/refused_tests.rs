@@ -235,6 +235,9 @@ pub(super) fn cycles_are_staged() {
     let twins = "A id:t\nB id:t dep:x\nX id:x dep:t";
     let swapped = "B id:t dep:x\nA id:t\nX id:x dep:t";
     let (same, gap) = ("\nT id:t dep:x\nX id:x dep:t", "\nX\n\nZ");
+    let shifted = "A\nX\nH dep:h id:h\n\nZ";
+    let pair = "T id:t dep:t\n\nT id:t dep:t";
+    let three_twins = &format!("{pair}\nT id:t dep:t");
     let [over, half, open] =
         [("x ", "x "), ("", "x "), ("", "")].map(|(a, b)| {
             [" more", ""]
@@ -261,16 +264,14 @@ pub(super) fn cycles_are_staged() {
         (1, read, looped, &[1, 2, 1], Some("not the key's")),
         (1, read, looped, &[2, 1, 2], Some("not the key's")),
         (2, unlinked, granted, &[1, 2, 1], Some("not the key's")),
+        // moved down or up past its twin: not when the write added one
+        (1, pair, pair, &[3, 3], None),
+        (3, pair, pair, &[3, 3], None),
+        (1, pair, three_twins, &[3, 3], Some("not staged")),
         // a blank row the write fills stands where it was, whatever blank
         // line the lines it adds put elsewhere
         (1, gap, "H dep:b id:b\nB id:b\nX\n\nZ", &[1, 1], None),
-        (
-            1,
-            gap,
-            "A\nX\nH dep:h id:h\n\nZ",
-            &[1, 1],
-            Some("not staged"),
-        ),
+        (1, gap, shifted, &[1, 1], Some("not staged")),
     ] {
         let [read, staged] = [read, staged].map(|todo| both(todo, ""));
         let said = (0, &on_rows(path)[..], want);
