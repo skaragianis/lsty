@@ -1361,6 +1361,26 @@ const BACK_EDITS: &[Back] = &[
             ),
         ),
     ),
+    // by a step whose undo takes the link off, not the line it is to
+    (
+        THREE,
+        ["ggyy", "yy"],
+        (
+            ":del 1<CR>GoA id:a<CR><Esc>:tag 2 dep:a<CR>",
+            "uuuGp",
+            (
+                &[
+                    ("\nH dep:a\nI\nJ\nD\nA id:a\n", None),
+                    ("\nH dep:a\nI dep:a\nJ\nD\nA id:a\n", None),
+                    ("Q\nH dep:a\nI dep:a\nJ\nDq\nA id:a\n", None),
+                ],
+                "Q\nH dep:a\nI dep:t001\nJ dep:t001\nDq\nA id:a\n\
+                 2026-09-29 A id:t001\n",
+                "pasted 1 task; relinked 3, 4; a dependent of a changed \
+                 since; dep:a not restored",
+            ),
+        ),
+    ),
     // by undos whose redo is refused
     (
         "A id:a\nD\nE\nF\n",
