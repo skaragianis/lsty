@@ -91,7 +91,7 @@ fn dependents_are_rows(files: &impl Fn(&[u8]) -> Files) {
     // the dependents held as left
     type Row<'a> = ([&'a [u8]; 3], Option<&'a Moved>, &'a [&'a [u8]]);
     let was = &b"B id:b\nH dep:b"[..];
-    let rows: [Row<'_>; 8] = [
+    let rows: [Row<'_>; 10] = [
         // each line holds its own
         (
             [
@@ -126,6 +126,18 @@ fn dependents_are_rows(files: &impl Fn(&[u8]) -> Files) {
         ([was, b"B id:b\nH dep:b +r", b"B id:b"], None, &[]),
         ([was, b"B id:b\nH", b"B id:b"], None, &[]),
         ([was, b"H +r", b"B id:b"], Some(&[None, Some(0)]), &[]),
+        // nor a line of tags alone that the cut took out with it, which
+        // has the words of the blank row it left; one that stays is held
+        (
+            [b"B id:b\n dep:b", b"\n\n", b"B id:b\n dep:b"],
+            Some(&[Some(0), Some(1)]),
+            &[],
+        ),
+        (
+            [b"B id:b\n dep:b\nH dep:b", b"\n\nH", b"B id:b\n dep:b"],
+            Some(&[Some(0), Some(1), Some(2)]),
+            &[b"H"],
+        ),
     ];
     for ([before, after, board], moved, want) in rows {
         let [before, after] = [before, after].map(files);
