@@ -50,6 +50,9 @@ pub(super) struct Clip {
     gave: Vec<Gave>,
     /// The undo and redo stacks after the last key.
     stacks: [usize; 2],
+    /// The lines of the yanks before it that hold some, which a paste may
+    /// put on it again for a dropped step.
+    past: Vec<Links>,
 }
 
 /// Dependents a paste gave the line it put in with the id `id`: the paste
@@ -74,11 +77,13 @@ impl Clip {
     /// are `stacks` long after it.
     pub(super) fn looped(&mut self, stacks: [usize; 2], way: Option<Way>) {
         let now = stacks[0] + stacks[1];
-        self.links.retain(|l| {
+        let stays = |l: &Links| {
             let dropped = way.is_some() && now < l.stacks[0] + l.stacks[1];
             let by = [l.made, l.pasted].contains(&Some(stacks[0] + 1));
             !(dropped && by)
-        });
+        };
+        self.links.retain(stays);
+        self.past.retain(stays);
     }
 
     /// Follows the lines only dropped steps held over `press`, which let go
@@ -143,7 +148,10 @@ impl Clip {
             *sure = held.contains(&&l[..]);
             *sure
         });
-        self.links.retain(|l| held.contains(&&l.line[..]));
+        // it has only some lines of the last yanks
+        self.past.append(&mut self.links);
+        let yanked = |l: &mut Links| held.contains(&&l.line[..]);
+        self.links = self.past.extract_if(.., yanked).collect();
     }
 
     /// The ids of the dependents a paste is given.
@@ -188,7 +196,7 @@ impl Clip {
     /// Follows the dependents over a write behind the list, to `read`
     /// ([`Links::behind`]).
     pub(super) fn behind(&mut self, read: &Files) {
-        for links in &mut self.links {
+        for links in self.links.iter_mut().chain(&mut self.past) {
             links.behind(read);
         }
     }
@@ -881,11 +889,10 @@ pub(super) fn clip_after(
     (board, copies): (&[u8], usize),
 ) -> Clip {
     let mut gave = clip.gave;
-    let mut links = if clip.copies == copies {
-        clip.links
-    } else {
-        Vec::new()
-    };
+    let (mut links, mut past) = (clip.links, clip.past);
+    if clip.copies != copies {
+        past.append(&mut links);
+    }
     if pasted {
         gave.extend(taken(&mut links, (board, wrote), (stacks[0], moved)));
     }
@@ -913,6 +920,7 @@ pub(super) fn clip_after(
         foreign: clip.foreign,
         lost: clip.lost,
         owed: clip.owed,
+        past,
     }
 }
 
@@ -1320,7 +1328,7 @@ pub(super) fn clip_held(
     if kinds.any(|k| matches!(k, Kind::Cycle(_))) {
         clip.looped(stacks, press.way());
     }
-    for links in &mut clip.links {
+    for links in clip.links.iter_mut().chain(&mut clip.past) {
         links.follow(press.moved[0], (before, wrote), (stacks, press.way()));
     }
     let yanked = clip.copies != board.copies();
