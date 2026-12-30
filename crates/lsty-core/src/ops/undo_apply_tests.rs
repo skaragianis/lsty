@@ -1347,7 +1347,6 @@ fn a_moved_block_leaves_the_unstaged_lines_paired() {
         Source::Todo,
         shared(&["A", "B", "C", "D"]),
         shared(&["B", "C", "D", "A"]),
-        Vec::new(),
         vec![change(1, 4)],
     );
     let at = |map: &[Option<Nr>]| {

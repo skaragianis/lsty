@@ -5,7 +5,7 @@ use std::{
 
 use super::{
     PriPair, Target, depri, parse_letter, pri,
-    test_util::{folder, follow, pair, parts, said},
+    test_util::{folder, follow, pair, parts, said, shared},
 };
 use crate::{
     errs::{Code, Source},
@@ -282,7 +282,7 @@ fn pairs_set_and_clear() {
     );
     let undo = out.undo().expect("undo");
     assert_eq!(undo.files.len(), 1);
-    assert_eq!(undo.files[0].data, b"Buy\n(A) Call\n");
+    assert_eq!(undo.files[0].post(), shared(&["Buy", "(A) Call"]));
 }
 
 #[test]

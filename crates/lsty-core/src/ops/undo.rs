@@ -110,7 +110,7 @@ impl UndoRecord {
             let mut others = moved.iter().filter(|(s, _)| *s != f.source);
             let from = others.next().map_or(&[][..], |(_, from)| from);
             let changes = turned(f.changes, from);
-            FileRecord::new(f.source, f.post, f.pre, Vec::new(), changes)
+            FileRecord::new(f.source, f.post, f.pre, changes)
         };
         self.files = self.files.into_iter().map(turn).collect();
         self.unwritten = None;
@@ -308,8 +308,8 @@ fn given_back<'a>(
     (now.and_then(|t| after.id_text(t)) != Some(id)).then_some(id)
 }
 
-/// One written file: all its lines before and after, the bytes written
-/// and the lines the operation staged.
+/// One written file: all its lines before and after, and the lines the
+/// operation staged.
 #[derive(Clone, Debug)]
 pub struct FileRecord {
     /// Which file.
@@ -320,8 +320,6 @@ pub struct FileRecord {
     /// Every line after, without its ending. The lines share their
     /// bytes with the list the operation left.
     post: Vec<Arc<[u8]>>,
-    /// The bytes the file holds after the step.
-    pub data: Vec<u8>,
     /// The staged lines, side effects included, and no others.
     pub changes: Vec<Change>,
     /// Every line of the other file, when one of them held the own id a
@@ -342,14 +340,12 @@ impl FileRecord {
         source: Source,
         pre: Vec<Arc<[u8]>>,
         post: Vec<Arc<[u8]>>,
-        data: Vec<u8>,
         changes: Vec<Change>,
     ) -> Self {
         Self {
             source,
             pre,
             post,
-            data,
             changes,
             elsewhere: Vec::new(),
             open_end: false,
@@ -466,14 +462,12 @@ fn shared_lines(file: &File) -> Vec<Arc<[u8]>> {
 }
 
 impl StagedFile {
-    /// The record of this file, which was read as `before` and now holds
-    /// `data`, the bytes of its sealed file. `own` are the rows of the
-    /// step's own changes and `over` the rows it wrote over, each in
-    /// order.
+    /// The record of this file, which was read as `before` and left as
+    /// `after`. `own` are the rows of the step's own changes and `over`
+    /// the rows it wrote over, each in order.
     pub(super) fn record(
         &self,
         [before, after]: [&Snapshot; 2],
-        data: &[u8],
         [own, over]: [&[usize]; 2],
     ) -> FileRecord {
         let at = self.positions();
@@ -520,7 +514,6 @@ impl StagedFile {
             self.source,
             shared_lines(before.file(self.source)),
             shared_lines(after.file(self.source)),
-            data.to_vec(),
             changes,
         );
         if elsewhere {

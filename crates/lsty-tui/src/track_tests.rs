@@ -419,7 +419,6 @@ fn record(pre: &str, post: &str, changes: Vec<Change>) -> UndoRecord {
             Source::Todo,
             lines(pre),
             lines(post),
-            Vec::new(),
             changes,
         )],
         unwritten: None,

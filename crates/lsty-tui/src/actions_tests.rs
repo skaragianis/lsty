@@ -151,7 +151,6 @@ fn the_check_of_reported_lines_sees_an_extra_change() {
         vec![b"A".as_slice().into(), b"B".as_slice().into()],
         vec![b"A".as_slice().into(), b"X".as_slice().into()],
         Vec::new(),
-        Vec::new(),
     );
     let (before, after) = unreported(&record);
     assert_ne!(before, after);
