@@ -11,7 +11,7 @@ use std::{
 use super::{cascade::follow, landing::Stand, staged::Row, tx::Tx};
 use crate::{
     errs::{Clause, FoundId, Msg, Name, Nr, lossy},
-    todotxt::{Line, TokenView, anchored_cut},
+    todotxt::{Line, TokenView, anchored_cut, is_gap},
 };
 
 /// A dependent that a delete unlinked: where its line is now, and its
@@ -267,6 +267,14 @@ fn holds(line: &Line, other: &Line) -> bool {
     other.deps().all(|dep| has.any(|d| d == dep))
 }
 
+/// Whether the line `row` was read as has a `dep:` on `id`: parsed only
+/// where a word of it says so, which a quoted one does too.
+fn waited(row: &Row, id: &[u8]) -> bool {
+    let mut words = row.orig.split(|b| is_gap(*b));
+    words.any(|w| w.strip_prefix(b"dep:") == Some(id))
+        && waits(&Line::parse_shared(&row.orig), id)
+}
+
 /// Whether `line` has a `dep:` on `id`.
 fn waits(line: &Line, id: &[u8]) -> bool {
     line.deps().any(|d| d == id)
@@ -290,8 +298,7 @@ impl Tx {
         let name =
             Self::named_at(at, position, None).map_err(|_| Loss::Gone)?;
         let row = &self.todo.rows()[index];
-        let had = Line::parse_shared(&row.orig);
-        if waits(&had, &line.id) {
+        if waited(row, &line.id) {
             return Ok(None);
         }
         let now = (!row.as_read()).then(|| Line::parse_shared(&row.raw));
@@ -300,6 +307,7 @@ impl Tx {
         if now.as_ref().is_some_and(|now| waits(now, id)) {
             return Ok(Some(name));
         }
+        let had = Line::parse_shared(&row.orig);
         let back = cut_of(relink, &row.orig).and_then(|cut| {
             let reads = now.as_ref().unwrap_or(&had);
             let whole = paste

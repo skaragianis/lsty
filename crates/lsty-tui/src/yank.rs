@@ -832,7 +832,8 @@ pub(crate) fn lost_deps(
     let still = to.iter().flat_map(Line::deps).filter(|d| wanted(d));
     let mut still: HashSet<_> = still.collect();
     (from.deps())
-        .filter(|d| wanted(d) && still.insert(d))
+        // asked first: a full set grows before it finds one it has
+        .filter(|d| wanted(d) && !still.contains(d) && still.insert(d))
         .map(<[u8]>::to_vec)
         .collect()
 }
