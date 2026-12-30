@@ -1062,27 +1062,48 @@ const FLAT_ROWS: &[Flat] = &[
             beside(LOOPED, n, CHAINED, new).entered
         },
     ),
-    // of two ids drawn, only one a line named in vain is walked from; one
-    // alone and two typed are, with no pass over the list before
+    // drawn or typed, one or more, and whether or not a line names one of
+    // them: the chain is walked once
     (
-        "ids given on loops beside a chain: reached, past those drawn",
+        "ids given on loops beside a chain: reached, past a walk each",
         |n| {
-            let reached = |vain: &str, write: &dyn Fn(&Env<'_>) -> _| {
+            let past = |third: &str, write: &dyn Fn(&Env<'_>) -> _| {
                 let loops = format!(
-                    "A id:a/k dep:a/k dep:t0\nB id:b/k dep:b/k\nC dep:{vain}\n"
+                    "A id:a/k dep:a/k dep:t0\nB id:b/k dep:b/k\n{third}\n"
                 );
-                beside(&loops, n, CHAINED, write).reached
+                beside(&loops, n, CHAINED, write).reached.abs_diff(n)
             };
             let draw = |on| move |env: &Env<'_>| id(env, &target(on), None);
-            let both = reached("m", &draw("1,2")) + n;
-            both.abs_diff(reached(&seeded(b"a/k")(4), &draw("1,2")))
-                + both.abs_diff(reached("m", &draw("1")))
-                + both.abs_diff(reached(
-                    "m",
-                    &adding(&["A id:o", "B id:p"], true),
-                ))
+            let drawn = format!("C dep:{}", seeded(b"a/k")(4));
+            past("C dep:m", &draw("1,2"))
+                + past(&drawn, &draw("1,2"))
+                + past("C dep:m", &draw("1"))
+                + past("C dep:m", &adding(&["A id:o", "B id:p"], true))
         },
     ),
+    // what one search or walk went over, the next does not
+    ("ids given to two that lead to a chain: reached", |n| {
+        let loops =
+            "A id:a/k dep:a/k dep:t0\nB id:b/k dep:b/k dep:t0\nC dep:m\n";
+        let new = |env: &Env<'_>| id(env, &target("1,2"), None);
+        beside(loops, n, CHAINED, new).reached
+    }),
+    // the first, whose id is not new, is not walked from
+    (
+        "an id given to one a task on a loop waits for: reached",
+        |n| {
+            let loops =
+                "A id:a dep:a dep:b/k dep:t0\nB id:b/k dep:b/k\nC dep:m\n";
+            let new = |env: &Env<'_>| id(env, &target("2"), None);
+            beside(loops, n, CHAINED, new).reached
+        },
+    ),
+    ("del of one two tasks on loops wait for: entered", |n| {
+        let gone = target("2");
+        let del = |env: &Env<'_>| del(env, &gone, ClaimOpts::default());
+        let loops = format!("{LOOPED}E id:e dep:e dep:b dep:t0\n");
+        beside(&loops, n, CHAINED, del).entered
+    }),
     // where no line names an id in vain, none is walked from
     ("an id given on a loop, none in vain: reached", |n| {
         none_in_vain(n, "C", |env| id(env, &target("1"), None))

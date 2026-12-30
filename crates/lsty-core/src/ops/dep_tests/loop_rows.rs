@@ -224,6 +224,21 @@ pub(super) const ROWS: &[Case] = &[
             ),
         ],
     },
+    // W names in vain the id drawn for A, and A leads to W by way of X
+    Case {
+        name: "a drawn id a line named in vain closes a loop, two ids given",
+        todo: "A id:a/k dep:a/k dep:x\nB id:b/k dep:b/k\nW id:w dep:nazm\n\
+               X id:x dep:w\n",
+        done: None,
+        steps: &[step(
+            Call::Id("1,2", None),
+            cut(
+                "1 → 4 → 3 → 1 would be a dependency cycle",
+                &[1, 4, 3, 1],
+                "use lsty undep 1 on 1 4 first",
+            ),
+        )],
+    },
     // both are ends of the link to C's id: the cycle starts at the first
     Case {
         name: "a new id that an earlier task renewed waits for: from that one",

@@ -487,6 +487,15 @@ pub(super) struct Linked {
     pub(super) blockers: u32,
 }
 
+impl Linked {
+    /// The prerequisites of the task, in `links`, the store.
+    fn waits(self, links: &[TaskId]) -> &[TaskId] {
+        let start = index(self.start);
+        let all = start..start + index(self.waits);
+        links.get(all).unwrap_or_default()
+    }
+}
+
 /// Both files as read at one moment, with derived state.
 #[derive(Clone, Debug)]
 pub struct Snapshot {
@@ -511,6 +520,46 @@ pub struct Snapshot {
     pub(super) warned: Box<[Warned]>,
     /// The tasks on a cycle, by place.
     pub(super) looped: Box<[Looped]>,
+}
+
+/// [`Snapshot::meets`] from the tasks of `queue`. A write pays for this loop
+/// by the task and the link: the slices are lent to it, for their pointers
+/// not to be read again at each link, and it is not inlined. A link is held
+/// against `goal` only where it leads to a task with no mark in `seen`, so
+/// `goal` never gets one.
+#[inline(never)]
+fn walk(
+    (tasks, links): (&[Task], &[TaskId]),
+    mut queue: Vec<u32>,
+    seen: &mut [u64],
+    (goal, by): (u32, impl Fn(&Task) -> bool),
+) -> bool {
+    let mut at = 0;
+    while let Some(from) = queue.get(at).and_then(|&t| tasks.get(index(t))) {
+        at += 1;
+        let mut found = false;
+        for to in from.links.waits(links) {
+            let Some(word) = seen.get_mut(to.index() / 64) else {
+                continue;
+            };
+            let marked = *word | 1 << (to.index() % 64);
+            if *word == marked {
+                continue;
+            }
+            if to.index == goal {
+                found = true;
+                continue;
+            }
+            *word = marked;
+            queue.push(to.index);
+            #[cfg(test)]
+            super::cycle::REACHED.with(|n| n.set(n.get() + 1));
+        }
+        if found && by(from) {
+            return true;
+        }
+    }
+    false
 }
 
 /// A position in a store of the snapshot, kept as `u32` in a task.
@@ -628,42 +677,33 @@ impl Snapshot {
         set
     }
 
-    /// Whether a walk from `starts` meets a link, of the first task to the
-    /// second, that `met` says yes to. It only marks what it reaches, in
-    /// `seen`, and goes on from no task marked there.
+    /// Whether a walk from `starts` meets a link to `goal`, not in `seen`, of
+    /// a task `by` says yes to. It only marks what it reaches, in `seen`, and
+    /// goes on from no task marked there. `goal` it leaves unmarked.
     pub(crate) fn meets(
         &self,
         seen: &mut TaskSet,
         starts: &[TaskId],
-        met: impl Fn(&Task, TaskId) -> bool,
+        (goal, by): (TaskId, impl Fn(&Task) -> bool),
     ) -> bool {
+        debug_assert!(!seen.contains(goal), "the goal is marked");
         seen.fit(self.tasks.len());
-        let (mut queue, mut at) = (Vec::with_capacity(starts.len().max(8)), 0);
-        queue.extend_from_slice(starts);
-        queue.retain(|&start| seen.mark(start));
-        while let Some(from) = queue.get(at).and_then(|&t| self.task(t)) {
-            at += 1;
-            #[cfg(test)]
-            let reached = queue.len();
-            let mut found = false;
-            let waits = self.waits(from).iter().copied();
-            let waits = waits.inspect(|&to| found = found || met(from, to));
-            queue.extend(waits.filter(|&to| seen.mark(to)));
-            #[cfg(test)]
-            super::cycle::REACHED
-                .with(|n| n.set(n.get() + queue.len() - reached));
-            if found {
-                return true;
-            }
-        }
-        false
+        let mut queue = Vec::with_capacity(starts.len().max(8));
+        let starts = starts.iter().filter(|&&t| t == goal || seen.mark(t));
+        queue.extend(starts.map(|start| start.index));
+        walk(
+            (&self.tasks, &self.links),
+            queue,
+            &mut seen.0,
+            (goal.index, by),
+        )
     }
 
     /// Whether `task` waits for `to`, at any depth, done tasks on the way
     /// counted.
     pub(crate) fn leads_to(&self, task: &Task, to: TaskId) -> bool {
         let (seen, from) = (&mut TaskSet::default(), [task.task_id()]);
-        self.meets(seen, &from, |_, met| met == to)
+        self.meets(seen, &from, (to, |_| true))
     }
 
     /// The tasks of `set`, in the order of the list.
@@ -704,9 +744,7 @@ impl Snapshot {
     /// The prerequisites of `task`, the open ones first, then the done
     /// ones, each in the order of the `dep:` tokens.
     pub(crate) fn waits(&self, task: &Task) -> &[TaskId] {
-        let start = index(task.links.start);
-        let all = start..start + index(task.links.waits);
-        self.links.get(all).unwrap_or_default()
+        task.links.waits(&self.links)
     }
 
     /// Whether any task waits for another.
