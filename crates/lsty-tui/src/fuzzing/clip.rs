@@ -753,7 +753,7 @@ fn back(
 }
 
 /// Whether a line is blank, no task: it holds only spaces and tabs.
-fn blank(line: &[u8]) -> bool {
+pub(super) fn blank(line: &[u8]) -> bool {
     line.iter().copied().all(is_gap)
 }
 

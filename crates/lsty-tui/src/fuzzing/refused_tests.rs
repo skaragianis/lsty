@@ -11,6 +11,11 @@ use crate::fuzzing::{
     wrote_each,
 };
 
+/// Whether the check `held` lets what it reads through.
+fn passes<T>(held: impl FnOnce() -> T) -> bool {
+    catch_unwind(AssertUnwindSafe(held)).is_ok()
+}
+
 /// A refusal of the selection is of the command the range the `:` line ran
 /// with names, none with no range; a command of the list is named as
 /// typed, and no inline one has its name.
@@ -20,7 +25,7 @@ pub(super) fn unselectable(rows: &Rows) {
         press.said = read([C::TakesNoTasks("sort".into())]);
         press.ranged = ranged;
         let held = || echoes_held(&press, rows, &Board::default());
-        catch_unwind(AssertUnwindSafe(held)).is_ok()
+        passes(held)
     };
     assert!(refused(Some("sort")) && !refused(Some("del")));
     assert!(!refused(None));
@@ -51,7 +56,7 @@ pub(super) fn writes_nothing() {
         (press.files, press.aim) = ([&files, after], Some(aim));
         press.said = read(said.to_vec());
         let held = || echoes_held(&press, &rows, &Board::default());
-        catch_unwind(AssertUnwindSafe(held)).is_ok()
+        passes(held)
     };
     // a kind no hint follows says none
     let one_id = C::Tail(Before::default(), Hint::Words(Words::OneId));
@@ -114,7 +119,7 @@ pub(super) fn starts_refused() {
                 &[],
             );
         };
-        catch_unwind(AssertUnwindSafe(held)).is_ok()
+        passes(held)
     };
     let done = "A id:a\nx 2026-12-01 D dep:a";
     let wrote = format!("{done}{START}");
@@ -151,7 +156,7 @@ pub(super) fn closed_lines(shown: Option<Shown>) {
             press.files = [&NONE, after];
             press.said = read([C::Screen(said(Shown::Row(1), Reach::Away))]);
             let held = || echoes_held(&press, &rows, &Board::default());
-            catch_unwind(AssertUnwindSafe(held)).is_ok()
+            passes(held)
         };
     let table = [
         (
@@ -229,7 +234,7 @@ pub(super) fn cycles_are_staged() {
     let short = &format!("{three} dep:a dep:b");
     let twins = "A id:t\nB id:t dep:x\nX id:x dep:t";
     let swapped = "B id:t dep:x\nA id:t\nX id:x dep:t";
-    let same = "\nT id:t dep:x\nX id:x dep:t";
+    let (same, gap) = ("\nT id:t dep:x\nX id:x dep:t", "\nX\n\nZ");
     let [over, half, open] =
         [("x ", "x "), ("", "x "), ("", "")].map(|(a, b)| {
             [" more", ""]
@@ -256,6 +261,16 @@ pub(super) fn cycles_are_staged() {
         (1, read, looped, &[1, 2, 1], Some("not the key's")),
         (1, read, looped, &[2, 1, 2], Some("not the key's")),
         (2, unlinked, granted, &[1, 2, 1], Some("not the key's")),
+        // a blank row the write fills stands where it was, whatever blank
+        // line the lines it adds put elsewhere
+        (1, gap, "H dep:b id:b\nB id:b\nX\n\nZ", &[1, 1], None),
+        (
+            1,
+            gap,
+            "A\nX\nH dep:h id:h\n\nZ",
+            &[1, 1],
+            Some("not staged"),
+        ),
     ] {
         let [read, staged] = [read, staged].map(|todo| both(todo, ""));
         let said = (0, &on_rows(path)[..], want);
@@ -285,7 +300,7 @@ pub(super) fn a_line_not_added_is_named_by_its_words(rows: &Rows) {
         press.draft = draft;
         press.name_draft();
         let held = || echoes_held(&press, rows, &board);
-        catch_unwind(AssertUnwindSafe(held)).is_ok()
+        passes(held)
     };
     let pasted = |words: &str| added(Shown::Words(words.into()), None);
     assert!(pasted("A") && !pasted("X"));
@@ -330,7 +345,7 @@ pub(super) fn cycles_of_a_new_task_are_staged() {
             cycle_in(&press, &shown, (said.name.as_ref(), &cycle.path));
             cycle_opens(&press, &shown, cycle);
         };
-        catch_unwind(AssertUnwindSafe(held)).is_ok()
+        passes(held)
     };
     assert!(holds(&[2, 1, 2], Some((2, typed))));
     for path in [&[1, 2, 1][..], &[2, 1], &[2, 2], &[3, 1, 3]] {
@@ -341,49 +356,125 @@ pub(super) fn cycles_of_a_new_task_are_staged() {
 }
 
 /// An undo or a redo gives back the files before its step, or is refused for
-/// a loop when the step writes a line of it: not for one that stands on
-/// other lines, nor for another reason, nor when it wrote.
+/// a loop it staged with those files: not for one that stands on other
+/// lines, nor for another reason, nor when it wrote or staged other files.
 pub(super) fn steps_onto_a_loop_are_refused() {
-    let cycle = C::Cycle(vec![row(1), row(1)], true);
-    let changed = C::Said(Fixed::ListChanged);
-    let (r, done) = ("R id:p dep:p\nB", "x R id:p dep:p");
+    let done = "x R id:p dep:p";
+    let [ring, apart, plain] = ["R id:p dep:p\nB", "R id:p dep:q\nB", "A\nB"];
     let archived = ["\nB", done];
+    let linked = ["A id:a dep:b\nB id:b dep:a", done];
     let unlinked = ["A id:a\nB id:b dep:a", done];
-    // the files before the step, those it left, those after the press, and
-    // why it is refused
+    let [alone, twin, other] = [
+        "\nH dep:b id:b",
+        "Blocker id:b\nH dep:b id:b",
+        "\nH dep:b id:b\nX",
+    ]
+    .map(|todo| [todo, ""]);
+    let [first, below] = ["H dep:b id:b\n", "H dep:b id:b\nBlocker id:b"]
+        .map(|todo| [todo, ""]);
+    let [gone, left, more] =
+        ["S id:s dep:s\nA", "A", "S id:s dep:s\nA\nX"].map(|todo| [todo, ""]);
+    let [of_done, of_two, of_twin, of_first, itself] =
+        [&[3, 3][..], &[1, 2, 1], &[2, 2], &[1, 1], &[0, 0]].map(Some);
+    // the files before the step, those it left, those after the press, the
+    // loop it said (none: that the list changed; row 0: the task S, by its
+    // words) and the files it staged when not the first
     let rows = [
-        ([r, ""], archived, archived, &cycle, true),
-        ([r, ""], archived, archived, &changed, false),
-        ([r, ""], archived, ["\n", done], &cycle, false),
-        (["R id:p dep:q\nB", ""], archived, archived, &cycle, false),
+        ([ring, ""], archived, archived, of_done, None, true),
+        ([ring, ""], archived, archived, None, None, false),
+        ([ring, ""], archived, ["\n", done], of_done, None, false),
+        ([apart, ""], archived, archived, of_done, None, false),
         // the loop of the done line, which the step leaves
-        (["A\nB", done], archived, archived, &cycle, false),
+        ([plain, done], archived, archived, of_done, None, false),
         // and one the step writes a line of beside it
-        (
-            ["A id:a dep:b\nB id:b dep:a", done],
-            unlinked,
-            unlinked,
-            &cycle,
-            true,
-        ),
+        (linked, unlinked, unlinked, of_two, None, true),
+        // the step takes a twin out, so the id leads to the line that waits
+        // for it: not when it led there already
+        (alone, twin, twin, of_twin, None, true),
+        (first, below, below, of_first, None, false),
+        // nor when it staged other files than the step gives back
+        (alone, twin, twin, of_twin, Some(other), false),
+        // it puts back a task that waits for itself, on no line until then
+        (gone, left, left, itself, None, true),
+        (gone, left, left, itself, Some(more), false),
     ];
-    let shown = Rows::new();
-    let heads = || [Vec::new(), Vec::new()];
-    for (back, left, after, why, holds) in rows {
-        let files = [back, left, after].map(|[todo, done]| both(todo, done));
-        let [before, now, wrote] = files.each_ref();
+    let shown: Rows = [(1, (0, 0)), (2, (0, 1)), (3, (1, 0))].into();
+    let words = lsty_core::errs::Name::on_screen(Shown::Words("S".into()));
+    for (back, left, after, path, staged, holds) in rows {
+        let named = |&n| if n == 0 { words.clone() } else { row(n) };
+        let why = path.map_or(C::Said(Fixed::ListChanged), |path| {
+            C::Cycle(path.iter().map(named).collect(), true)
+        });
+        let files = [back, left, after, staged.unwrap_or(back)]
+            .map(|[todo, done]| both(todo, done));
+        let [before, now, wrote, staged] = files.each_ref();
         for (from, aim) in [Action::Undo, Action::Redo].into_iter().enumerate()
         {
             let mut steps = Steps::default();
             let mut press = press(&shown, &[]);
-            steps.push(&press, ([1, 0], [before, now]), heads);
+            steps.push(&press, ([1, 0], [before, now]), Default::default);
             steps.0.swap(0, from);
             press.aim = Some(aim);
             press.said = read([why.clone()]);
-            let held = || steps.held(&press, ([0, 0], [now, wrote]), heads);
-            let held = catch_unwind(AssertUnwindSafe(held)).is_ok();
+            (press.files, press.staged) = ([now, wrote], Some(staged));
+            let held = step_held(&steps, &press, &shown, [0, 0]);
             assert_eq!(held, holds, "{aim:?} to {back:?} said {why:?}");
         }
+    }
+}
+
+/// Whether an undo or a redo holds as `judge` reads it: the loop it said,
+/// then the stacks, which are `stacks` long after it.
+fn step_held(
+    steps: &Steps,
+    press: &Press<'_>,
+    shown: &Rows,
+    stacks: [usize; 2],
+) -> bool {
+    let loops = press.said.clauses.iter().filter_map(|c| {
+        let Kind::Cycle(cycle) = &c.kind else {
+            return None;
+        };
+        Some((c.name.as_ref(), &cycle.path[..]))
+    });
+    let held = || {
+        loops.for_each(|said| cycle_in(press, shown, said));
+        steps.held(press, (stacks, press.files), || heads(press, shown));
+    };
+    passes(held)
+}
+
+/// A refused step is dropped and what it did stays in the files: the steps
+/// beneath it give them back but for that, those of the other stack as ever.
+pub(super) fn steps_under_a_dropped_one_are_merged() {
+    let shown = &Rows::new();
+    let [start, once, twice, merged] =
+        ["A\nB", "(A) A\nB", "(A) A\n(B) B", "A\n(B) B"]
+            .map(|todo| both(todo, ""));
+    for (redone, wrote, holds) in [
+        (false, &merged, true),
+        (true, &twice, true),
+        (true, &merged, false),
+    ] {
+        let mut steps = Steps::default();
+        let mut press = press(shown, &[]);
+        steps.push(&press, ([1, 0], [&start, &once]), Default::default);
+        steps.push(&press, ([2, 0], [&once, &twice]), Default::default);
+        press.aim = Some(Action::Undo);
+        let (read, stacks) = if redone {
+            // the second undone, the first refused and dropped
+            steps.push(&press, ([1, 1], [&twice, &once]), Default::default);
+            steps.push(&press, ([0, 1], [&once, &once]), Default::default);
+            press.aim = Some(Action::Redo);
+            (&once, [1, 0])
+        } else {
+            // the second refused and dropped
+            steps.push(&press, ([1, 0], [&twice, &twice]), Default::default);
+            (&twice, [0, 1])
+        };
+        press.files = [read, wrote];
+        let held = step_held(&steps, &press, shown, stacks);
+        assert_eq!(held, holds, "redone {redone} to {wrote:?}");
     }
 }
 
@@ -466,15 +557,15 @@ pub(super) fn lists_are_in_row_order() {
         );
         press.aim = Some(Action::ToggleStart);
         let held = || blocked(&press, &shown, &Name::Row(3), &blocks);
-        let blocks = catch_unwind(AssertUnwindSafe(held)).is_ok();
+        let blocks = passes(held);
         press.aim = Some(Action::CyclePriority);
         let held = || cycle_opens(&press, &shown, &cycle);
-        let opens = catch_unwind(AssertUnwindSafe(held)).is_ok();
+        let opens = passes(held);
         let stops = [None, Some(Action::Redo)].map(|aim| {
             press.aim = aim;
             let stop = (&Name::Row(3), &on()[..], &Link::Stopped(None));
             let held = || waits_on(&press, &shown, stop);
-            catch_unwind(AssertUnwindSafe(held)).is_ok()
+            passes(held)
         });
         [blocks, opens, stops[0], stops[1]]
     };
@@ -505,7 +596,7 @@ fn unblocked_in_row_order() {
         let said = read([C::Unblocked(to.iter().map(name).collect())]);
         for undo in [false, true] {
             let held = || crate::fuzzing::named_places(&said, undo).len();
-            let held = catch_unwind(AssertUnwindSafe(held)).is_ok();
+            let held = passes(held);
             assert_eq!(held, holds, "{to:?}");
         }
     }
