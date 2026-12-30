@@ -179,27 +179,34 @@ fn cut_of<'r>(relink: &'r Relink, orig: &[u8]) -> Option<&'r Relink> {
 
 /// Whether the line `left`, as a cut left it, and `orig` are one but for
 /// `dep:` links, and for the creation date that a later cut put in front of
-/// a text which would else read as a stamp.
+/// a text which would else read as a stamp. Their words say it without a
+/// parse, where none is quoted and each `dep:` is surely a link.
 fn same_but_links(left: &[u8], orig: &[u8]) -> bool {
+    let link = |w: &[u8]| {
+        let id = w.strip_prefix(b"dep:").filter(|id| !id.is_empty());
+        id.is_some_and(|id| id.iter().all(u8::is_ascii_alphanumeric))
+    };
     let words = |raw| {
         let words = <[u8]>::split(raw, |b| *b == b' ');
-        words.filter(|w| !w.starts_with(b"dep:"))
+        words.filter(|w| !link(w))
     };
-    words(left).eq(words(orig)) || dated(left, orig)
+    let quotes = [left, orig].iter().any(|raw| raw.contains(&b'`'));
+    !quotes && words(left).eq(words(orig)) || cut_alike(left, orig)
 }
 
 /// Whether a cut of the links that only `left` has writes `orig`, less those
 /// only it has, with the creation date it has.
-fn dated(left: &[u8], orig: &[u8]) -> bool {
+fn cut_alike(left: &[u8], orig: &[u8]) -> bool {
     let (left, orig) = (Line::parse(left), Line::parse(orig));
-    let Some(date) = orig.parts().created else {
-        return false;
-    };
+    let date = orig.parts().created;
     let less = |line: &Line, other: &Line| {
         let has: HashSet<&[u8]> = other.deps().collect();
         let only =
             |t: &TokenView<'_>| t.is_tag(b"dep") && !has.contains(t.value);
-        anchored_cut(line, date, only)
+        match date {
+            Some(date) => anchored_cut(line, date, only),
+            None => line.cut_checked(only).ok(),
+        }
     };
     less(&left, &orig).is_some_and(|left| {
         less(&orig, &left).is_some_and(|orig| left.raw() == orig.raw())

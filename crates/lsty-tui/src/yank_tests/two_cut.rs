@@ -231,6 +231,37 @@ const TWO_CUT: &[[&str; 4]] = &[
         "\nB id:b\n2026-09-29 dep:b 2026-01-01 Foo\nD\nA id:a\n",
         "moved 1 task; 2 changed since; dep:a not restored",
     ],
+    // a quoted `dep:` is text: it is no link, and changed it stays so
+    [
+        "C `x dep:a y` dep:a\n",
+        "Gp",
+        "\n\nC `x dep:a y` dep:a\nD\nA id:a\nB id:b\n",
+        "moved 2 tasks; relinked 1",
+    ],
+    [
+        "C `x dep:b y` dep:a dep:b\n",
+        "ugg2yy:del 1<CR>:del 1<CR>Gp",
+        "\n\nC `x dep:b y` dep:a dep:b\nD\nA id:a\nB id:b\n",
+        "moved 2 tasks; relinked 1",
+    ],
+    [
+        "C `x dep:z y` dep:a\n",
+        "uggyy:del 1<CR>:replace 2 C `x dep:w y`<CR>Gp",
+        "\nB id:b\nC `x dep:w y`\nD\nA id:a\n",
+        "moved 1 task; 2 changed since; dep:a not restored",
+    ],
+    [
+        "C dep:a dep:z:1\n",
+        "uggyy:del 1<CR>:replace 2 C dep:w:1<CR>Gp",
+        "\nB id:b\nC dep:w:1\nD\nA id:a\n",
+        "moved 1 task; 2 changed since; dep:a not restored",
+    ],
+    [
+        "C dep: dep:a\n",
+        "uggyy:del 1<CR>:replace 2 C<CR>Gp",
+        "\nB id:b\nC\nD\nA id:a\n",
+        "moved 1 task; 2 changed since; dep:a not restored",
+    ],
     // where the text would become a date, the link goes at the end
     [
         "dep:b 2026-01-01 Foo dep:a\n",
