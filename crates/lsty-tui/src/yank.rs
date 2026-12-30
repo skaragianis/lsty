@@ -389,16 +389,18 @@ impl<'a> Write<'a> {
     fn off(&self) -> &Unlinked {
         self.off.get_or_init(|| {
             // A new write takes off only links to the lines it takes out: of
-            // a few ids, no other link of a long line is looked at.
+            // a few lines, no other link of a long line is looked at.
             let few = 8;
-            let out = LazyCell::new(|| {
+            let ids = LazyCell::new(|| {
                 let out = self.changes.iter().filter(|c| took_out(c));
-                let ids = out.flat_map(|c| id_words(&c.before));
-                ids.take(few + 1).collect::<Vec<_>>()
+                let out: Vec<_> = out.take(few + 1).collect();
+                let ids = out.iter().flat_map(|c| id_words(&c.before));
+                (out.len() <= few).then(|| ids.collect::<Vec<_>>())
             });
             let all = self.step.rewound();
-            let wanted =
-                |id: &[u8]| all || out.len() > few || out.contains(&id);
+            let wanted = |id: &[u8]| {
+                all || ids.as_ref().is_none_or(|ids| ids.contains(&id))
+            };
             let off = self.file.map(|file| unlinked_by_id(file, wanted));
             off.unwrap_or_default()
         })
