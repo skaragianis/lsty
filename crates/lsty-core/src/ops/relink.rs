@@ -301,7 +301,7 @@ impl Tx {
                 .before_cut(cut, relink.nr, row)
                 // with every link the line has now, in its order
                 .filter(|whole| {
-                    let mut has = raw_deps(whole.raw());
+                    let mut has = whole.deps();
                     raw_deps(&row.raw).all(|now| has.any(|d| d == now))
                 });
             let appended = || {
