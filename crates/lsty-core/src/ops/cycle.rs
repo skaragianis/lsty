@@ -5,7 +5,6 @@ use std::cell::{LazyCell, RefCell};
 
 use super::{
     env::Env,
-    ids::seeded,
     lifecycle::{cut_step, for_actor},
     run::Rules,
     staged::{LineRef, Path, Row},
@@ -357,9 +356,8 @@ impl<'a> Look<'a> {
         let first = *on.first()?;
         let news = self.renewed(&on);
         // a rule links only by an id the list named in vain ([`Look::made`])
-        let snap = &self.tx.snap;
-        let none = || !snap.names_in_vain() || self.made_none(&on, &news);
-        if !self.gives_back && none() {
+        let none = news.is_empty() || !self.tx.snap.names_in_vain();
+        if none && !self.gives_back {
             return None;
         }
         let ids: Vec<TaskId> = on.iter().map(|t| t.task_id()).collect();
@@ -377,49 +375,16 @@ impl<'a> Look<'a> {
         self.loops.over(end, |from| self.tx.stood(self.after, from))
     }
 
-    /// Whether the rules are known to have made no link, of the tasks `on`,
-    /// those of them with a new id being `news`. The list is gone over for
-    /// it only where that is likely to save the walk: for one task the walk
-    /// costs little more, and an id typed is one a line may well name.
-    fn made_none(&self, on: &[&Task], news: &TaskSet) -> bool {
-        if on.len() > 1 && self.drawn(news) {
-            !self.in_vain(news)
-        } else {
-            news.is_empty()
-        }
-    }
-
-    /// Whether the first of `news` has the id drawn from the one it had.
-    fn drawn(&self, news: &TaskSet) -> bool {
-        let (tx, after) = (self.tx, self.after);
-        after.tasks_in(news).next().is_some_and(|new| {
-            let was = tx.read_as(new).and_then(|t| tx.snap.id_text(t));
-            let is = after.id_text(new).unwrap_or_default();
-            was.is_some_and(|was| seeded(was)(is.len()).as_bytes() == is)
-        })
-    }
-
-    /// Whether a line that named an id in vain when read waits for one of
-    /// `news`: with none, no id a rule gave made a link ([`Look::made`]).
-    fn in_vain(&self, news: &TaskSet) -> bool {
-        let (tx, after) = (self.tx, self.after);
-        let waits =
-            |t: &&Task| after.waits(t).iter().any(|&to| news.contains(to));
-        let vain = |t| tx.read_as(t).is_some_and(Task::has_dangling);
-        after.tasks().iter().filter(waits).any(vain)
-    }
-
     /// Whether a link the rules made from or to `task`, which no class
     /// searched holds, closes a loop. One to it does when the task leads to
     /// the one it is of, so the walk meets each that does.
     fn closes(&self, task: &Task, mut seen: TaskSet, news: &TaskSet) -> bool {
         let (after, at) = (self.after, task.task_id());
         let to = self.made(task, news, |_| true);
-        let to_it = |from: &Task, to| {
-            to == at && !self.made(from, news, |t| t == at).is_empty()
-        };
-        after.meets(&mut seen, &to, |_, t| t == at)
-            || news.contains(at) && after.meets(&mut seen, &[at], to_it)
+        let to_it =
+            |from: &Task| !self.made(from, news, |t| t == at).is_empty();
+        after.meets(&mut seen, &to, (at, |_| true))
+            || news.contains(at) && after.meets(&mut seen, &[at], (at, to_it))
     }
 
     /// The first of `on` that is an end of a link the rules made that closes
