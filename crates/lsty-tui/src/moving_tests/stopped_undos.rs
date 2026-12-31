@@ -2552,6 +2552,84 @@ pub(super) const LINKED: &[Stops] = &[
         ],
         ["B\nA", ""],
     ),
+    // The last line end is as before the step, not as the undo found it.
+    (
+        "Alpha\nB\n",
+        &[
+            Keys(
+                "x",
+                "1 done: Alpha; archived to done.txt; hides at the next key \
+                 or in 2 seconds",
+                (1, 0),
+            ),
+            Write("\nB"),
+            Read,
+            Hold(Some(&Held("done.txt"))),
+            Keys("u", UNDO_HELD, (0, 1)),
+            Hold(None),
+            Write("\nB\n"),
+            WriteDone("x 2026-09-29 Alpha\nx 2026-09-01 New\n"),
+            Read,
+            Keys(
+                "u",
+                "did not finish the write that stopped: todo.txt, done.txt \
+                 changed since; undid: 1 done: Alpha",
+                (0, 1),
+            ),
+        ],
+        ["Alpha\nB\n", "\nx 2026-09-01 New\n"],
+    ),
+    // The undo found a line fewer than the step left, and only the other
+    // file has no last line end.
+    (
+        "A\n",
+        &[
+            WriteDone("x 2026-09-01 Z"),
+            Read,
+            Keys("x", DONE, (1, 0)),
+            Write(""),
+            Read,
+            Hold(Some(&Held("done.txt"))),
+            Keys("u", UNDO_HELD, (0, 1)),
+            Hold(None),
+            Write("\n"),
+            Read,
+            Keys(
+                "u",
+                "did not finish the write that stopped: todo.txt changed \
+                 since; undid: 1 done: A",
+                (0, 1),
+            ),
+        ],
+        ["A\n", "x 2026-09-01 Z"],
+    ),
+    // A line goes back as the undo left it, not as its file reads: a line
+    // end keeps no carriage return that the text ends with.
+    (
+        "L\nA\nA\r\r\n",
+        &[
+            Keys(
+                "jjx",
+                "3 done: A\r; archived to done.txt; hides at the next key or \
+                 in 2 seconds",
+                (1, 0),
+            ),
+            Write("L\nA\r\r\n"),
+            Read,
+            Hold(Some(&Held("done.txt"))),
+            Keys("u", UNDO_HELD, (1, 0)),
+            Hold(None),
+            Write("L\nA\n"),
+            Read,
+            Keys(
+                "u",
+                "did not finish the write that stopped: todo.txt changed \
+                 since; undid: line 3 done: A\r",
+                (0, 1),
+            ),
+        ],
+        ["L\nA\r\nA\n", ""],
+    ),
     // It is not back where its line is in no file.
     (
         "A\nB\n",

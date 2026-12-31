@@ -90,9 +90,9 @@ const CASES: &[Case] = &[
     },
     Case {
         name: "identical",
-        old: "a b c",
-        new: "a b c",
-        want: &[Some(0), Some(1), Some(2)],
+        old: "a _ b b _ a",
+        new: "a _ b b _ a",
+        want: &[Some(0), Some(1), Some(2), Some(3), Some(4), Some(5)],
     },
     Case {
         name: "empty new",

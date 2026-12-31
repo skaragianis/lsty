@@ -1,9 +1,9 @@
 use std::{collections::HashMap, fmt, fs};
 
 use super::{
-    AddParams, Change, ChangeKind, ClaimOpts, DoOpts, Env, FileRecord, Grant,
-    Outcome, PriPair, Target, Toggle, UndoRecord, add, archive, del, dep,
-    down, finish, id, parse_refs, pri, redo, reopen, replace, restore,
+    AddParams, Back, Change, ChangeKind, ClaimOpts, DoOpts, Env, FileRecord,
+    Grant, Outcome, PriPair, Target, Toggle, UndoRecord, add, archive, del,
+    dep, down, finish, id, parse_refs, pri, redo, reopen, replace, restore,
     test_util::{Dir, Order, folder, lines, shared},
     undep, undo, up,
 };
@@ -78,6 +78,12 @@ fn undoing_an_archive_returns_the_lines() {
         assert_eq!(dir.todo(), lines(case.want_todo), "{}", case.name);
         assert_eq!(dir.done(), lines(case.want_done), "{}", case.name);
     }
+    // the blank line stays out, so the undo cannot give the archive again
+    let dir = folder("A\n\nx 2026-09-01 D1\nB", None);
+    let rec = archived(&dir);
+    let undone = undo(&dir.env(), &rec).expect("undo").take_undo();
+    let back = undone.expect("record").keep_back(rec);
+    assert!(matches!(back, Back::Held(_)));
 }
 
 #[test]
@@ -118,6 +124,27 @@ fn told(rec: &UndoRecord) -> (&str, Vec<impl PartialEq + fmt::Debug + '_>) {
     (&rec.action, files.collect())
 }
 
+/// What `run` wrote, undone: the files then and the record of the undo.
+fn redone(
+    todo: &str,
+    done: Option<&str>,
+    run: Run,
+) -> (Dir, Option<UndoRecord>) {
+    let mut dir = folder(todo, done);
+    dir.config.auto_archive = true;
+    let rec = run(&dir.env()).take_undo().expect("record");
+    let undone = undo(&dir.env(), &rec).expect("undo").take_undo();
+    (dir, undone)
+}
+
+/// Asserts that `undone`, the record of the undo of `rec`, gives `rec` again
+/// without a line of `rec` held beside it.
+fn turns_back(undone: &UndoRecord, rec: &UndoRecord) {
+    let back = undone.keep_back(rec.clone());
+    assert!(matches!(back, Back::Told(_)), "{:?}", told(rec));
+    assert_eq!(told(&undone.clone().turned_back(back)), told(rec));
+}
+
 #[test]
 fn an_undo_writes_the_file_the_lines_return_to_first() {
     let mut auto = folder("A rec:1w\nB\n", None);
@@ -136,13 +163,6 @@ fn an_undo_writes_the_file_the_lines_return_to_first() {
             .expect("reopen");
     // a redo: beside the next occurrence, of two tasks in another order,
     // over an older half, and of a delete and a new id in both files
-    let redone = |todo, done, run: Run| {
-        let mut dir = folder(todo, done);
-        dir.config.auto_archive = true;
-        let rec = run(&dir.env()).take_undo().expect("record");
-        let undone = undo(&dir.env(), &rec).expect("undo").take_undo();
-        (dir, undone)
-    };
     let done: Run =
         |env| finish(env, &target("1"), DoOpts::default()).expect("do");
     let (weekly, next) = redone("A rec:1w due:2026-09-29\nB\n", None, done);
@@ -162,7 +182,20 @@ fn an_undo_writes_the_file_the_lines_return_to_first() {
         redone("A id:a/b\n", Some("x 2026-09-01 B dep:a/b\n"), |env| {
             id(env, &target("1"), None).expect("id")
         });
+    // files that ended without a newline: the todo file, its last line moved;
+    // the done file; both, the last line of each deleted
+    let old = "x 2026-09-01 pri:B";
+    let (tail, first) = redone("A\nB", None, |env| {
+        finish(env, &target("2"), DoOpts::default()).expect("do")
+    });
+    let (below, second) = redone("A\nB\n", Some(old), done);
+    let (ends, third) = redone("A\nB", Some(old), |env| {
+        del(env, &target("2,done:1"), ClaimOpts::default()).expect("del")
+    });
     let rows = [
+        (&tail, first, ["done.txt", "todo.txt"]),
+        (&below, second, ["done.txt", "todo.txt"]),
+        (&ends, third, ["todo.txt", "done.txt"]),
         (&weekly, next, ["done.txt", "todo.txt"]),
         (&waits, two, ["done.txt", "todo.txt"]),
         (&halved, half, ["done.txt", "todo.txt"]),
@@ -176,9 +209,8 @@ fn an_undo_writes_the_file_the_lines_return_to_first() {
         let rec = rec.expect("record");
         let (order, undone) = renamed_by_undo(dir, &rec);
         assert_eq!(order, want);
-        // turned back it is the step again, which is then not held beside it
-        assert_eq!(told(&undone.clone().turned_back()), told(&rec));
-        assert!(undone.keep_back(rec).is_none(), "{want:?}");
+        turns_back(&undone, &rec);
+        turns_back(&renamed_by_undo(dir, &undone).1, &undone);
     }
 }
 

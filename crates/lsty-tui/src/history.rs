@@ -13,7 +13,7 @@ use lsty_core::{
     errs::{self, Clause, Code, Hint, Msg, Notice, Nr, Source},
     keys::{Action, Outcome},
     list::Snapshot,
-    ops::{self, FileRecord, UndoRecord},
+    ops::{self, Back, FileRecord, UndoRecord},
     todotxt::trim,
 };
 
@@ -92,8 +92,8 @@ struct Was {
     /// Its stamp on the stack it was taken off, where it still belongs once
     /// that write is given up.
     stamp: u32,
-    /// Its record, where that of the step turned back says another thing.
-    rec: Option<UndoRecord>,
+    /// What is held of its record beside that of the step.
+    rec: Back,
     said: Vec<Heard>,
 }
 
@@ -164,7 +164,7 @@ impl Step {
     /// [`Self::unmade`].
     fn turned_back(mut self) -> Option<Self> {
         let was = self.was.take()?;
-        self.rec = was.rec.unwrap_or_else(|| self.rec.turned_back());
+        self.rec = self.rec.turned_back(was.rec);
         self.said = was.said;
         self.stamp = was.stamp;
         Some(self)

@@ -55,12 +55,12 @@ enum Phase {
     Loading { dirty: bool },
 }
 
-/// Whether a reading found what the list shows: the same file state,
-/// parsed the same.
+/// Whether a reading found what the list shows: the same file state, and
+/// the same bytes, which parse the same.
 pub(crate) fn same_state(new: &Snapshot, shown: &Snapshot) -> bool {
     new.found().state == shown.found().state
-        && new.todo() == shown.todo()
-        && new.done() == shown.done()
+        && new.todo().same_bytes(shown.todo())
+        && new.done().same_bytes(shown.done())
 }
 
 /// Everything a reading of the files needs, so that it can run on

@@ -9,11 +9,7 @@
 //! the check of loops; the ids it puts back are checked against those another
 //! writer gave out.
 
-use std::{
-    collections::{BTreeMap, HashMap, HashSet},
-    ops::RangeInclusive,
-    sync::Arc,
-};
+use std::{collections::HashSet, ops::RangeInclusive, sync::Arc};
 
 use super::{
     env::Env,
@@ -389,7 +385,7 @@ impl<'a> Plan<'a> {
             .filter(|&s| rows.contains(&order[s]))
             .collect();
         let mut back: Vec<usize> = slots.iter().map(|&s| order[s]).collect();
-        back.sort_by_key(|&row| self.pre_of.get(row).copied().flatten());
+        back.sort_by_key(|&row| self.line_of(row));
         for (slot, row) in slots.into_iter().zip(back) {
             order[slot] = row;
         }
@@ -421,9 +417,11 @@ impl<'a> Plan<'a> {
             .filter(|&i| !file.rows()[i].removed)
             .collect();
         self.order_moved(&mut kept);
-        let mut places = Places::new(&kept, &self.pre_of);
+        let mut rows = self.standing(&kept);
+        let first = file.rows().len();
         for change in back {
-            let Some(line) = change.nr_before.map(Nr::index) else {
+            let line = change.nr_before.map(Nr::index);
+            let Some(slot) = line.and_then(|line| rows.get_mut(line)) else {
                 continue;
             };
             let text = share(&change.before);
@@ -431,20 +429,58 @@ impl<'a> Plan<'a> {
             if !self.from.is_empty() {
                 self.give_origin(file, change, row);
             }
-            places.put(row, line);
+            *slot = Some(row);
             own.extend(change.own.then_some(row));
         }
-        let mut order = places.order(&kept);
-        let last = self.rec.pre().len().checked_sub(1);
-        let last_row = last.and_then(|l| places.known.get(&l).copied());
+        let mut order = self.placed(&kept, &rows, first);
         self.trim_done_end(file, &mut order);
         file.set_order(order);
         if self.rec.open_end
-            && let Some(row) = last_row
+            && let Some(&Some(row)) = rows.last()
         {
             file.end_open_after(row);
         }
         own
+    }
+
+    /// The line of the record's `pre` that `row` is.
+    fn line_of(&self, row: usize) -> Option<usize> {
+        self.pre_of.get(row).copied().flatten()
+    }
+
+    /// For each line of the record's `pre`, the row of `kept` it is.
+    fn standing(&self, kept: &[usize]) -> Vec<Option<usize>> {
+        let mut rows = vec![None; self.rec.pre().len()];
+        for &row in kept {
+            let line = self.line_of(row);
+            if let Some(slot) = line.and_then(|line| rows.get_mut(line)) {
+                *slot = Some(row);
+            }
+        }
+        rows
+    }
+
+    /// `kept` with each row put back, one from `first` on, after the nearest
+    /// line that stood before it, or at the top. `rows` is the row of each
+    /// line that stood.
+    fn placed(
+        &self,
+        kept: &[usize],
+        rows: &[Option<usize>],
+        first: usize,
+    ) -> Vec<usize> {
+        let back = |line: usize| {
+            let next = rows.iter().skip(line).flatten().copied();
+            next.take_while(|&row| row >= first)
+        };
+        let mut order = Vec::with_capacity(rows.len().max(kept.len()));
+        order.extend(back(0));
+        for &row in kept {
+            order.push(row);
+            let line = self.line_of(row).into_iter();
+            order.extend(line.flat_map(|line| back(line + 1)));
+        }
+        order
     }
 
     /// Makes `row`, which `change` put back, the task a move made of its
@@ -526,62 +562,6 @@ impl<'a> Plan<'a> {
             ) => {}
         }
         None
-    }
-}
-
-/// Where the lines put back go: each after the nearest line that stood
-/// before it, or at the top.
-struct Places {
-    /// The rows in the order, by the line of the record they are.
-    known: BTreeMap<usize, usize>,
-    /// The rows put after a row, in the order they were put.
-    after: HashMap<usize, Vec<usize>>,
-    /// The rows put at the top, in the order they were put.
-    top: Vec<usize>,
-}
-
-impl Places {
-    fn new(order: &[usize], pre_of: &[Option<usize>]) -> Self {
-        let known = order
-            .iter()
-            .filter_map(|&row| {
-                Some((pre_of.get(row).copied().flatten()?, row))
-            })
-            .collect();
-        Self {
-            known,
-            after: HashMap::new(),
-            top: Vec::new(),
-        }
-    }
-
-    fn put(&mut self, row: usize, line: usize) {
-        match self.known.range(..line).next_back() {
-            Some((_, &anchor)) => {
-                self.after.entry(anchor).or_default().push(row);
-            }
-            None => self.top.push(row),
-        }
-        self.known.insert(line, row);
-    }
-
-    /// The order with every row put back in its place. A row put later
-    /// stands before one put earlier after the same row.
-    fn order(&self, rows: &[usize]) -> Vec<usize> {
-        let mut out = Vec::with_capacity(rows.len() + self.top.len());
-        for &unit in self.top.iter().rev().chain(rows) {
-            self.emit(unit, &mut out);
-        }
-        out
-    }
-
-    /// Writes `row`, then the rows put after it, each with its own.
-    fn emit(&self, row: usize, out: &mut Vec<usize>) {
-        let mut stack = vec![row];
-        while let Some(row) = stack.pop() {
-            out.push(row);
-            stack.extend(self.after.get(&row).into_iter().flatten());
-        }
     }
 }
 
