@@ -194,6 +194,8 @@ fn a_folder_that_fails_does_not_skip_the_next() {
     fs::create_dir(&open).unwrap_or_else(|e| panic!("{e}"));
     fs::set_permissions(&shut, fs::Permissions::from_mode(0o000))
         .unwrap_or_else(|e| panic!("{e}"));
+    // root watches it anyway
+    let refused = fs::read_dir(&shut).is_err();
     let todo = open.join("todo.txt");
     let targets = Targets {
         files: vec![todo.clone()],
@@ -203,7 +205,7 @@ fn a_folder_that_fails_does_not_skip_the_next() {
     let err = w.rewatch();
     fs::set_permissions(&shut, fs::Permissions::from_mode(0o700))
         .unwrap_or_else(|e| panic!("{e}"));
-    assert!(err.is_err(), "the shut folder is reported");
+    assert_eq!(err.is_err(), refused, "the shut folder is reported");
     write_atomically(&todo, "B\n");
     assert!(event_within(&rx, PATIENCE), "the open folder is watched");
 }

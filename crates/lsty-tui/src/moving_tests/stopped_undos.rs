@@ -3,7 +3,10 @@
 
 use super::{
     BackAgain, CANNOT, DONE, DONE_LIST,
-    Do::{Copied, Hold, Keys, Lock, Opened, Read, Rows, Write, WriteDone},
+    Do::{
+        Copied, EndIfRead, Hold, Keys, Lock, Opened, Read, Rows, Write,
+        WriteDone,
+    },
     Edited, Held, LINKS, LOST, REDONE, StoppedCut, Stops, TEXT, TODO_HELD,
     Unread,
 };
@@ -887,6 +890,7 @@ pub(super) const ROWS: &[StoppedCut] = &[
         &[
             Hold(Some(&Unread)),
             Keys(":del 1<CR>", "unsynced", (1, 0)),
+            EndIfRead,
             Hold(None),
             Opened,
             Write("\nH\nI q\nB id:b\nD\n"),

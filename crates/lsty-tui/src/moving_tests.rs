@@ -1493,6 +1493,11 @@ enum Do {
     Opened,
     /// What the list shows, a line kept in sight with a `*`.
     Rows(&'static [&'static str]),
+    /// What it shows where the todo file cannot be read: root reads it.
+    RowsUnread(&'static [&'static str]),
+    /// The script ends here where the shut todo file can be read: root reads
+    /// it.
+    EndIfRead,
     /// A folder comes to the record's name, or goes: while it is there
     /// nothing can be kept to finish a write by.
     Folder(bool),
@@ -1509,8 +1514,8 @@ enum Do {
 }
 
 use Do::{
-    Back, Begin, Blocked, Copied, Folder, Hold, Keys, Lock, NoBoard, Opened,
-    Read, Rows, Write, WriteDone,
+    Back, Begin, Blocked, Copied, EndIfRead, Folder, Hold, Keys, Lock,
+    NoBoard, Opened, Read, Rows, RowsUnread, Write, WriteDone,
 };
 
 /// The todo file, what happens, and the todo and the done file then.
@@ -1975,7 +1980,7 @@ const STOPS: &[Stops] = &[
             Keys("x", DONE, (1, 0)),
             Hold(Some(&Shut)),
             Keys("u", DONE_HELD, (0, 1)),
-            Rows(&["B"]),
+            RowsUnread(&["B"]),
             Hold(None),
             Opened,
             Read,
@@ -1994,7 +1999,7 @@ const STOPS: &[Stops] = &[
             Begin,
             Hold(Some(&Shut)),
             Keys("u", DONE_HELD, (0, 1)),
-            Rows(&["B"]),
+            RowsUnread(&["B"]),
             Hold(None),
             Opened,
             Back(1),
@@ -2027,8 +2032,20 @@ fn come_back(model: &mut Model, back: Option<Msg>, owed: usize, row: &str) {
     assert_eq!(asked, Vec::new(), "{row}");
 }
 
-/// Runs `script` in `model`, whose terminal fills `board`.
-fn play(model: &mut Model, board: &Board, script: &[Do], row: &str) {
+/// A folder comes to the name of the record in `dir`, or goes.
+fn folder_at_record(dir: &Path, there: bool) {
+    let at = dir.join(".todo.txt.lsty-pending");
+    let done = if there {
+        fs::create_dir(at)
+    } else {
+        fs::remove_dir(at)
+    };
+    done.unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// Runs `script` in `model`, whose terminal fills `board`, and says whether
+/// it ran to its end.
+fn play(model: &mut Model, board: &Board, script: &[Do], row: &str) -> bool {
     let dir = model.snap.found().todo.with_file_name("");
     let write = |name: &str, text: &str| {
         let path = dir.join(name);
@@ -2037,6 +2054,7 @@ fn play(model: &mut Model, board: &Board, script: &[Do], row: &str) {
         }
         fs::write(path, text).unwrap_or_else(|e| panic!("{e}"));
     };
+    let read = || fs::read(dir.join("todo.txt")).is_ok();
     let mut lock = None;
     let mut back = None;
     for step in script {
@@ -2055,16 +2073,13 @@ fn play(model: &mut Model, board: &Board, script: &[Do], row: &str) {
             Write(text) => write("todo.txt", text),
             WriteDone(text) => write("done.txt", text),
             Read => drop(reload(model)),
-            Rows(want) => assert_eq!(rows_of(model), *want, "{row}"),
-            Folder(there) => {
-                let at = dir.join(".todo.txt.lsty-pending");
-                let done = if *there {
-                    fs::create_dir(at)
-                } else {
-                    fs::remove_dir(at)
-                };
-                done.unwrap_or_else(|e| panic!("{e}"));
+            RowsUnread(_) if read() => {}
+            Rows(want) | RowsUnread(want) => {
+                assert_eq!(rows_of(model), *want, "{row}");
             }
+            EndIfRead if read() => return false,
+            EndIfRead => {}
+            Folder(there) => folder_at_record(&dir, *there),
             Blocked(typed, steps) => {
                 let before = files(&dir);
                 board.take(&keys(model, typed));
@@ -2088,6 +2103,7 @@ fn play(model: &mut Model, board: &Board, script: &[Do], row: &str) {
             }
         }
     }
+    true
 }
 
 // A press that stops, in the model that goes on, is a step like one that
@@ -2682,7 +2698,9 @@ fn a_stopped_cut_is_the_last_yank() {
         };
         let mut model = started(deps);
         let row = format!("row {row}");
-        play(&mut model, &board, script, &row);
+        if !play(&mut model, &board, script, &row) {
+            continue;
+        }
         let want = want.map(|f| f.as_bytes().to_vec());
         assert_eq!(files(dir.path()), want, "{row}");
     }
