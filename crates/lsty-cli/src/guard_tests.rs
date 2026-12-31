@@ -1292,6 +1292,13 @@ const BACKS: &[Back<'_>] = &[
             "1 started",
         ],
     ),
+    // an agent's call names a line of the todo file by number to `id` alone
+    (
+        "x 2026-09-01 C id:a/k\n",
+        "x 2026-09-02 A\nx 2026-09-02 B\n",
+        "--owner bot id 1,done:1,done:2 --expect C --expect A --expect B",
+        &["use lsty --owner bot reopen done:1 done:2 --expect 'A' --expect"],
+    ),
     // a line with nothing to say does not hide the step of another
     (
         "A\nB id:a/k dep:nazm\n",
