@@ -1002,7 +1002,12 @@ impl Tx {
         let alone = matches!(after, After::Priority(_));
         let mut inside = false;
         let mut call: Vec<Called<'_>> = Vec::with_capacity(self.called.len());
-        for target in &self.called {
+        // An agent gives the number of a line of the todo file to `id` alone,
+        // which leaves a line there closed: no step names it.
+        let human = self.actor.is_human();
+        let named =
+            |target: &&Target| human || target.source() != Some(Source::Todo);
+        for target in self.called.iter().filter(named) {
             if let Some(task) = self.task_of(target) {
                 inside |= task.task_id() == refused.task_id();
                 call.push((Some(target), task));
