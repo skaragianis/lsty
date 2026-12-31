@@ -697,13 +697,18 @@ fn renewed_beside(
 /// `n` done lines X that wait for the first line, which gets a new id, and
 /// for a chain of `n` done lines, whose last waits for a done line for each
 /// X, which waits for that X: each is on a loop only a walk of the chain
-/// finds, and none says anything of the next.
-fn loops_through_a_chain(n: usize) -> Counted {
+/// finds, and none says anything of the next. In the chain each waits for the
+/// next one, or for `every` later one.
+fn loops_through_a_chain(n: usize, every: bool) -> Counted {
     let end = |i: usize| format!(" dep:d{i}");
     let ends: String = (0..n).map(end).collect();
     let rest = |i: usize| match (i / n, i % n) {
         (0, i) => format!("X id:x{i} dep:a/k dep:c0"),
-        (1, i) if i + 1 < n => format!("C id:c{i} dep:c{}", i + 1),
+        (1, i) if i + 1 < n => {
+            let last = if every { n } else { i + 2 };
+            let later = (i + 1..last).map(|to| format!(" dep:c{to}"));
+            format!("C id:c{i}{}", later.collect::<String>())
+        }
         (1, i) => format!("C id:c{i}{ends}"),
         (_, i) => format!("D id:d{i} dep:x{i}"),
     };
@@ -1279,17 +1284,25 @@ fn one_id_on_many_lines_costs_each_line_the_same() {
     }
 }
 
-/// The walks that ask which tasks were on a loop stop once they reached 160
-/// tasks for each of the list, so a small list shows nothing: twice the lines
-/// cost twice as much.
+/// The walks that ask which tasks were on a loop stop once they cost 160
+/// tasks reached for each of the list and 64 for each link, so a small list
+/// shows nothing: twice the lines cost twice as much, and the links gone over
+/// grow as those of the list do, also where each task has many.
 #[test]
 fn many_tasks_asked_for_their_loops_cost_each_the_same() {
-    let [small, large] = [600, 1200].map(loops_through_a_chain);
-    for (what, small, large) in [
-        ("reached", small.reached, large.reached),
-        ("entered", small.entered, large.entered),
-    ] {
-        assert!(large < 3 * small, "{small} {what}, then {large}");
+    for (every, n, links) in [(false, 600, 2), (true, 220, 4)] {
+        let [small, large] =
+            [n, 2 * n].map(|n| loops_through_a_chain(n, every));
+        for (what, small, large, times) in [
+            ("reached", small.reached, large.reached, 2),
+            ("entered", small.entered, large.entered, 2),
+            ("crossed", small.crossed, large.crossed, links),
+        ] {
+            assert!(
+                large < (times + 1) * small,
+                "every later one: {every}: {small} {what}, then {large}"
+            );
+        }
     }
 }
 

@@ -262,14 +262,15 @@ pub(super) fn lines(rows: &[&str]) -> String {
 }
 
 /// What a write did that a test holds to a cost: lines looked at for an
-/// id, tasks a loop walk reached, tasks a class search entered, messages
-/// indexed or looked at, rows a pass over a whole file visited, lines
-/// compared token by token, facts of a line a reopening asks, and
-/// allocation calls.
+/// id, tasks a loop walk reached, links the walks that ask which tasks were on
+/// a loop went over, tasks a class search entered, messages indexed or looked
+/// at, rows a pass over a whole file visited, lines compared token by token,
+/// facts of a line a reopening asks, and allocation calls.
 #[derive(Debug, Default)]
 pub(super) struct Counted {
     pub(super) looked: usize,
     pub(super) reached: usize,
+    pub(super) crossed: usize,
     pub(super) entered: usize,
     pub(super) calls: u64,
     pub(super) sought: usize,
@@ -283,6 +284,7 @@ pub(super) struct Counted {
 pub(super) fn counted(run: impl FnOnce()) -> Counted {
     crate::list::LOOKED.set(0);
     crate::list::REACHED.set(0);
+    crate::list::CROSSED.set(0);
     crate::list::ENTERED.set(0);
     super::claim::SOUGHT.set(0);
     super::staged::SCANNED.set(0);
@@ -294,6 +296,7 @@ pub(super) fn counted(run: impl FnOnce()) -> Counted {
         calls,
         looked: crate::list::LOOKED.get(),
         reached: crate::list::REACHED.get(),
+        crossed: crate::list::CROSSED.get(),
         entered: crate::list::ENTERED.get(),
         sought: super::claim::SOUGHT.get(),
         scanned: super::staged::SCANNED.get(),

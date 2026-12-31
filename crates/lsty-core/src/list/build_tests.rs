@@ -891,7 +891,7 @@ fn a_task_is_said_to_be_on_a_loop_as_a_walk_from_it_says() {
     }
     assert_eq!(said, [true; 2], "both are said");
     // what a walk found and the next forgot moves no answer, only these
-    assert_eq!((reached, entered), (260_003, 59_318), "walked, searched");
+    assert_eq!((reached, entered), (259_132, 59_926), "walked, searched");
 }
 
 /// The line, then the text of its started and ended stamps.
