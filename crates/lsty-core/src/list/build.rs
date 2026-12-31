@@ -8,7 +8,7 @@ use super::{
     cycle, ids,
     snapshot::{
         Claim, Linked, Params, Snapshot, Span, State, Task, TaskId, Twins,
-        next_serial,
+        Vain, next_serial,
     },
 };
 use crate::{
@@ -151,7 +151,7 @@ struct Place {
 struct Derived {
     tasks: Vec<Task>,
     links: Vec<TaskId>,
-    dangling: Vec<Range<usize>>,
+    dangling: Vec<Vain>,
     todo_tasks: usize,
     agents: Span,
     by_id: Vec<usize>,
@@ -245,12 +245,7 @@ fn task(
         stale: open && is_stale(claim, tags.started, when),
         twins: Twins::None,
         key: at.key,
-        id: tags
-            .id
-            .and_then(|id| tag_value(line, b"id", id))
-            .and_then(|at| {
-                Some(at.start.try_into().ok()?..at.end.try_into().ok()?)
-            }),
+        id: tags.id.and_then(|id| place(line, id)),
         started: tags.started,
         ended: tags.ended,
     }
@@ -270,11 +265,13 @@ fn claim(tags: &Tags<'_>, at: &Place, open: bool, agents: &mut Span) -> Claim {
     }
 }
 
-/// Where the first `key:` tag with value `value` sits in the line.
-fn tag_value(line: &Line, key: &[u8], value: &[u8]) -> Option<Range<usize>> {
-    let tag = line.tokens().find(|t| t.is_tag(key) && t.value == value)?;
-    let start = tag.start + tag.key.len() + 1;
-    Some(start..start + value.len())
+/// Where `part`, a slice of the bytes of `line`, sits in it.
+fn place(line: &Line, part: &[u8]) -> Option<Range<u32>> {
+    let raw = line.raw();
+    let start = part.as_ptr().addr().wrapping_sub(raw.as_ptr().addr());
+    let end = start.wrapping_add(part.len());
+    debug_assert_eq!(raw.get(start..end), Some(part), "of another line");
+    Some(start.try_into().ok()?..end.try_into().ok()?)
 }
 
 /// Resolves every `dep:`: the task waits for its prerequisite, which
@@ -285,7 +282,7 @@ fn link(
     lines: &mut Lines<'_>,
     by_id: &[usize],
     serial: u32,
-) -> (Vec<TaskId>, Vec<Range<usize>>) {
+) -> (Vec<TaskId>, Vec<Vain>) {
     let key = |i: usize| lines.ids.get(i).copied().unwrap_or_default();
     let open = |r: &Row<'_>| r.open;
     // A task's prerequisites, one per `dep:`, the open ones first: its
@@ -296,8 +293,10 @@ fn link(
     for (task, row) in tasks.filter(|(_, row)| !row.deps.is_empty()) {
         let (start, gone) = (at(&store), at(&dangling));
         for &dep in lines.deps.get(row.deps.clone()).unwrap_or_default() {
-            let Some(&pre) = ids::run(by_id, dep, key).first() else {
-                dangling.extend(tag_value(row.line, b"dep", dep));
+            let Some(pre) = ids::first(by_id, dep, key) else {
+                let at = place(row.line, dep);
+                let name = dep.try_into().ok();
+                dangling.extend(at.map(|at| Vain { at, name }));
                 continue;
             };
             if lines.rows.get(pre).is_some_and(open) {

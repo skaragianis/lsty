@@ -14,6 +14,7 @@ mod ids;
 mod load;
 mod names;
 mod rank;
+mod reach;
 mod snapshot;
 mod sort;
 
@@ -25,10 +26,11 @@ pub(crate) use cycle::{CROSSED, ENTERED, REACHED};
 pub(crate) use ids::LOOKED;
 pub use ids::finds_among;
 pub(crate) use ids::{
-    ambiguous, expect_arg, no_task, seen_text, twin_error, twin_of,
+    ambiguous, expect_arg, no_task, seeded, seen_text, twin_error, twin_of,
 };
 pub use load::load;
 pub(crate) use rank::{Lender, Wanted};
+pub(crate) use reach::Reach;
 pub use snapshot::{Claim, Params, Snapshot, State, Task, TaskId, TaskSet};
 pub(crate) use sort::Order;
 

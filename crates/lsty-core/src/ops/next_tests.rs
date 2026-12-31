@@ -219,6 +219,21 @@ const READS: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "an own claim on a cycle whose new id would close another",
+        todo: "A id:a/k dep:b dep:nazm started:2026-09-29T0800Z owner:agent1\n\
+               B id:b dep:a/k\n",
+        owner: "agent1",
+        nr: Some(1),
+        messages: &[
+            "1 resumed: A",
+            "1 is blocked by id:b (B) (dependency cycle)",
+        ],
+        stale: &[],
+        later: 0,
+        blocked: 1,
+        ..BASE
+    },
+    Case {
         name: "an own claim on two cycles, no id finding the second blocker",
         todo: "A id:a1 dep:b dep:c/k started:2026-09-29T0800Z owner:agent1\n\
                B id:b dep:a1\nC id:c/k dep:a1\n",

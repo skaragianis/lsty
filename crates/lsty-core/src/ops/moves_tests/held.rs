@@ -113,7 +113,7 @@ fn steps_agree(
     }
     let by = (&Actor::Human, Given::default());
     let step = passing((snap, keeps), task, (Verb::Reopen, After::None), by);
-    assert_eq!(step == Ok(Verb::Id), is_held, "{name}: step");
+    assert_eq!(step == Ok((Verb::Id, task)), is_held, "{name}: step");
     let first = snap.ring(task, true).next();
     let first = first.filter(|t| t.state() == State::Done && !is_held);
     if let Some(first) = first {
@@ -196,7 +196,9 @@ fn only_a_line_of_the_done_file_passes_as_a_new_id() {
     let passes = |nr: usize, want: Verb| {
         let task = snap.tasks().get(nr).expect("a task");
         let by = (&Actor::Human, Given::default());
-        passing((&snap, &Keeps::default()), task, (want, After::None), by).ok()
+        let step =
+            passing((&snap, &Keeps::default()), task, (want, After::None), by);
+        step.ok().map(|(verb, _)| verb)
     };
     assert_eq!(passes(0, Verb::Start), Some(Verb::Start));
     assert_eq!(passes(1, Verb::Pri), Some(Verb::Pri));

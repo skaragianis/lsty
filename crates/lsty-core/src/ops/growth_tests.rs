@@ -1,12 +1,14 @@
 //! What a write or a read costs, held as the lines grow.
 
+use std::cell::Cell;
+
 use super::{
     Actor, AddParams, ClaimOpts, DoOpts, Outcome, Placement, Target, Toggle,
     add, append, archive_named,
     claim::ByRow,
     del, dep,
     env::Env,
-    finish, id,
+    finish, id, id_hint,
     ids::seeded,
     moves::{HASHED, UNFILED},
     moves_tests::held::{lit, refused_on_done},
@@ -20,7 +22,7 @@ use super::{
     untag,
 };
 use crate::{
-    errs::{Msg, Of, Result, Source},
+    errs::{Given, Msg, Of, Result, Source, Verb},
     todotxt::Line,
 };
 
@@ -92,6 +94,58 @@ fn reopened(
         let opts = ClaimOpts::default();
         reopen(&dir.env(), &target(refs), opts).expect("reopen");
     })
+}
+
+/// What an agent's call for the last `n` of `2 * n` done lines looks at,
+/// beside a line that waits for `on`. The first of them use up what the
+/// hints of a call may walk. Each needs a new id: as lsty may not write its
+/// own, once reopened, or passed over as on a loop once open, `looped`; or
+/// passed over as a line that stays has it, `twinned`.
+fn hinted_past_the_room(n: usize, on: &str) -> [usize; 3] {
+    let looked = |n, looped: bool, twinned: bool| {
+        let id = |i| {
+            if twinned {
+                format!("d{i}")
+            } else {
+                format!("d/{i}")
+            }
+        };
+        let line = |i| {
+            let dep = if looped { id(i) } else { "p".into() };
+            format!("x 2026-09-01 D id:{} dep:{dep}\n", id(i))
+        };
+        let twin = |i| format!("x 2026-09-02 E id:{}\n", id(i));
+        let twins = (1..=n).filter(|_| twinned).map(twin);
+        let lines = (1..=n).map(line).chain(twins).collect::<String>();
+        let rest = format!("P id:p\nK dep:{on}\n");
+        // the way off a loop is said of a line of the todo file alone
+        let (dir, refs) = if looped {
+            (folder(lines + &rest, None), nrs(1..=n))
+        } else {
+            let refs = nrs(1..=n).replace(',', ",done:");
+            (folder(rest, Some(&lines)), format!("done:{refs}"))
+        };
+        let refs = target(&refs);
+        let actor = Actor::named("agent1").expect("actor");
+        let env = Env { actor, ..dir.env() };
+        let wontdo = DoOpts {
+            wontdo: true,
+            ..DoOpts::default()
+        };
+        let call = || {
+            if looped || twinned {
+                finish(&env, &refs, wontdo)
+            } else {
+                reopen(&env, &refs, ClaimOpts::default())
+            }
+        };
+        counted(|| {
+            call().expect("the call");
+        })
+        .looked
+    };
+    [(false, false), (true, false), (false, true)]
+        .map(|(l, t)| looked(2 * n, l, t) - looked(n, l, t))
 }
 
 /// The first `named` tasks done and archived, in a list of `n` lines, of
@@ -336,6 +390,39 @@ fn passed_over_past_the_room(n: usize, records: usize) -> usize {
         .looked
     };
     looked(2 * n) - looked(n)
+}
+
+/// How many of `n` lines are asked for the step an agent's hint gives, done
+/// ones with an id each that finds none or, for `id` alone, open ones with no
+/// id: by `id`, which has it for each or for none, by `start`, which has it
+/// for none, and by `reopen`, which has it for the first.
+fn asked_for_a_step(n: usize) -> usize {
+    let open = "A\n".repeat(n);
+    let shut = "x 2026-09-01 A id:a/k\n".repeat(n);
+    let dir = folder(&open, Some(&shut));
+    let snap = snapshot(&dir, open.as_bytes(), shut.as_bytes());
+    let refs = (1..=n).map(|i| format!("done:{i}")).collect::<Vec<_>>();
+    let (open, shut) = (target(&nrs(1..=n)), target(&refs.join(",")));
+    let asked = Cell::new(0);
+    for (command, own, found, refs) in [
+        ("id", Verb::Id, n, &shut),
+        ("id", Verb::Id, 0, &shut),
+        ("id", Verb::Id, n, &open),
+        ("start", Verb::Start, 0, &shut),
+        ("reopen", Verb::Reopen, 1, &shut),
+    ] {
+        let refs: Vec<&Target> = refs.iter().collect();
+        let left = Cell::new(found);
+        let step = |_: &Target, task| {
+            asked.set(asked.get() + 1);
+            let more = left.get().checked_sub(1)?;
+            left.set(more);
+            Some((own, task))
+        };
+        let call = (command, None, Given::default());
+        id_hint(&snap, &refs, call, step).expect("a hint");
+    }
+    asked.get()
 }
 
 /// An edit refused for one line of the done file, with `n` ids on a line of
@@ -1034,6 +1121,16 @@ const FLAT_ROWS: &[Flat] = &[
             with - without
         },
     ),
+    (
+        "lines that need a new id past what the hints of a call walk: \
+         looked past those of a list that names no id in vain",
+        |n| {
+            let [vain, none] =
+                ["v", "p"].map(|on| hinted_past_the_room(n, on));
+            vain.into_iter().zip(none).map(|(v, n)| v.abs_diff(n)).sum()
+        },
+    ),
+    ("lines an agent numbers: asked for a step", asked_for_a_step),
     (
         "a refused edit of done lines, an id each: looked past two",
         |n| refused_on_done(n, |i| format!("d{i}")).looked - 6 * n,

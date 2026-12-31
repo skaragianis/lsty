@@ -159,7 +159,11 @@ impl Call<'_> {
 
     /// The call that gives the numbered task by its id, empty when there is
     /// none; an error when a task is not the one its `--expect` names.
-    fn by_id_hint(&self, snap: &Snapshot, nrs: &[&mut Target]) -> Result<Msg> {
+    fn by_id_hint<'s>(
+        &self,
+        snap: &'s Snapshot,
+        nrs: &[&mut Target],
+    ) -> Result<Msg> {
         let name = self.command.name;
         let targets: Vec<&Target> = nrs.iter().map(|t| &**t).collect();
         // a call with an option of its own is not given again
@@ -168,18 +172,18 @@ impl Call<'_> {
         // call that passes for the command, which is the reopening's but
         // for a restore and an id.
         let keeps = Keeps::default();
-        let verb = |t: &Target, task: &Task| {
+        let step = |t: &Target, task: &'s Task| {
             let want = match (on_done(t), name) {
                 (false, _) | (true, "id") => Verb::Id,
                 (true, "restore") => Verb::Restore,
                 (true, _) => Verb::Reopen,
             };
             let by = (&self.ops.actor, given);
-            // none passes only where a reopen would close a loop
+            // none passes only where a reopen or a new id would close a loop
             passing((snap, &keeps), task, (want, After::None), by).ok()
         };
         let call = (name, self.plain_call(&targets), given);
-        match id_hint(snap, &targets, call, verb) {
+        match id_hint(snap, &targets, call, step) {
             Err(e) if e.code() != Code::ExpectMismatch => Ok(Msg::default()),
             hint => hint,
         }

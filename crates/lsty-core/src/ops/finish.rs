@@ -10,7 +10,7 @@ use super::{
     lifecycle::{DoOpts, refuse_blocked, refuse_unstarted},
     moves::{Halves, Keeps, held_back},
     refs::Target,
-    result::{Outcome, renewal},
+    result::{Outcome, renew},
     run::run,
     spawn::{Pending, say_nexts, spawn_next},
     staged::Path,
@@ -66,7 +66,7 @@ pub(super) fn unarchived(
     }
     let held = held_in((snap, keeps), again)
         .or_else(|| looped_in(snap, env, again))?;
-    Some(renewal(snap, held, snap.name(held, held.handle())))
+    renew(snap, held, &keeps.reach)
 }
 
 /// The tasks that the call `again` moves to the done file: a done one is

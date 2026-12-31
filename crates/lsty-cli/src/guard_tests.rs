@@ -734,6 +734,14 @@ const CHAINS: &[(&str, Chain)] = &[
             ("start id:w", ""),
         ],
     ),
+    // the id that `a/k` draws is named in vain, on no loop
+    (
+        "A id:a/k\nR dep:nazm\n",
+        &[
+            ("start 1 --expect 'A'", "use id: — lsty id 1 --expect 'A'"),
+            ("id 1 --expect 'A'", ""),
+        ],
+    ),
 ];
 
 #[test]
@@ -1166,6 +1174,171 @@ const BACKS: &[Back<'_>] = &[
         "--human do 1,02",
         &["02 is already won't do; use lsty --human reopen 02 first"],
     ),
+    // no step to a new id that would close a loop: `a/k` draws `nazm`, and
+    // `a` draws `bzzn`
+    (
+        "A id:a/k dep:r\nR id:r dep:nazm\n",
+        "",
+        "--owner bot id 1 --expect A",
+        &["1 \u{2192} id:r \u{2192} 1 would be a dependency cycle\n"],
+    ),
+    (
+        "A id:a/k dep:nazm\n",
+        "x 2026-09-01 B id:a/k\n",
+        "--owner bot start 1 --expect A",
+        &["agents name tasks by id\n"],
+    ),
+    (
+        "",
+        "x 2026-09-01 A id:a/k dep:nazm\n",
+        "--owner bot reopen done:1 --expect A",
+        &["done:1 reopened as 1\n"],
+    ),
+    // but of the next line of its file with that id, which draws another
+    (
+        "B id:b\nA id:a dep:b dep:bzzn\nC id:a\n",
+        "",
+        "--human do --archive 2",
+        &[
+            "blocked by 1 (B)\n\
+             hint: use lsty --human id 3 --expect 'C' to give one a new id",
+            "or use lsty --human do 2 --archive --ignore-blocked\n",
+        ],
+    ),
+    (
+        "",
+        "x 2026-09-01 A id:a dep:bzzn\nx 2026-09-01 B id:a\n",
+        "--owner bot del done:1 --expect A",
+        &[
+            "use lsty --owner bot id done:2 --expect 'B' first",
+            "use lsty --owner bot reopen done:1 --expect 'A' first",
+        ],
+    ),
+    (
+        "K\n",
+        "x 2026-09-01 A id:a dep:bzzn\nx 2026-09-01 B id:a\n",
+        "--human wontdo done:1 1",
+        &["done:1 is already done; use lsty --human id done:2 first\n1 won't"],
+    ),
+    (
+        "",
+        "x 2026-09-01 A id:a dep:bzzn\nx 2026-09-01 B id:a\n",
+        "--owner bot reopen done:1,done:2 --expect A --expect B",
+        &["use lsty --owner bot id 2 --expect 'B' to give one a new id"],
+    ),
+    (
+        "A id:a dep:w dep:bzzn\nW id:w dep:a\nC id:a\n",
+        "",
+        "--owner bot start id:w",
+        &[
+            "use lsty --owner bot id 3 --expect 'C' to give one a new id",
+            "use lsty --owner bot undep id:w on id:a first",
+            "w started",
+        ],
+    ),
+    (
+        "A dep:bzzn id:a\nB id:a\n",
+        "",
+        "--owner bot start 1 --expect A",
+        &[
+            "use id: \u{2014} lsty --owner bot id 2 --expect 'B'",
+            "use id:a \u{2014} lsty --owner bot start id:a",
+        ],
+    ),
+    // the first of several, named as the call names it
+    (
+        "A id:a/k\nB id:b/k\n",
+        "",
+        "--owner bot start 01,2 --expect A --expect B",
+        &["use id: \u{2014} lsty --owner bot id 01 --expect 'A'"],
+    ),
+    // asked before the others use up what a call may walk
+    (
+        "A id:a/k dep:nazm\nB id:b/k dep:z\nB id:c/k dep:z\nB id:d/k dep:z\n\
+         B id:e/k dep:z\nB id:f/k dep:z\nB id:g/k dep:z\nB id:h/k dep:z\n\
+         B id:i/k dep:z\nB id:j/k dep:z\nB id:k/k dep:z\nB id:l/k dep:z\n\
+         B id:m/k dep:z\nB id:n/k dep:z\nB id:o/k dep:z\nB id:p/k dep:z\n\
+         C id:a/k\n",
+        "",
+        "--owner bot id 1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16",
+        &["use id: \u{2014} lsty --owner bot id 17 --expect 'C'"],
+    ),
+    // which a step that gives no new id does not close
+    (
+        "",
+        "x 2026-09-01 A id:a/k dep:nazm\nx 2026-09-01 B id:b\n\
+         x 2026-09-01 C id:b\n",
+        "--human pri done:1,done:2 A",
+        &["use lsty --human reopen done:1 first\n"],
+    ),
+    // of two lines of one id the other draws none that is known
+    (
+        "A dep:bzzn id:a\nB id:a\n",
+        "",
+        "--human start id:a",
+        &[
+            "id:a is on 2 lines\n\
+             hint: use lsty --human id 2 --expect 'B' to give one a new id",
+            "a started",
+        ],
+    ),
+    (
+        "x 2026-09-01 A id:b\n",
+        "x 2026-09-01 A id:b\nx 2026-09-01 C id:b\n",
+        "--human start 1",
+        &[
+            "use lsty --human id done:2 --expect 'C' to give one a new id",
+            "use lsty --human reopen 1 first",
+            "1 started",
+        ],
+    ),
+    // a line with nothing to say does not hide the step of another
+    (
+        "A\nB id:a/k dep:nazm\n",
+        "",
+        "--owner bot id 1,2",
+        &["id: — lsty --owner bot id 1 --expect 'A'"],
+    ),
+    (
+        "B id:a/k dep:nazm\nA\n",
+        "",
+        "--owner bot start 1,2",
+        &["id: — lsty --owner bot id 2 --expect 'A'"],
+    ),
+    // of many such lines two are asked, but `id` finds the step of a line
+    // it does not take behind any number of them
+    (
+        "B id:a/k dep:nazm\nB id:a/l dep:gtyq\nA\n",
+        "",
+        "--owner bot start 1,2,3",
+        &["agents name tasks by id\n"],
+    ),
+    (
+        "B id:a/k dep:nazm\nB id:a/l dep:gtyq\nA\n",
+        "",
+        "--owner bot id 1,2,3",
+        &["id: — lsty --owner bot id 3 --expect 'A'"],
+    ),
+    (
+        "B id:a/k dep:nazm\nB id:a/l dep:gtyq\nB id:a/m dep:4692\n\
+         B id:a/n dep:wxwk\nB id:a/o dep:cr8b\n",
+        "x 2026-09-01 A\n",
+        "--owner bot id 1,2,3,4,5,done:1",
+        &["id: — lsty --owner bot reopen done:1 --expect 'A'"],
+    ),
+    // the first line the command does not take, before or behind one it does
+    (
+        "A\n",
+        "x 2026-09-01 B\n",
+        "--owner bot id 1,done:1",
+        &["id: — lsty --owner bot reopen done:1 --expect 'B'"],
+    ),
+    (
+        "A\n",
+        "x 2026-09-01 B\n",
+        "--owner bot start done:1,1",
+        &["id: — lsty --owner bot reopen done:1 --expect 'B'"],
+    ),
 ];
 
 #[test]
@@ -1182,7 +1355,7 @@ fn the_way_back_from_a_closed_task_runs() {
             // one with its line end is the last said: no hint follows it
             let last = !want.ends_with('\n') || said.ends_with(want);
             assert!(said.contains(want) && last, "{call}: {said}");
-            let runs = want.matches("use lsty ").count();
+            let runs = want.matches("lsty ").count();
             assert_eq!(runs_as_printed(&fake, &ran, &args), runs, "{said}");
             for step in said.lines().filter_map(call_in) {
                 let step: Vec<&str> =
