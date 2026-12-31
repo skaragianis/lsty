@@ -415,17 +415,25 @@ fn through(
     (source, remap): (Source, &Remap),
 ) {
     walked(rec.pre().len());
-    let mut back = HashMap::<&[u8], VecDeque<usize>>::new();
     let added = put.into_iter().flat_map(|p| &p.changes);
     let added = added.filter(|c| c.before.is_empty() && !c.after.is_empty());
-    for (c, nr) in added.filter_map(|c| Some((c, c.nr_after?))) {
-        back.entry(&c.after).or_default().push_back(nr.index());
-    }
+    let added: Vec<_> = added
+        .filter_map(|c| Some((&*c.after, c.nr_after?.index())))
+        .collect();
     let taken = |c: &&Change| {
         matches!(c.kind, ops::ChangeKind::Removed | ops::ChangeKind::Blanked)
     };
     let mut out = rec.changes.iter().filter(taken).collect::<Vec<_>>();
     out.sort_by_key(|c| c.nr_before);
+    // Most lines come back in the order they were taken out, so only the
+    // rest is looked up by text.
+    let pairs = out.iter().zip(&added);
+    let same = pairs.take_while(|(c, (text, _))| c.before == *text).count();
+    let mut back = HashMap::<&[u8], VecDeque<usize>>::new();
+    for &(text, now) in added.iter().skip(same) {
+        back.entry(text).or_default().push_back(now);
+    }
+    let mut paired = added.iter().take(same);
     for (i, to) in rec.pre_to_post().into_iter().enumerate() {
         let was =
             to.and_then(|p| lines.post.get(p.index()).copied().flatten());
@@ -437,9 +445,10 @@ fn through(
         }
     }
     for change in out {
-        let put_back = back
-            .get_mut(change.before.as_slice())
-            .and_then(VecDeque::pop_front);
+        let put_back = paired.next().map(|&(_, now)| now).or_else(|| {
+            back.get_mut(change.before.as_slice())
+                .and_then(VecDeque::pop_front)
+        });
         if let (Some(now), Some(nr)) = (put_back, change.nr_before) {
             lines.pre[nr.index()] = Some(now);
         }

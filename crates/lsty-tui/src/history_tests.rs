@@ -341,6 +341,13 @@ const OLD_KEY: &str = "A id:old/key\nB\nC dep:old/key\n";
 const UNLINK_OLD: &str = ":undep 3 on 1<CR>";
 const AGAIN_UNLINK_OLD: &str = ":undep 3 on 1<CR>u";
 
+/// Two tasks of one text, and one between them, that agents hold.
+const HELD_TWINS: &str = "A started:2026-09-29T0700Z owner:agent2\n\
+                          X\n\
+                          B started:2026-09-29T0700Z owner:agent3\n\
+                          Y\n\
+                          A started:2026-09-29T0700Z owner:agent2\n";
+
 /// The list, the keys, the file another writer leaves, the key, and what it
 /// says.
 type Retold = [&'static str; 5];
@@ -632,6 +639,24 @@ const RETOLD: &[Retold] = &[
         "undid: id:b! is in todo.txt and done.txt; using the todo.txt copy; \
          id:b! is on 2 lines of todo.txt; hides at the next key or in 2 \
          seconds",
+    ],
+    // the nth line put back is the nth taken out of its text, also when a
+    // line that fills a blank one comes back before the others
+    [
+        HELD_TWINS,
+        ":set auto_archive<CR>:do 1,3,5<CR>",
+        "X\nY\n\n",
+        "u",
+        "undid: 1 is claimed by agent2; 3 is claimed by agent3; 5 done: A; \
+         3 done: B; 1 done: A; 5 is claimed by agent2",
+    ],
+    [
+        HELD_TWINS,
+        ":set auto_archive<CR>:do 1,3,5<CR>",
+        "X\n\nY\n",
+        "u",
+        "undid: 1 done: A; 1 is claimed by agent2; 3 done: B; \
+         3 is claimed by agent3; 5 done: A; 5 is claimed by agent2",
     ],
     // a stop names the blocker where its id finds it now
     [
