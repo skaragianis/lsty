@@ -3,14 +3,17 @@
 
 use std::{io::Write as _, ops::Range, path::Path};
 
-use super::snapshot::{Next, Snapshot, Task, Twins};
+use super::{
+    reach::{DRAW, Found, Reach},
+    snapshot::{Next, Snapshot, Task, Twins, Vain},
+};
 use crate::{
     errs::{
         Clause, Code, Error, Field, FoundId, Guard, Hint, Id, Msg, Name, Nr,
-        Ref, Result, Shown, Source, lossy,
+        Ref, Refusal, Result, Shown, Source, lossy,
     },
     fsio,
-    todotxt::Line,
+    todotxt::{ID_ALPHABET, Line},
     visible::write_seen,
 };
 
@@ -42,14 +45,38 @@ pub(super) fn sorted(ids: &[&[u8]]) -> Vec<usize> {
     order
 }
 
-/// The run of `order` whose tasks carry `id`, in file order: a `dep:` and
-/// typing the id look at the first.
-pub(super) fn run<'o, 'k>(
+/// Where the run of `id` starts in `order`, or would. Most ids differ from
+/// it at the first byte, so that is compared before the rest.
+fn start<'k>(
+    order: &[usize],
+    id: &[u8],
+    key: impl Fn(usize) -> &'k [u8],
+) -> usize {
+    let before = |have: &[u8]| match (have.first(), id.first()) {
+        (Some(a), Some(b)) if a != b => a < b,
+        _ => have < id,
+    };
+    order.partition_point(|&i| before(key(i)))
+}
+
+/// The first of the tasks of `order` that carry `id`: a `dep:` and typing
+/// the id look at it.
+pub(super) fn first<'k>(
+    order: &[usize],
+    id: &[u8],
+    key: impl Fn(usize) -> &'k [u8],
+) -> Option<usize> {
+    let at = *order.get(start(order, id, &key))?;
+    (key(at) == id).then_some(at)
+}
+
+/// The run of `order` whose tasks carry `id`, in file order.
+fn run<'o, 'k>(
     order: &'o [usize],
     id: &[u8],
     key: impl Fn(usize) -> &'k [u8],
 ) -> &'o [usize] {
-    let lo = order.partition_point(|&i| key(i) < id);
+    let lo = start(order, id, &key);
     let from = order.get(lo..).unwrap_or_default();
     // The end is found by doubling a step while it stays in the run, so a
     // long run costs as many looks as its length has bits.
@@ -94,7 +121,7 @@ pub(super) fn groups<'a>(
 }
 
 /// Marks the tasks of `run`, which share an id: the first `Found` when
-/// the id `found` it, every other `Hidden`.
+/// the id `found` it, else `First`, every other `Later`.
 fn mark(tasks: &mut [Task], (run, todo): (&[usize], usize), found: bool) {
     let (in_todo, in_done) = run.split_at(todo);
     let at = |i: Option<&usize>| {
@@ -109,10 +136,10 @@ fn mark(tasks: &mut [Task], (run, todo): (&[usize], usize), found: bool) {
             };
             let at = at(Some(next));
             let next = Next { at, across };
-            task.twins = if found && run.first() == Some(&i) {
-                Twins::Found(next)
-            } else {
-                Twins::Hidden(next)
+            task.twins = match (run.first() == Some(&i), found) {
+                (true, true) => Twins::Found(next),
+                (true, false) => Twins::First(next),
+                (false, _) => Twins::Later(next),
             };
         }
     }
@@ -272,7 +299,7 @@ impl Snapshot {
     /// Whether a line of either file carries `id`, as its first `id:`
     /// tag or as a later one.
     pub fn id_in_use(&self, id: &[u8]) -> bool {
-        !self.with_id(id).is_empty()
+        self.first_with(id).is_some()
             || self
                 .extra_ids
                 .binary_search_by(|e| e.as_slice().cmp(id))
@@ -366,9 +393,7 @@ impl Snapshot {
     /// `dep:` on `id` waits for. Found without the end of its run, as an
     /// undo asks for each clause of its step.
     pub fn first_with(&self, id: &[u8]) -> Option<&Task> {
-        let lo = self.by_id.partition_point(|&i| self.id_at(i) < id);
-        let first = self.tasks.get(*self.by_id.get(lo)?)?;
-        (self.id_of(first) == Some(id)).then_some(first)
+        self.tasks.get(first(&self.by_id, id, |i| self.id_at(i))?)
     }
 
     /// Whether typing `id` finds the line `at`: `None` when no line holds
@@ -386,7 +411,7 @@ impl Snapshot {
         match self.first_with(id) {
             None => Err(no_task(id)),
             Some(task) if task.found() => Ok(task),
-            Some(first) => Err(self.ambiguous(id, first.source())),
+            Some(first) => Err(self.ambiguous(id, first)),
         }
     }
 
@@ -416,14 +441,13 @@ impl Snapshot {
         )
     }
 
-    /// The `ambiguous` error for `id`, naming its lines in `source`.
-    fn ambiguous(&self, id: &[u8], source: Source) -> Error {
-        let refs = self
-            .tasks_with_id(id)
-            .filter(|task| task.source() == source)
-            .map(|task| self.ref_of(task))
-            .collect();
-        ambiguous(self, id, refs)
+    /// The `ambiguous` error for `id`, naming its lines in the file of
+    /// `first`, the first of them.
+    fn ambiguous(&self, id: &[u8], first: &Task) -> Error {
+        let own = first.task_id();
+        let others = self.ring(first, false).filter(|t| t.task_id() != own);
+        let lines = std::iter::once(first).chain(others);
+        ambiguous(self, id, lines.map(|t| self.ref_of(t)).collect())
     }
 }
 
@@ -472,6 +496,161 @@ pub(crate) fn looked() {
     LOOKED.with(|n| n.set(n.get() + 1));
 }
 
+/// The length of the first id drawn.
+pub(super) const FIRST_LENGTH: usize = 4;
+/// How many clashes one length takes before the length grows.
+const CLASHES_PER_LENGTH: usize = 16;
+
+/// The ids drawn from `seed`, one after the other, of the length asked
+/// for: the same in every build and whenever they are drawn again, so that
+/// a retry draws what the write it repeats drew.
+pub(crate) fn seeded(seed: &[u8]) -> impl FnMut(usize) -> String {
+    let mut pick = picked(seed);
+    move |length| (0..length).map(|_| char::from(pick())).collect()
+}
+
+/// The characters of the ids [`seeded`] draws, one after the other: the
+/// seed's FNV-1a hash starts a splitmix64 stream, each step of which picks
+/// a character by its top five bits.
+fn picked(seed: &[u8]) -> impl FnMut() -> u8 {
+    let mut state = seed.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &b| {
+        (hash ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    });
+    move || {
+        state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        let top = (z ^ (z >> 31)).to_be_bytes()[0] >> 3;
+        ID_ALPHABET[usize::from(top)]
+    }
+}
+
+impl Snapshot {
+    /// The first id `next` gives, asked for the length, that no line
+    /// carries and `free` takes. After 16 clashes at one length the length
+    /// grows by one.
+    ///
+    /// # Errors
+    ///
+    /// `io` when `next` fails.
+    pub(crate) fn free_id<T: AsRef<[u8]>>(
+        &self,
+        mut next: impl FnMut(usize) -> Result<T>,
+        mut free: impl FnMut(&[u8]) -> bool,
+    ) -> Result<T> {
+        let lengths = (FIRST_LENGTH..).flat_map(|length| {
+            std::iter::repeat_n(length, CLASHES_PER_LENGTH)
+        });
+        for length in lengths {
+            let id = next(length)?;
+            if !self.id_in_use(id.as_ref()) && free(id.as_ref()) {
+                return Ok(id);
+            }
+        }
+        Err(Error::new(Code::Io, Refusal::NoFreeId))
+    }
+
+    /// The line whose new id lets an id find `task`: `task` itself or, where
+    /// `lsty id` is known to refuse it one, the next line of its file with
+    /// its id. None when no other there has it.
+    #[inline]
+    pub(crate) fn to_renew<'s>(
+        &'s self,
+        task: &'s Task,
+        reach: &Reach,
+    ) -> Option<&'s Task> {
+        if !self.renewal_loops(task, reach) {
+            return Some(task);
+        }
+        self.next_twin(task).filter(|twin| *twin != task)
+    }
+
+    /// Whether `lsty id` is known to refuse `task` a new id for a loop: a
+    /// `dep:` of the task, or of one it leads to, names in vain the id it
+    /// would draw, which is known of the first line with an id alone. What
+    /// `reach` has no room left to find is not known.
+    pub(crate) fn renewal_loops(&self, task: &Task, reach: &Reach) -> bool {
+        self.names_in_vain()
+            && task.leads()
+            && reach.left()
+            && self.draws_a_loop(task, reach)
+    }
+
+    /// [`Self::renewal_loops`] past what the snapshot knows. The first name
+    /// that could be the new id has it drawn, and the walk goes on only when
+    /// some line names that very id in vain.
+    #[cold]
+    #[inline(never)]
+    fn draws_a_loop(&self, task: &Task, reach: &Reach) -> bool {
+        let own = task.task_id();
+        // a link that stands already closes nothing
+        let mut named = self.led_to(task, reach).filter(|t| {
+            self.names_as_long(t) && !self.waits(t).contains(&own)
+        });
+        let Some(first) = named.next() else {
+            return false;
+        };
+        let Some(new) = self.named_draw(task, reach) else {
+            return false;
+        };
+        let is_new = |vain: &Vain| vain.name == Some(new);
+        let names_new = |t: &Task| self.vain(t).iter().any(is_new);
+        names_new(first) || named.any(names_new)
+    }
+
+    /// `task` and the tasks it leads to, each once, as far as `reach` has
+    /// room: the nearest first, so that a long chain hides no loop beside it.
+    fn led_to(
+        &self,
+        task: &Task,
+        reach: &Reach,
+    ) -> impl Iterator<Item = &Task> {
+        let own = task.task_id();
+        let mut found = Found::new(own, self.tasks.len());
+        let mut at = 0;
+        std::iter::from_fn(move || {
+            let t = self.tasks.get(found.get(at)?)?;
+            if at > 0 && !reach.take(1) {
+                return None;
+            }
+            at += 1;
+            found.add(self.waits(t));
+            Some(t)
+        })
+    }
+
+    /// Whether a `dep:` of `task` names in vain an id as long as a first
+    /// draw.
+    #[inline]
+    fn names_as_long(&self, task: &Task) -> bool {
+        self.vain(task).iter().any(|vain| vain.name.is_some())
+    }
+
+    /// The id `lsty id` draws for `task`, the first line with its id: only
+    /// where the id does not find it and some line names the new one in vain.
+    fn named_draw(
+        &self,
+        task: &Task,
+        reach: &Reach,
+    ) -> Option<[u8; FIRST_LENGTH]> {
+        let have = self.id_of(task)?;
+        let found = task.found() && Id::is_valid(have);
+        if found || !reach.take(DRAW) {
+            return None;
+        }
+        let mut pick = picked(have);
+        let no_more = || Error::new(Code::Io, Refusal::NoFreeId);
+        let next = |length| {
+            let id = || std::array::from_fn(|_| pick());
+            (length == FIRST_LENGTH).then(id).ok_or_else(no_more)
+        };
+        let new = self.free_id(next, |_| true).ok()?;
+        let is_new = |vain: &Vain| vain.name == Some(new);
+        self.dangling.iter().any(is_new).then_some(new)
+    }
+}
+
 /// The `ambiguous` error for an id on the lines `refs`.
 pub(crate) fn ambiguous(snap: &Snapshot, id: &[u8], refs: Vec<Ref>) -> Error {
     let text = lossy(id);
@@ -480,16 +659,19 @@ pub(crate) fn ambiguous(snap: &Snapshot, id: &[u8], refs: Vec<Ref>) -> Error {
 }
 
 /// `error` for the twins `refs` of the id `text`, with their fields in
-/// file order and the way out: `lsty id` gives the first of them a new id.
+/// file order and the way out: `lsty id` gives a new id to the first of
+/// them it is not known to refuse one, as it is of one at most.
 pub(crate) fn twin_error(
     snap: &Snapshot,
     error: Error,
     text: String,
     mut refs: Vec<Ref>,
 ) -> Error {
-    let named = refs
-        .first()
-        .and_then(|r| Some((r, snap.at(r.source, r.nr)?)));
+    let reach = Reach::default();
+    let named = refs.iter().find_map(|r| {
+        let task = snap.at(r.source, r.nr)?;
+        (!snap.renewal_loops(task, &reach)).then_some((r, task))
+    });
     let error = match named {
         Some((r, task)) => {
             let at = r.source.pick(r.nr.to_string(), format!("done:{}", r.nr));

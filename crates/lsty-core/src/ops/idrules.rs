@@ -8,18 +8,18 @@ use super::{
     holders::{Carried, slot},
     moves::Keeps,
     refs::invalid_id,
-    result::renewal,
+    result::renew,
     staged::{LineRef, Row},
     tx::{Tx, gone},
 };
 use crate::{
     errs::{
-        Accepted, Clause, Code, Error, Fail, Field, Hint, Invalid, Name, Nr,
-        Of, Place, Ref, Refusal, Result, Source, Staged, StagedRow, Words,
+        Accepted, Clause, Code, Error, Fail, Field, Hint, Invalid, Msg, Name,
+        Nr, Of, Place, Ref, Refusal, Result, Source, Staged, StagedRow, Words,
         lossy,
     },
     list::{
-        FoundId, Snapshot, State, Task, TaskId, ambiguous, finds_among,
+        FoundId, Reach, Snapshot, State, Task, TaskId, ambiguous, finds_among,
         no_task, twin_error, twin_of,
     },
     todotxt::{Id, Line, Tags},
@@ -330,7 +330,7 @@ impl Tx {
     /// The id a `dep:` on the task `pre` writes, one that finds it: refused
     /// as `ambiguous` when `pre` is twinned, naming its twins, and as
     /// `invalid_value` when lsty may not write it; the hint gives `pre` a
-    /// new id, which `lsty id` then allows.
+    /// new id, where `lsty id` is not known to refuse it.
     pub(super) fn link_id(&self, pre: TaskId) -> Result<Option<FoundId>> {
         let task = self.snap.task(pre).ok_or_else(gone)?;
         let Some(id) = self.named_id(pre)? else {
@@ -339,8 +339,8 @@ impl Tx {
         if let Some(found) = self.snap.found_id(task) {
             return Ok(Some(found));
         }
-        let name = self.snap.name(task, task.handle());
-        let hint = renewal(&self.snap, task, name);
+        let hint = renew(&self.snap, task, &Reach::default())
+            .map_or_default(Msg::from);
         let text = lossy(id);
         let said: Fail = Invalid::NotAnId(text.clone()).into();
         let err = Error::invalid_named(said, &text, &[Accepted::Id.words()])

@@ -912,7 +912,7 @@ const RENEW_ONE: &str = "use lsty id 1 --expect 'A' to give one a new id";
 /// task no id finds a new one.
 type Wait = (&'static [u8], &'static str, Op, &'static str, &'static str);
 
-const WAITS: [Wait; 12] = [
+const WAITS: [Wait; 13] = [
     (b"A id:a\nB id:w dep:a\n", "", Op::Start, "id:a", FINISH),
     (
         b"A id:a\nB id:w dep:a\n",
@@ -979,6 +979,14 @@ const WAITS: [Wait; 12] = [
         Op::Start,
         "1",
         RENEW,
+    ),
+    // none where the id it would draw closes a loop
+    (
+        b"A id:a/k dep:w dep:nazm\nB id:w dep:a/k\n",
+        "",
+        Op::Start,
+        "1",
+        "",
     ),
 ];
 

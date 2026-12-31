@@ -13,7 +13,7 @@ use crate::{
     errs::{
         Fixed, Hint, Msg, Name, Nr, Pass, Place, Source, Staged, StagedRow,
     },
-    list::{FoundId, Snapshot, Task, TaskId, expect_arg},
+    list::{FoundId, Reach, Snapshot, Task, TaskId, expect_arg},
 };
 
 /// A task an operation left as it was: which of its primary lines, why, and
@@ -508,6 +508,7 @@ impl Outcome {
 fn new_id_hints(after: &Snapshot, tasks: &[TaskId]) -> Vec<Hint> {
     let mut seen = HashSet::new();
     let mut hints = Vec::new();
+    let reach = Reach::default();
     for task in sorted(tasks.to_vec()).iter().filter_map(|t| after.task(*t)) {
         let Some(id) = after.id_text(task) else {
             continue;
@@ -515,23 +516,39 @@ fn new_id_hints(after: &Snapshot, tasks: &[TaskId]) -> Vec<Hint> {
         if after.found_text(task).is_some() || !seen.insert(id) {
             continue;
         }
-        let nr = task.nr();
-        let place = Some(Place::Written(nr));
-        let name = Name::new(task.handle(), task.source(), place);
-        hints.push(renewal(after, task, name));
+        let name = |t: &Task| {
+            Name::new(t.handle(), t.source(), Some(Place::Written(t.nr())))
+        };
+        hints.extend(renewal(after, task, name, &reach));
     }
     hints
 }
 
-/// The `lsty id` that gives `task`, which no id finds, a new one, `name`
-/// its number: its id is on another line too, or lsty may not write it.
-pub(super) fn renewal(snap: &Snapshot, task: &Task, name: Name) -> Hint {
-    let expect = expect_arg(snap, task);
-    if task.found() {
+/// The `lsty id` that gives [`Snapshot::to_renew`] of `task`, which no id
+/// finds, a new one, named by its number as `name` has it: the id is on
+/// another line too, or lsty may not write it.
+fn renewal(
+    snap: &Snapshot,
+    task: &Task,
+    name: impl FnOnce(&Task) -> Name,
+    reach: &Reach,
+) -> Option<Hint> {
+    let task = snap.to_renew(task, reach)?;
+    let (name, expect) = (name(task), expect_arg(snap, task));
+    Some(if task.found() {
         Hint::RenewId(name, expect)
     } else {
         Hint::NewId(name, expect)
-    }
+    })
+}
+
+/// [`renewal`] of `task` in the list read.
+pub(super) fn renew(
+    snap: &Snapshot,
+    task: &Task,
+    reach: &Reach,
+) -> Option<Hint> {
+    renewal(snap, task, |t| snap.name(t, t.handle()), reach)
 }
 
 /// Gives `name`, line `nr` of `source`, the id it has, else the one its

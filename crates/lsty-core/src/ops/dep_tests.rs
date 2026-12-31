@@ -786,6 +786,20 @@ const DEP_ROWS: &[Case] = &[
         )],
     },
     Case {
+        name: "which gives no renewal known to close a loop",
+        todo: "A id:a/k dep:nazm\nC\n",
+        done: None,
+        steps: &[step(
+            Call::Dep("2", "1", None),
+            Want::Refused(Refused {
+                code: Code::InvalidValue,
+                message: Some("id a/k is not a valid id"),
+                hint: Some(""),
+                ..REFUSED
+            }),
+        )],
+    },
+    Case {
         name: "dep on a done row whose id is on another done line",
         todo: "C\n",
         done: Some(D2),

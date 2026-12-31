@@ -13,6 +13,11 @@ use crate::{
     todotxt::Kind,
 };
 
+/// How many targets with neither a step nor an id that finds them
+/// [`id_hint`] asks before it gives up. `id` alone goes on, and only to the
+/// lines with no id, which always have a step.
+const IN_VAIN: usize = 2;
+
 /// Names each of `targets` by the id that finds its task, in whichever file
 /// that is; false, leaving all as they are, when one has none.
 pub fn name_by_id(snap: &Snapshot, targets: &mut [&mut Target]) -> bool {
@@ -32,21 +37,22 @@ pub fn name_by_id(snap: &Snapshot, targets: &mut [&mut Target]) -> bool {
 /// id finds each, a todo.txt task, that id: in `call` (the command and, if
 /// it is one number and plain, the arguments after it), the call itself
 /// run with it; else the id to use for each number. Otherwise, for the
-/// first other target that `command` is not the `verb` for (else the
-/// first), `verb` of it with the task's own text as its guard, so that
-/// running it as given works: `lsty id` for a task with no such id, and
-/// the step that reaches a done.txt line by number. Where no `verb` works,
-/// the id of the task, or nothing when no id finds it.
+/// first target that `command` is not the verb `passing` gives for (else
+/// the first), that verb of the line it gives with the text of that line as
+/// its guard, so that running it as given works: `lsty id` for a task with
+/// no such id, and the step that reaches a done.txt line by number. Where
+/// none passes, the id of the task; a target no id finds then is passed over
+/// (`IN_VAIN`), and nothing is given when that leaves none.
 ///
 /// # Errors
 ///
 /// Of the first target that [`resolve`] refuses: `expect_mismatch` when
 /// its guard does not hold, `no_task` when it has none and names no task.
-pub fn id_hint(
-    snap: &Snapshot,
+pub fn id_hint<'s>(
+    snap: &'s Snapshot,
     targets: &[&Target],
     (command, plain, given): (&str, Option<&[String]>, Given),
-    verb: impl Fn(&Target, &Task) -> Option<Verb>,
+    passing: impl Fn(&Target, &'s Task) -> Option<(Verb, &'s Task)>,
 ) -> Result<Msg> {
     let tasks = targets.iter().map(|t| resolve(snap, t));
     let tasks: Vec<&Task> = tasks.collect::<Result<_>>()?;
@@ -58,27 +64,24 @@ pub fn id_hint(
                 .ok_or((target, task))
         })
     };
-    let ids: Vec<_> = match ids().collect::<std::result::Result<_, _>>() {
-        Ok(ids) => ids,
-        Err(first) => {
-            // The one the command's own verb does not take, when there is one.
-            let (target, task) = ids()
-                .filter_map(std::result::Result::err)
-                .find(|(t, task)| {
-                    verb(t, task).is_none_or(|verb| verb.name() != command)
-                })
-                .unwrap_or(first);
-            let handle = target.handle();
-            let by = if let Some(verb) = verb(target, task) {
-                let expect = expect_arg(snap, task);
-                ById::Use(verb, handle, expect, verb.takes(given))
-            } else if let Some(id) = snap.found_id(task) {
-                ById::Each(vec![(id.text(), handle)])
-            } else {
-                return Ok(Msg::default());
-            };
-            return Ok(Hint::ById(by).into());
-        }
+    let all: std::result::Result<Vec<_>, _> = ids().collect();
+    let Ok(ids) = all else {
+        let asked = ids().filter_map(std::result::Result::err);
+        let asked = asked.map(|(target, task)| (*target, *task));
+        let step = first_step(snap, command, asked, passing);
+        let Some((target, task, step)) = step else {
+            return Ok(Msg::default());
+        };
+        let handle = target.handle();
+        let by = if let Some((verb, line)) = step {
+            let expect = expect_arg(snap, line);
+            let handle = if line == task { handle } else { line.handle() };
+            ById::Use(verb, handle, expect, verb.takes(given))
+        } else {
+            let id = snap.found_id(task);
+            ById::Each(id.map(|id| (id.text(), handle)).into_iter().collect())
+        };
+        return Ok(Hint::ById(by).into());
     };
     if let (Some(rest), [id]) = (plain, &ids[..]) {
         let call = ById::Call(id.clone(), command.to_owned(), rest.to_vec());
@@ -91,6 +94,65 @@ pub fn id_hint(
         .filter(|(_, handle)| seen.insert(handle.clone()))
         .collect();
     Ok(Hint::ById(ById::Each(each)).into())
+}
+
+/// A target, its task and the step that passes for it.
+type Asked<'a, 's> = (&'a Target, &'s Task, Option<(Verb, &'s Task)>);
+
+/// Whether `in_vain` targets asked in vain end the search ([`IN_VAIN`]).
+const fn gives_up(id: bool, in_vain: usize) -> bool {
+    in_vain == IN_VAIN && !id
+}
+
+/// Whether the command is `id` and need not ask for the step of `task`: once
+/// it is the step of one line (`own`), any but one of done.txt with no id;
+/// or once it has asked [`IN_VAIN`] in vain, a line with an id. Such a
+/// line may have another step all the same, where its new id closes a loop.
+fn goes_past(
+    snap: &Snapshot,
+    task: &Task,
+    (id, own, in_vain): (bool, bool, usize),
+) -> bool {
+    let known = || {
+        let open = own && task.source() == Source::Todo;
+        open || snap.id_text(task).is_some()
+    };
+    id && (own || in_vain == IN_VAIN) && known()
+}
+
+/// The first of `targets` that `command` is not the verb `passing` gives
+/// for, else the first, past those [`IN_VAIN`] tells of. Each is asked once
+/// at most: a later answer may know less.
+fn first_step<'a, 's>(
+    snap: &'s Snapshot,
+    command: &str,
+    targets: impl Iterator<Item = (&'a Target, &'s Task)>,
+    passing: impl Fn(&Target, &'s Task) -> Option<(Verb, &'s Task)>,
+) -> Option<Asked<'a, 's>> {
+    let id = command == Verb::Id.name();
+    let (mut first, mut own, mut in_vain) = (None, None, 0);
+    for (target, task) in targets {
+        if gives_up(id, in_vain) {
+            break;
+        }
+        if goes_past(snap, task, (id, own.is_some(), in_vain)) {
+            continue;
+        }
+        let step = passing(target, task);
+        let verb = step.map(|(verb, _)| verb);
+        if own == Some(verb) {
+            continue;
+        }
+        if verb.is_none() && snap.found_id(task).is_none() {
+            in_vain += 1;
+        } else if verb.is_some_and(|verb| verb.name() == command) {
+            own = Some(verb);
+            first = Some((target, task, step));
+        } else {
+            return Some((target, task, step));
+        }
+    }
+    first
 }
 
 /// The text a caller expects a task to have, and how strictly.

@@ -5,7 +5,7 @@ use std::{cell::Cell, iter};
 
 use super::{
     env::{Actor, Env, Toggle},
-    result::renewal,
+    result::renew,
     rules::blocked_error,
     staged::Path,
     tokens::is_claim_tag,
@@ -16,7 +16,7 @@ use crate::{
         After, Blocker, Clause, Error, Fixed, Given, Hint, Msg, Name, Of,
         Result, TaskWords, Verb,
     },
-    list::{Claim, Snapshot, Task, TaskId},
+    list::{Claim, Reach, Snapshot, Task, TaskId},
     todotxt::{Holds, Line, anchored_line},
 };
 
@@ -122,18 +122,17 @@ pub(super) fn refuse_blocked(
     Err(err.with_hint(hint().map_or_default(Msg::from)))
 }
 
-/// For the task `id`, named `task`, on a cycle, where nothing it waits
+/// For the task `from`, named `name`, on a cycle, where nothing it waits
 /// for can be finished first: to take off its `dep:` on each
-/// prerequisite that leads back ([`undep_step`]). `None` off a cycle.
+/// prerequisite that leads back ([`undep_step`]).
 pub(super) fn undep_hint(
     snap: &Snapshot,
-    id: TaskId,
-    task: Name,
-    human: bool,
+    (from, name): (&Task, Name),
+    by: (bool, &Reach),
 ) -> Option<Hint> {
-    let from = snap.task(id).filter(|t| t.cycle())?;
-    let backs = snap.blockers_back(id).filter_map(|b| snap.task(b));
-    Some(undep_step(snap, (from, task), backs, human))
+    let backs = snap.blockers_back(from.task_id());
+    let backs = backs.filter_map(|b| snap.task(b));
+    undep_step(snap, (from, name), backs, by)
 }
 
 /// To cut the link of the task `from`, named `name`, to `to`, with each
@@ -144,7 +143,18 @@ pub(super) fn cut_step(
     (from, name): (&Task, Name),
     to: &Task,
     human: bool,
-) -> Hint {
+) -> Msg {
+    cut_within(snap, (from, name), to, (human, &Reach::default()))
+        .map_or_default(Msg::from)
+}
+
+/// [`cut_step`] within what `reach` has left for the command.
+pub(super) fn cut_within(
+    snap: &Snapshot,
+    (from, name): (&Task, Name),
+    to: &Task,
+    by: (bool, &Reach),
+) -> Option<Hint> {
     // `to` last, unless it is one of the others
     let left = Cell::new(Some(to));
     let backs = snap.blockers_back(from.task_id()).inspect(|&b| {
@@ -154,20 +164,20 @@ pub(super) fn cut_step(
     });
     let backs = backs.filter_map(|b| snap.task(b));
     let on = backs.chain(iter::from_fn(|| left.take()));
-    undep_step(snap, (from, name), on, human)
+    undep_step(snap, (from, name), on, by)
 }
 
 /// To take the `dep:` on each of `on` off the task `from`, named `typed`.
 /// An agent names tasks by id alone, and an `undep` on a task whose id is
 /// on another line too is refused: the step is first to give the one it
-/// cannot name an id that finds it. `from` among `on` has the id of `typed`,
-/// which this write may give it.
+/// cannot name an id that finds it ([`renew`]). `from` among `on` has the
+/// id of `typed`, which this write may give it.
 pub(super) fn undep_step<'a>(
     snap: &'a Snapshot,
     (from, mut typed): (&'a Task, Name),
     on: impl Iterator<Item = &'a Task>,
-    human: bool,
-) -> Hint {
+    (human, reach): (bool, &Reach),
+) -> Option<Hint> {
     // whether a call finds `task` by `name`: by its id where a number does not
     let finds = |task: &Task, name: &mut Name, runs: bool| {
         if human && runs {
@@ -180,7 +190,7 @@ pub(super) fn undep_step<'a>(
         id.is_some()
     };
     if !finds(from, &mut typed, true) {
-        return renewal(snap, from, typed);
+        return renew(snap, from, reach);
     }
     // most loops are left by one link
     let mut names = Vec::with_capacity(1);
@@ -190,11 +200,11 @@ pub(super) fn undep_step<'a>(
             name.id.clone_from(&typed.id);
         }
         if !finds(t, &mut name, t.found()) {
-            return renewal(snap, t, name);
+            return renew(snap, t, reach);
         }
         names.push(name);
     }
-    Hint::Undep(typed, names)
+    Some(Hint::Undep(typed, names))
 }
 
 /// That `task`, named `name`, is blocked as `snap` has it, with each

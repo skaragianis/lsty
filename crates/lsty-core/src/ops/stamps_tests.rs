@@ -70,6 +70,14 @@ const ARCHIVING: &[StampRow] = &[
         "use lsty id 1 --expect 'Buy' to give one a new id",
         STAMP_MSG,
     ),
+    (
+        "done mark added to a twin whose new id would close a loop, archived",
+        "Buy id:a dep:bzzn\nPay id:a\n",
+        "x Buy id:a dep:bzzn",
+        Path::Text,
+        "use lsty id 2 --expect 'Pay' to give one a new id",
+        STAMP_MSG,
+    ),
 ];
 
 const STAMPS: &[StampRow] = &[

@@ -22,7 +22,7 @@ use super::{
 use crate::{
     errs::{Clause, File, Name, Nr, Result, Source},
     fsio,
-    list::{Snapshot, State, Task, TaskId, TaskSet},
+    list::{Reach, Snapshot, State, Task, TaskId, TaskSet},
     todotxt::{
         Day, Id, Kind, Line, Priority, day_of, is_claim_key, is_stamp,
         needs_date,
@@ -1153,6 +1153,8 @@ pub struct Keeps {
     /// What its hints have read of the [`ROOM`].
     read: Cell<usize>,
     halves: RefCell<Option<Halves>>,
+    /// What its hints may still walk to tell whether a new id closes a loop.
+    pub(super) reach: Reach,
 }
 
 impl Keeps {

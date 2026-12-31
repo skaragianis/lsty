@@ -19,8 +19,8 @@ use crate::{
         TaskWords, Waits, Words,
     },
     list::{
-        FoundId, Lender, Order, Snapshot, SortField, State, Task, TaskId,
-        Wanted,
+        FoundId, Lender, Order, Reach, Snapshot, SortField, State, Task,
+        TaskId, Wanted,
     },
     priority::Priority,
     query::{Context, Query},
@@ -304,15 +304,19 @@ fn outside_note(snap: &Snapshot, chosen: &Chosen, named: Name) -> Option<Msg> {
 
 /// The agent's own `task`, `named`, is blocked by its blockers, by id;
 /// then the step it can take: on a cycle, where no blocker can be worked
-/// on, to take off its `dep:` on each that leads back.
+/// on, to take off its `dep:` on each that leads back, if one is known.
 fn blocked_note(snap: &Snapshot, task: &Task, named: Name) -> Msg {
     let name = by_actor(snap, false);
     let blockers = blockers(snap, task, &name);
-    let undep = undep_hint(snap, task.task_id(), named.clone(), false);
-    let cycle = undep.is_some();
-    named
-        .of(Of::BlockedBy(blockers, cycle))
-        .with(undep.unwrap_or(Hint::Words(Words::OwnBlocked)))
+    let said = named.clone().of(Of::BlockedBy(blockers, task.cycle()));
+    if !task.cycle() {
+        return said.with(Hint::Words(Words::OwnBlocked));
+    }
+    let undep = undep_hint(snap, (task, named), (false, &Reach::default()));
+    match undep {
+        Some(undep) => said.with(undep),
+        None => said,
+    }
 }
 
 fn stale_note(count: usize) -> Option<Msg> {

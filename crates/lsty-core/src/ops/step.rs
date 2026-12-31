@@ -6,16 +6,17 @@ use std::{cell::OnceCell, iter::once};
 use super::{
     Actor,
     claim::held_by_other,
-    lifecycle::{cut_step, undep_hint},
+    lifecycle::{cut_within, undep_hint},
     moves::{self, Keeps, Reopened, held_back, may_leave_twin},
     refs::Target,
     reopen::reopens_empty,
+    result::renew,
     tx::hinted,
 };
 use crate::{
     errs::{After, Call, Given, Hint, Name, Source, Verb, Words},
     list::{
-        Alone, Claim, Opening, Snapshot, State, Task, TaskId, TaskSet,
+        Alone, Claim, Opening, Reach, Snapshot, State, Task, TaskId, TaskSet,
         expect_arg,
     },
 };
@@ -27,7 +28,8 @@ pub enum Stop {
     Blocked,
     /// Another actor holds the task.
     Claimed,
-    /// The task would be on a loop of open tasks once open.
+    /// The task would be on a loop of open tasks once open, or with the new
+    /// id it needs, and no other line of its file has the one it has.
     Loop,
 }
 
@@ -38,39 +40,46 @@ pub enum Stop {
 /// it has an id, which `id` checks in place. A line of the done file whose id
 /// is on another staying there is given a new one by `id` before it can
 /// move back, but for the half a stopped move left, which moves as it is.
-/// `--ignore-blocked` meets no blocked check. `keeps` is one for every hint
-/// of a command.
+/// `--ignore-blocked` meets no blocked check. With it the line it names:
+/// `task`, but where `id` would close a loop the next line with its id.
+/// `keeps` is one for every hint of a command.
 ///
 /// # Errors
 ///
 /// Why no call passes: a task to start or finish is blocked, another holds
-/// it, or the call would put it on a loop.
-pub fn passing(
-    (snap, keeps): (&Snapshot, &Keeps),
-    task: &Task,
+/// it, or the call, or the new id it needs first, would put it on a loop.
+pub fn passing<'s>(
+    (snap, keeps): (&'s Snapshot, &Keeps),
+    task: &'s Task,
     want: (Verb, After),
     by: (&Actor, Given),
-) -> Result<Verb, Stop> {
+) -> Result<(Verb, &'s Task), Stop> {
     let alone = || alone(&mut snap.opening(), task);
     passing_if((snap, keeps, by), task, want, alone)
 }
 
 /// [`passing`], where `alone` says what `task` would be once open.
-fn passing_if(
-    (snap, keeps, by): (&Snapshot, &Keeps, (&Actor, Given)),
-    task: &Task,
+fn passing_if<'s>(
+    (snap, keeps, by): (&'s Snapshot, &Keeps, (&Actor, Given)),
+    task: &'s Task,
     (want, after): (Verb, After),
     alone: impl FnOnce() -> Alone,
-) -> Result<Verb, Stop> {
+) -> Result<(Verb, &'s Task), Stop> {
     let verb = own_step(snap, task, (want, after), by)?;
     // a line with an id is never emptied, so no `del` is meant instead
-    if keeps.held(snap, task) {
-        Ok(Verb::Id)
+    let verb = if keeps.held(snap, task) {
+        Verb::Id
     } else if opens(task, verb) && !matches!(alone(), Alone::Free) {
-        Err(Stop::Loop)
+        return Err(Stop::Loop);
     } else {
-        Ok(verb)
-    }
+        verb
+    };
+    let task = if verb == Verb::Id {
+        snap.to_renew(task, &keeps.reach).ok_or(Stop::Loop)?
+    } else {
+        task
+    };
+    Ok((verb, task))
 }
 
 /// Whether a reopen of the closed `tasks` in one call is proven to go
@@ -387,9 +396,10 @@ impl<'t> Lone<'t> {
     fn hint(
         &self,
         asked: (&'t Snapshot, &Keeps),
-        passed: Result<Verb, Stop>,
+        passed: Result<(Verb, &Task), Stop>,
     ) -> Option<Hint> {
-        let reopens = matches!(passed, Ok(Verb::Reopen) | Err(Stop::Loop));
+        let reopens =
+            matches!(passed, Ok((Verb::Reopen, _)) | Err(Stop::Loop));
         (reopens && self.twinned(asked))
             .then(|| twin_hint(asked, self))
             .flatten()
@@ -451,7 +461,7 @@ pub(super) fn step_in<'t>(
     };
     let each =
         |call| each_passes((snap, keeps, by), (want, after), call, &lone);
-    let (human, mut back) = (by.0.is_human(), None);
+    let mut back = None;
     if let Some(call) = call.and_then(each) {
         // asked first: a walk of the call would leave it unproven
         back = opens(refused, want).then(|| alone(opening, refused));
@@ -468,24 +478,39 @@ pub(super) fn step_in<'t>(
     if let Some(hint) = lone.hint((snap, keeps), passed) {
         return Some(hint);
     }
-    let verb = match passed {
-        Ok(verb) => verb,
-        Err(Stop::Claimed) => return Some(Hint::Words(Words::Claimed)),
-        Err(Stop::Blocked) => {
-            let undep = undep_hint(snap, refused.task_id(), name(), human);
-            return Some(undep.unwrap_or(Hint::Blocked(None)));
-        }
-        Err(Stop::Loop) => {
-            return cut_back(snap, (name, refused), back, human);
+    let (verb, task) = match passed {
+        Ok(step) => step,
+        Err(stop) => {
+            let by = (by.0.is_human(), &keeps.reach);
+            return stopped(snap, (name, refused), (stop, back), by);
         }
     };
+    let name = name_of(snap, (name, refused), task);
     let name = if verb == want {
-        name().alone()
+        name.alone()
     } else {
-        name().own()
+        name.own()
     };
-    let named = (vec![name], &[(None, refused)][..]);
+    let named = (vec![name], &[(None, task)][..]);
     Some(chosen((snap, by), (verb, want), named, after))
+}
+
+/// The step past `stop`, which stops the call for `refused`, called `name`,
+/// or the words of why; `back` is what is known of the loop it would be on.
+fn stopped(
+    snap: &Snapshot,
+    (name, refused): (impl FnOnce() -> Name, &Task),
+    (stop, back): (Stop, Option<Alone>),
+    by: (bool, &Reach),
+) -> Option<Hint> {
+    match stop {
+        Stop::Claimed => Some(Hint::Words(Words::Claimed)),
+        Stop::Blocked if refused.cycle() => {
+            undep_hint(snap, (refused, name()), by)
+        }
+        Stop::Blocked => Some(Hint::Blocked(None)),
+        Stop::Loop => cut_back(snap, (name, refused), back, by),
+    }
 }
 
 /// The hint the reopening of `refused` alone, a line of the todo file, prints
@@ -499,8 +524,7 @@ fn twin_hint<'t>(
     let Reopened::Twin(stays) = lone.leaves((snap, keeps)) else {
         return None;
     };
-    let at = format!("done:{}", stays.nr());
-    Some(Hint::NewId(snap.name(stays, at), expect_arg(snap, stays)))
+    renew(snap, stays, &keeps.reach)
 }
 
 /// The step that opens the loop the closed `refused`, called `name`, would
@@ -510,7 +534,7 @@ fn cut_back(
     snap: &Snapshot,
     (name, refused): (impl FnOnce() -> Name, &Task),
     back: Option<Alone>,
-    human: bool,
+    by: (bool, &Reach),
 ) -> Option<Hint> {
     let Some(Alone::Loop(back)) = back else {
         return None;
@@ -522,13 +546,25 @@ fn cut_back(
     } else {
         (snap.task(back.last)?, task)
     };
-    let name = if from == refused {
+    if from.source() == Source::Done {
+        return None;
+    }
+    let name = name_of(snap, (name, refused), from);
+    cut_within(snap, (from, name), to, by)
+}
+
+/// The name of `task` in a step: that of `refused` is called `name`, of
+/// another its number.
+fn name_of(
+    snap: &Snapshot,
+    (name, refused): (impl FnOnce() -> Name, &Task),
+    task: &Task,
+) -> Name {
+    if task.task_id() == refused.task_id() {
         name()
     } else {
-        snap.name(from, from.handle())
-    };
-    let held = from.source() == Source::Todo;
-    held.then(|| cut_step(snap, (from, name), to, human))
+        snap.name(task, task.handle())
+    }
 }
 
 /// What the hint of `verb` says after its call when `want` then `after` was

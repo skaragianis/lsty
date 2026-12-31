@@ -10,7 +10,11 @@ use std::{
 
 use jiff::Timestamp;
 
-use super::{FoundId, cycle::Looped, ids::Warned};
+use super::{
+    FoundId,
+    cycle::Looped,
+    ids::{FIRST_LENGTH, Warned},
+};
 use crate::{
     config::Config,
     dates::{Clock, format_elapsed},
@@ -60,11 +64,13 @@ pub(super) enum Twins {
     /// No other line has the id, or the task has none.
     #[default]
     None,
-    /// Other lines have the id, and typing it finds this task (see
-    /// [`super::ids::finds`]).
+    /// This is the first of the lines with the id, and typing the id finds it
+    /// (see [`super::ids::finds`]).
     Found(Next),
-    /// Another line keeps the id from finding this task.
-    Hidden(Next),
+    /// This is the first of them, but another keeps the id from finding it.
+    First(Next),
+    /// A line before this one has the id.
+    Later(Next),
 }
 
 /// The lines of one id in the file of a task, as a ring.
@@ -355,13 +361,20 @@ impl Task {
     pub(super) const fn ring(&self) -> Option<Next> {
         match self.twins {
             Twins::None => None,
-            Twins::Found(next) | Twins::Hidden(next) => Some(next),
+            Twins::Found(next) | Twins::First(next) | Twins::Later(next) => {
+                Some(next)
+            }
         }
     }
 
     /// Whether typing the task's id, when it has one, finds it.
     pub fn found(&self) -> bool {
-        !matches!(self.twins, Twins::Hidden(_))
+        matches!(self.twins, Twins::None | Twins::Found(_))
+    }
+
+    /// Whether no line before the task has its id, when it has one.
+    pub(super) const fn leads(&self) -> bool {
+        !matches!(self.twins, Twins::Later(_))
     }
 
     /// Part of a dependency cycle.
@@ -496,6 +509,15 @@ impl Linked {
     }
 }
 
+/// A `dep:` id found in neither file.
+#[derive(Clone, Debug)]
+pub(super) struct Vain {
+    /// Where it is on its line.
+    pub(super) at: Range<u32>,
+    /// The id itself, when it is as long as the first id drawn for a line.
+    pub(super) name: Option<[u8; FIRST_LENGTH]>,
+}
+
 /// Both files as read at one moment, with derived state.
 #[derive(Clone, Debug)]
 pub struct Snapshot {
@@ -509,8 +531,8 @@ pub struct Snapshot {
     pub(super) done: File,
     /// Every task's links, each task's in one run (see [`Linked`]).
     pub(super) links: Vec<TaskId>,
-    /// The places in its line of every `dep:` id found in neither file.
-    pub(super) dangling: Vec<Range<usize>>,
+    /// Every `dep:` id found in neither file, each task's in one run.
+    pub(super) dangling: Vec<Vain>,
     pub(super) todo_tasks: u32,
     /// The open tasks an agent claims.
     pub(super) agents: Span,
@@ -847,9 +869,16 @@ impl Snapshot {
         task: &'a Task,
     ) -> impl Iterator<Item = &'a [u8]> {
         let raw = self.line(task).raw();
+        let places = self.vain(task).iter().map(|vain| &vain.at);
+        places.filter_map(|r| raw.get(index(r.start)..index(r.end)))
+    }
+
+    /// The ids of [`Self::dangling`] as the list build kept them: no line is
+    /// read.
+    #[inline]
+    pub(super) fn vain(&self, task: &Task) -> &[Vain] {
         let places = index(task.dangling.start)..index(task.dangling.end);
-        let places = self.dangling.get(places).unwrap_or_default();
-        places.iter().filter_map(|r| raw.get(r.clone()))
+        self.dangling.get(places).unwrap_or_default()
     }
 
     /// Whether a `dep:` of any line names an id found in neither file.
