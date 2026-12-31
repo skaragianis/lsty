@@ -220,12 +220,15 @@ fn a_change_to_the_done_file_alone_is_shown() {
     let done = dir.path().join("done.txt");
     fs::write(&done, "x old\n").unwrap_or_else(|e| panic!("{e}"));
     let (mut model, _) = watched(dir.path(), alone());
-    // One byte more in the done file, the todo file as it was.
-    fs::write(&done, "x old\r\n").unwrap_or_else(|e| panic!("{e}"));
-    changed(&mut model);
-    reload(&mut model);
-    assert_eq!(model.snap.done().to_bytes(), b"x old\r\n");
-    assert_eq!(model.snap.todo().to_bytes(), LIST.as_bytes());
+    // One byte more in the done file, then a mark at its start, the todo
+    // file as it was.
+    for text in ["x old\r\n", "\u{feff}x old\r\n"] {
+        fs::write(&done, text).unwrap_or_else(|e| panic!("{e}"));
+        changed(&mut model);
+        reload(&mut model);
+        assert_eq!(model.snap.done().to_bytes(), text.as_bytes());
+        assert_eq!(model.snap.todo().to_bytes(), LIST.as_bytes());
+    }
 }
 
 #[test]

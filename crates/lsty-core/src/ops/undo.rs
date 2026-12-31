@@ -85,34 +85,46 @@ impl UndoRecord {
         })
     }
 
-    /// `was`, the record of the write that this one turned back, unless
-    /// [`Self::turned_back`] says the same: no line is then held twice.
+    /// What to hold of `was`, the record of the write that this one turned
+    /// back, so that [`Self::turned_back`] can give it again.
     #[must_use]
-    pub fn keep_back(&self, was: Self) -> Option<Self> {
-        let first = self.undone_first();
-        let mut files: Vec<_> = self.files.iter().collect();
-        files.sort_by_key(|f| f.source != first);
-        let mut files = was.files.iter().zip(files);
-        let same = files.all(|(w, f)| !w.open_end && f.post == w.pre);
-        (!same).then_some(was)
+    pub fn keep_back(&self, was: Self) -> Back {
+        // where a last line end is missing, lines that this one found and
+        // the step did not leave would move it
+        let open = was.files.iter().any(|w| w.open_end);
+        let same = |w: &FileRecord| {
+            self.file(w.source)
+                .is_some_and(|f| f.post == w.pre && (!open || f.pre == w.post))
+        };
+        if !was.files.iter().all(same) {
+            return Back::Held(was);
+        }
+        Back::Told(was.files.iter().map(|f| (f.source, f.open_end)).collect())
     }
 
-    /// The record of the write that this one turned back: one of both files,
-    /// which moves no line within either. Its files are in the order an undo
-    /// of this one writes them, that in which that write wrote them.
+    /// The record of the write that this one turned back, from what
+    /// [`Self::keep_back`] held of it. That write is one of both files,
+    /// which moves no line within either.
     #[must_use]
-    pub fn turned_back(mut self) -> Self {
-        let first = self.undone_first();
-        self.files.sort_by_key(|f| f.source != first);
+    pub fn turned_back(mut self, back: Back) -> Self {
+        let told = match back {
+            Back::Held(was) => return was,
+            Back::Told(files) => files,
+        };
         let moved: Vec<_> =
             self.files.iter().map(|f| (f.source, f.moved())).collect();
-        let turn = |f: FileRecord| {
-            let mut others = moved.iter().filter(|(s, _)| *s != f.source);
-            let from = others.next().map_or(&[][..], |(_, from)| from);
+        let turn = |(source, open_end)| {
+            let at = self.files.iter().position(|f| f.source == source)?;
+            let f = self.files.swap_remove(at);
+            let other = moved.iter().find(|(s, _)| *s != source);
+            let from = other.map_or(&[][..], |(_, from)| from);
             let changes = turned(f.changes, from);
-            FileRecord::new(f.source, f.post, f.pre, changes)
+            let mut rec = FileRecord::new(source, f.post, f.pre, changes);
+            rec.open_end = open_end;
+            Some(rec)
         };
-        self.files = self.files.into_iter().map(turn).collect();
+        let files = told.into_iter().filter_map(turn).collect();
+        self.files = files;
         self.unwritten = None;
         self
     }
@@ -308,6 +320,17 @@ fn given_back<'a>(
     (now.and_then(|t| after.id_text(t)) != Some(id)).then_some(id)
 }
 
+/// What [`UndoRecord::keep_back`] holds of a write that was turned back.
+#[derive(Debug)]
+pub enum Back {
+    /// The files in the order that write wrote them, each with whether it
+    /// ended without a newline before: the rest is in the record of the
+    /// undo, so no line is held twice.
+    Told(Vec<(Source, bool)>),
+    /// That write's own record, as the undo did not give back the same lines.
+    Held(UndoRecord),
+}
+
 /// One written file: all its lines before and after, and the lines the
 /// operation staged.
 #[derive(Clone, Debug)]
@@ -401,8 +424,11 @@ impl FileRecord {
             let post =
                 unstaged(&self.post, self.changes.iter().map(|c| c.nr_after));
             let mut map = vec![None; self.pre.len()];
-            let diff = lineid::remap(&pre.lines, &post.lines);
-            for (&i, to) in pre.at.iter().zip(diff) {
+            // equal lines pair one by one, which needs no diff
+            let diff = (pre.lines != post.lines)
+                .then(|| lineid::remap(&pre.lines, &post.lines));
+            for (n, &i) in pre.at.iter().enumerate() {
+                let to = diff.as_ref().map_or(Some(n), |diff| diff[n]);
                 map[i] = to.and_then(|j| Nr::from_index(post.at[j]));
             }
             map

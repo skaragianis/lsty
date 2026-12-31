@@ -36,6 +36,14 @@ impl File {
         out
     }
 
+    /// Whether `other` holds the same bytes, line by line.
+    pub fn same_bytes(&self, other: &Self) -> bool {
+        let size = |file: &Self| (file.bom, file.lines.len());
+        let mut pairs = self.lines.iter().zip(&other.lines);
+        size(self) == size(other)
+            && pairs.all(|(a, b)| a.eol == b.eol && a.raw == b.raw)
+    }
+
     /// The line with task number `nr`.
     pub(crate) fn line(&self, nr: Nr) -> Option<&Line> {
         self.lines.get(nr.index())
