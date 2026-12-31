@@ -794,4 +794,7 @@ thread_local! {
     /// How many tasks the walks reached, so that a test can hold a write
     /// to a cost that grows with its links, not with its list.
     pub(crate) static REACHED: Cell<usize> = const { Cell::new(0) };
+
+    /// How many links the walks of an `OnLoop` went over.
+    pub(crate) static CROSSED: Cell<usize> = const { Cell::new(0) };
 }

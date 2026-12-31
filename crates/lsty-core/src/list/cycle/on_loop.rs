@@ -4,7 +4,7 @@ use std::cell::{Cell, RefCell};
 
 use super::Loops;
 #[cfg(test)]
-use super::REACHED;
+use super::{CROSSED, REACHED};
 use crate::list::{Snapshot, Task, TaskId, TaskSet};
 
 /// Which tasks of one list are on a loop, through tasks open or done, asked
@@ -12,20 +12,21 @@ use crate::list::{Snapshot, Task, TaskId, TaskSet};
 pub(crate) struct OnLoop<'a> {
     loops: Loops<'a>,
     met: RefCell<Met>,
-    /// How many tasks the walks reached.
+    /// What the walks cost, in tasks reached: a link to a task met before
+    /// costs a third of one.
     walked: Cell<usize>,
-    /// How many they may reach before the classes are searched.
+    /// What they may cost before the classes are searched.
     dear: usize,
 }
 
 impl<'a> OnLoop<'a> {
     /// A search of the classes costs under a hundredth of a write whose
-    /// walks reached 160 tasks for each task and 64 for each link.
+    /// walks cost 160 tasks reached for each task and 64 for each link.
     pub(crate) fn new(snap: &'a Snapshot) -> Self {
         Self::within(snap, snap.tasks.len() * 160 + snap.links.len() * 64)
     }
 
-    /// As [`OnLoop::new`], with walks that may reach `dear` tasks.
+    /// As [`OnLoop::new`], with walks that may cost `dear`.
     pub(crate) fn within(snap: &'a Snapshot, dear: usize) -> Self {
         let loops = snap.loops(Snapshot::waits);
         let (met, walked) = (RefCell::default(), Cell::new(0));
@@ -63,10 +64,14 @@ impl<'a> OnLoop<'a> {
             return self.loops.any(task);
         }
         let mut seen = TaskSet::default();
-        let (reached, last) = closer(snap, &mut seen, at);
-        self.walked.set(self.walked.get() + reached.len());
+        let (reached, again, last) = closer(snap, &mut seen, at);
+        let cost = reached.len() + again / 3;
+        self.walked.set(self.walked.get() + cost);
         #[cfg(test)]
-        REACHED.with(|n| n.set(n.get() + reached.len() - 1));
+        {
+            REACHED.with(|n| n.set(n.get() + reached.len() - 1));
+            CROSSED.with(|n| n.set(n.get() + reached.len() - 1 + again));
+        }
         let Some(last) = last else {
             return false;
         };
@@ -114,18 +119,19 @@ struct Met {
 /// was reached from.
 type Reached = Vec<(TaskId, u32)>;
 
-/// The tasks a walk from `back` reached, which are in `seen`, and the place
-/// among them of the first that waits for `back`, if any.
+/// The tasks a walk from `back` reached, which are in `seen`, how many links
+/// it went over to one it had met, and the place among them of the first that
+/// waits for `back`, if any.
 #[inline(never)]
 fn closer(
     snap: &Snapshot,
     seen: &mut TaskSet,
     back: TaskId,
-) -> (Reached, Option<u32>) {
+) -> (Reached, usize, Option<u32>) {
     seen.fit(snap.tasks.len());
     seen.mark(back);
     let mut queue = vec![(back, 0)];
-    let mut at = 0;
+    let (mut at, mut again) = (0, 0);
     while let Some(from) =
         queue.get(at as usize).and_then(|&(t, _)| snap.task(t))
     {
@@ -135,13 +141,14 @@ fn closer(
             if seen.mark(to) {
                 queue.push((to, at));
             } else {
-                found |= to == back;
+                found |= to.index() == back.index();
+                again += 1;
             }
         }
         if found {
-            return (queue, Some(at));
+            return (queue, again, Some(at));
         }
         at += 1;
     }
-    (queue, None)
+    (queue, again, None)
 }
