@@ -516,6 +516,18 @@ const COUNTED: &[Counted] = &[
         ":set hidden_tasks=<CR>/B<CR>:do id:k<CR>",
         "id:k is on 2 lines \u{2014} <Esc>, then :id 1 gives one a new id",
     ),
+    // nor of one whose new id would close a loop, be it the only row
+    (
+        "A dep:bzzn id:a\nB id:a\n",
+        ":start id:a<CR>",
+        "id:a is on 2 lines \u{2014} <Esc>, then :id 2 gives one a new id",
+    ),
+    (
+        "A dep:bzzn id:a\nx 2026-12-01 B id:a\nD\n",
+        ":set hidden_tasks=done<CR>/-D<CR>:start id:a<CR>",
+        "id:a is on 2 lines \u{2014} <Esc>, then the Done switch in [5] \
+         Filters shows line 2",
+    ),
     // the line the key acted on has no row, another twin has: the hint is
     // of the line acted on, never of the twin a row shows
     (

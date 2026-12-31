@@ -46,21 +46,23 @@ impl Hint {
     /// The hint of the twin refusal `e`, whose core hint is `hint`. One that
     /// names the other lines of the twin is of a task acted on: its hint
     /// names that one, or one of the others, whose new id lets an
-    /// interrupted move finish.
+    /// interrupted move finish. For an id looked up it names the first line
+    /// that `lsty id` is not known to refuse a new id.
     fn twin(e: &errs::Error, hint: &errs::Msg) -> Option<Self> {
+        let step = at(&errs::Msg::first_name(hint)?)?;
         let others =
             |c: &Clause| matches!(c, Clause::Twins(_, _, x) if !x.is_empty());
         if e.said().clauses().iter().any(others) {
-            let step = at(&errs::Msg::first_name(hint)?)?;
             return Some(Self::Twin(step, Vec::new()));
         }
         let Some(errs::Field::Refs(refs)) = e.field("refs") else {
             return None;
         };
-        let mut lines = refs.iter().map(|r| errs::At {
+        let lines = refs.iter().map(|r| errs::At {
             source: r.source,
             nr: r.nr,
         });
+        let mut lines = lines.skip_while(|at| *at != step);
         Some(Self::Twin(lines.next()?, lines.collect()))
     }
 
