@@ -8,6 +8,7 @@ use super::{
     claim::ByRow,
     del, dep,
     env::Env,
+    expect::{COMPARED, is_part},
     finish, id, id_hint,
     ids::seeded,
     moves::{HASHED, UNFILED},
@@ -855,6 +856,78 @@ fn done_with_ids(n: usize, archive: Toggle) -> Counted {
 /// A name and what a write or read of `n` lines counts.
 type Growth = (&'static str, fn(usize) -> Counted);
 
+/// How many bytes a task is found to share with a guard, where each of many
+/// places holds a long start of it: a run of `n` characters with another at
+/// its end, in the guard and then amid the task; one with a gap behind it
+/// whose first place in the task is drawn like it; one of which the guard has
+/// only the end; three characters again and again; that with others behind
+/// it, where the text has it before with one other changed; and a run with
+/// another at its end again and again, the last one shorter. A guard the task
+/// has not is looked for once, though the text is not the whole line, and not
+/// at all when drawing it adds more than drawing the task; and one
+/// with starts of every length in the text, none of them a repeat of a few
+/// characters, is found to share no more than the others.
+fn guarded_by_a_run(n: usize) -> usize {
+    let (run, odd) = ("\u{202e}".repeat(n), "\u{202d}");
+    let gap = format!("{run}\u{2066} a {run}{run} b {run}{odd} a");
+    let turn = format!("\u{202e}{odd}\u{202e}");
+    let turns = turn.repeat(n);
+    let past = format!("{turns}\u{2066}{turn}");
+    let short = format!("{}{odd}", &run[..66]);
+    let runs = format!("\u{202e}{short}").repeat(n);
+    let rows = [
+        (format!("{run}{run}{odd}"), format!("{run}{odd}")),
+        (format!("q{run}{odd}{run}{run}"), format!("{run}{run}")),
+        (gap, format!("{run}{odd} a")),
+        (format!("{run}{odd}"), format!("{}{odd}", &run[..60])),
+        (format!("{turns}{turns}{odd}"), format!("{turns}{odd}")),
+        (format!("{turns}\u{2066}{odd}{past}"), past),
+        (format!("{runs}{runs}{short}"), format!("{runs}{short}")),
+    ];
+    let compared = |task: &str, guard: &str, holds: bool| {
+        let dir = folder(format!("{task}\n"), None);
+        let mut one = target("1");
+        one[0].set_expect(guard, false);
+        COMPARED.set(0);
+        let got = untag(&dir.env(), &one, &["@x".to_owned()]);
+        assert_eq!(got.is_ok(), holds, "{guard:?} on {task:?}");
+        COMPARED.get()
+    };
+    let missing = format!("{run}{odd}");
+    COMPARED.set(0);
+    assert!(!is_part(
+        format!("{run}{run}").as_bytes(),
+        missing.as_bytes()
+    ));
+    let once = COMPARED.get();
+    let tagged = compared(&format!("(A) {run}{run} @y"), &missing, false);
+    assert_eq!(tagged, once, "looked for in the line and in its text");
+    let (letters, escapes) = ("a".repeat(60), "\u{1b}".repeat(n));
+    let task = format!("{}\u{1b}", letters.repeat(2 + n / 15));
+    let drawn = compared(&task, &format!("{letters}{escapes}"), false);
+    assert_eq!(drawn, 0, "looked for, though drawing adds more to it");
+    let twice = |w: Vec<u8>, _| {
+        w.iter()
+            .flat_map(|b| [b'a', b'a' + u8::from(*b == b'a')])
+            .collect()
+    };
+    let starts: Vec<u8> = (0..14).fold(vec![b'a'], twice);
+    for part in 1..8 {
+        let guard = [&starts[..starts.len() / 8 * part], b"-"].concat();
+        COMPARED.set(0);
+        assert!(!is_part(&starts, &guard));
+        let (bytes, most) = (COMPARED.get(), 2 * (starts.len() + guard.len()));
+        assert!(bytes <= most, "{bytes} read again, {part} of 8");
+    }
+    let each = rows.map(|(task, guard)| {
+        let bytes = compared(&task, &guard, true);
+        let most = 2 * (task.len() + guard.len());
+        assert!((1..=most).contains(&bytes), "{bytes} read again: {task:?}");
+        bytes
+    });
+    each.iter().sum()
+}
+
 /// A name and one count of a write of `n` lines.
 type Flat = (&'static str, fn(usize) -> usize);
 
@@ -1085,13 +1158,20 @@ const GROWTH_ROWS: &[Growth] = &[
     }),
 ];
 
-/// The writes whose passes over a file are held to grow with the lines,
-/// where the ids they look at are not: each search of the id index looks
-/// at as many ids as the count of the lines of one id has bits.
-const LINEAR_ROWS: &[Flat] =
-    &[("ids given to lines that share one: scanned", |n| {
+/// What is held to grow with the text or the lines, not with their square:
+/// the bytes a search for a guard reads; and the passes over a file of
+/// writes whose looks at ids are not held so, as each search of the id
+/// index looks at as many ids as the count of the lines of one id has bits.
+const LINEAR_ROWS: &[Flat] = &[
+    (
+        "a guard with a run or a few characters again and again: bytes of \
+         the task that it shares",
+        guarded_by_a_run,
+    ),
+    ("ids given to lines that share one: scanned", |n| {
         ids_of_twins(n).scanned
-    })];
+    }),
+];
 
 /// The writes that count the same however many lines there are: the tasks
 /// a class search enters, of one that asks about links to plain tasks and

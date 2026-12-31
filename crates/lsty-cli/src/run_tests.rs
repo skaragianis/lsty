@@ -761,6 +761,15 @@ fn a_non_utf8_argument_is_a_usage_error() {
         "lsty: argument \"caf\\xe9\" is not valid UTF-8\n\
          hint: usage: lsty add TEXT…\n"
     );
+    // so no guard has a byte that is not UTF-8
+    let guard = [&b"show"[..], b"1", b"--expect", b"caf\xe9"];
+    let ran = Fake::new().run_os(os_args(&guard));
+    assert_eq!((ran.code, &*ran.out), (2, ""));
+    assert_eq!(
+        ran.err,
+        "lsty: argument \"caf\\xe9\" is not valid UTF-8\n\
+         hint: usage: lsty show REFS…\n"
+    );
 }
 
 #[test]

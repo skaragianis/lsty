@@ -1,7 +1,7 @@
 //! The id index: task indices sorted by id, then by position, so one id's
 //! tasks are a contiguous run in file order.
 
-use std::{io::Write as _, ops::Range, path::Path};
+use std::{ops::Range, path::Path};
 
 use super::{
     reach::{DRAW, Found, Reach},
@@ -14,7 +14,6 @@ use crate::{
     },
     fsio,
     todotxt::{ID_ALPHABET, Line},
-    visible::write_seen,
 };
 
 impl Name {
@@ -684,14 +683,6 @@ pub(crate) fn twin_error(
     error
         .with_field("id", Field::Str(text))
         .with_field("refs", Field::Refs(refs))
-}
-
-/// A task's text as a person sees it, its whitespace squashed: the one
-/// form a guard is printed and compared in.
-pub(crate) fn seen_text(text: &[u8]) -> Vec<u8> {
-    let mut seen = Vec::with_capacity(text.len());
-    write_seen(text, |part| seen.write_all(part)).ok();
-    seen
 }
 
 /// The argument of the `--expect` a hint gives to guard `task` by its own

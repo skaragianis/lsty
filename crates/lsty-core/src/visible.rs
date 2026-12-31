@@ -143,29 +143,44 @@ const fn drawn(c: char) -> Drawn {
 }
 
 /// What each byte is drawn as by itself: [`shown`], a gap as a space, and
-/// past ASCII as one that is not UTF-8.
-static ALONE: [Drawn; 256] = {
+/// past ASCII as one that is not UTF-8. The second row is for `OWN`: there
+/// each raw character that is no gap is as it is.
+static ALONE: [[Drawn; 256]; 2] = [alone(false), alone(true)];
+
+const fn alone(own: bool) -> [Drawn; 256] {
     let mut alone = [BAD; 256];
     let mut b = 0_u8;
     while b.is_ascii() {
-        let c = shown(b as char);
-        alone[b as usize] = if is_gap(c) { GAP } else { drawn(c) };
+        let seen = if own { b as char } else { shown(b as char) };
+        alone[b as usize] = if is_gap(seen) { GAP } else { drawn(seen) };
         b += 1;
     }
     alone
-};
+}
 
 /// Gives `write` the parts of `text` as a person sees it, which is the one
 /// form a guard is printed and compared in: each run of gaps one space, none
 /// at either end, each raw character its picture and each byte that is not
 /// UTF-8 U+FFFD. Drawn as it is written, so that no text is held twice.
 pub(crate) fn write_seen(
-    mut text: &[u8],
+    text: &[u8],
     mut write: impl FnMut(&[u8]) -> io::Result<()>,
 ) -> io::Result<()> {
     if is_squashed(text) {
         return write(text);
     }
+    write_squashed::<false>(text, write).map(|_| ())
+}
+
+/// [`write_seen`] for a text that is not squashed. With `OWN` each raw
+/// character that is no gap stays as it is, as the JSON gives it, and the
+/// answer is how many bytes more the text has as a person sees it, `None` when
+/// there was no such character. Without `OWN` the answer is always `None`.
+pub(crate) fn write_squashed<const OWN: bool>(
+    mut text: &[u8],
+    mut write: impl FnMut(&[u8]) -> io::Result<()>,
+) -> io::Result<Option<usize>> {
+    let mut more = None;
     // the first byte is the one written last: at the start a space, behind
     // which no gap is drawn
     let mut out = [b' '; PART];
@@ -181,7 +196,7 @@ pub(crate) fn write_seen(
                 last[..text.len()].copy_from_slice(text);
                 &last
             });
-            let (taken, size) = draw(block, to);
+            let (taken, size) = draw::<OWN>(block, to, &mut more);
             text = text.get(taken..).unwrap_or_default();
             len += size;
         }
@@ -190,7 +205,7 @@ pub(crate) fn write_seen(
         let seen = drawn.strip_suffix(b" ").unwrap_or(drawn);
         write(seen.get(1..).unwrap_or_default())?;
         if text.is_empty() {
-            return Ok(());
+            return Ok(more);
         }
         len = len - seen.len() + 1;
         [out[0], out[1]] = [seen.last().copied().unwrap_or(b' '), b' '];
@@ -222,11 +237,15 @@ fn is_double([a, b]: [u8; 2]) -> bool {
 /// Draws a block in `to` behind its first byte, which is the one before, and
 /// says how many bytes that took and how many it gave.
 #[inline]
-fn draw(block: &[u8; AHEAD], to: &mut [u8; ROOM]) -> (usize, usize) {
+fn draw<const OWN: bool>(
+    block: &[u8; AHEAD],
+    to: &mut [u8; ROOM],
+    more: &mut Option<usize>,
+) -> (usize, usize) {
     let bytes = &block[..BLOCK];
     let longer = |any, b: &u8| any | (0xc2..=0xf4).contains(b);
     if bytes.iter().fold(false, longer) {
-        return draw_each(block, to);
+        return draw_each::<OWN>(block, to, more);
     }
     for (to, b) in to[1..].iter_mut().zip(bytes) {
         *to = if (b'\t'..=b'\r').contains(b) {
@@ -241,14 +260,19 @@ fn draw(block: &[u8; AHEAD], to: &mut [u8; ROOM]) -> (usize, usize) {
         twice |= is_double(*pair);
     }
     if twice {
-        return draw_each(block, to);
+        return draw_each::<OWN>(block, to, more);
     }
     if !odd {
         return (BLOCK, BLOCK);
     }
+    // no gap is odd here: each is a space by now
+    let count = |n, b: &u8| n + u8::from(b.is_ascii_control());
+    let raw = 2 * usize::from(to[1..=BLOCK].iter().fold(0, count));
+    *more = OWN.then(|| more.unwrap_or_default() + raw);
+    let alone = &ALONE[usize::from(OWN)];
     let mut end = 1_u8;
     for b in bytes {
-        let (word, size) = ALONE[usize::from(*b)];
+        let (word, size) = alone[usize::from(*b)];
         let at = usize::from(end);
         to[at..at + 4].copy_from_slice(&word.to_le_bytes());
         end = end.wrapping_add(size);
@@ -258,10 +282,14 @@ fn draw(block: &[u8; AHEAD], to: &mut [u8; ROOM]) -> (usize, usize) {
 
 /// Like [`draw`], a character at a time: for characters of more bytes, and
 /// for a gap behind a gap.
-fn draw_each(block: &[u8; AHEAD], to: &mut [u8; ROOM]) -> (usize, usize) {
+fn draw_each<const OWN: bool>(
+    block: &[u8; AHEAD],
+    to: &mut [u8; ROOM],
+    more: &mut Option<usize>,
+) -> (usize, usize) {
     let (mut taken, mut end) = (0, 1_u8);
     while let Some(next) = block[taken..].first_chunk() {
-        let (seen, len) = first(next);
+        let (seen, len) = first::<OWN>(next, more);
         taken += len;
         let (word, size) = seen.unwrap_or_else(|| {
             let before = to[usize::from(end.wrapping_sub(1))];
@@ -285,23 +313,51 @@ fn draw_each(block: &[u8; AHEAD], to: &mut [u8; ROOM]) -> (usize, usize) {
     clippy::match_same_arms,
     reason = "text in a language is told by the fewest questions"
 )]
-fn first(next: &[u8; 8]) -> (Option<Drawn<u64>>, usize) {
+fn first<const OWN: bool>(
+    next: &[u8; 8],
+    more: &mut Option<usize>,
+) -> (Option<Drawn<u64>>, usize) {
     let as_it_is =
         |len: u8| (Some((u64::from_le_bytes(*next), len)), usize::from(len));
     let bad = |len| (Some((BAD.0.into(), BAD.1)), len);
+    let mut raw = |len: u8| {
+        if OWN {
+            let longer = usize::from(BAD.1 - len);
+            *more = Some(more.unwrap_or_default() + longer);
+            as_it_is(len)
+        } else {
+            bad(len.into())
+        }
+    };
     match *next {
         [b @ ..0x80, ..] => {
+            if OWN && b <= b' ' {
+                return match *next {
+                    [b' ', b' ', ..] => {
+                        (None, alike([*next, [b' '; 8]]).into())
+                    }
+                    [b' ' | b'\t'..=b'\r', ..] => (None, 1),
+                    _ => raw(1),
+                };
+            }
             let letters = letters(*next);
             if letters > 0 {
                 return as_it_is(letters);
             }
-            let (word, size) = ALONE[usize::from(b)];
+            // only DEL is left
+            if OWN {
+                return raw(1);
+            }
+            let (word, size) = ALONE[0][usize::from(b)];
             ((word != GAP.0).then_some((word.into(), size)), 1)
         }
-        // no first byte, or a character cut short
-        [..0xc2, ..] | [_, ..0x80 | 0xc0.., ..] => bad(1),
-        [0xc2, b, ..] if starts_raw([0xc2, b, 0]) => bad(2),
+        // `is_raw`, then `is_gap`
+        [0xc2, 0x80..0xa0, ..] => raw(2),
         [0xc2, 0xa0, ..] => (None, 2),
+        // no first byte, or a character cut short; two arms take fewer
+        // questions than one
+        [..0xc2, ..] => bad(1),
+        [_, ..0x80 | 0xc0.., ..] => bad(1),
         [..0xe0, ..] => as_it_is(2),
         [_, _, ..0x80 | 0xc0..=0xff, ..] => bad(1),
         // each other that `is_gap`
@@ -310,7 +366,10 @@ fn first(next: &[u8; 8]) -> (Option<Drawn<u64>>, usize) {
         | [0xe2, 0x81, 0x9f, ..]
         | [0xe2, 0x90, 0x89..=0x8d, ..]
         | [0xe3, 0x80, 0x80, ..] => (None, 3),
-        [0xe2, b, c, ..] if starts_raw([0xe2, b, c]) => bad(3),
+        // each other that `is_raw`
+        [0xe2, 0x80, 0xa8..=0xae, ..] | [0xe2, 0x81, 0xa6..=0xa9, ..] => {
+            raw(3)
+        }
         // longer than it has to be, or half of a pair
         [0xe0, ..0xa0, ..] | [0xed, 0xa0..=0xff, ..] => bad(1),
         [..0xf0, ..] => as_it_is(3),
@@ -321,17 +380,25 @@ fn first(next: &[u8; 8]) -> (Option<Drawn<u64>>, usize) {
     }
 }
 
+/// A one in each byte.
+const EACH: u64 = u64::MAX / 0xff;
+
 /// How many of `bytes`, up to the first other, are ASCII drawn as it is, and
 /// no space.
 fn letters(bytes: [u8; 8]) -> u8 {
-    const EACH: u64 = u64::MAX / 0xff;
     let all = u64::from_le_bytes(bytes);
     // each other byte has its high bit in one of the two, and what a byte
     // carries goes only to those behind it
     let past = all.wrapping_add(EACH);
     let short = all.wrapping_sub(EACH * 0x21);
     let other = (past | short) & (EACH * 0x80);
-    other.trailing_zeros().to_le_bytes()[0] / 8
+    alike([other.to_le_bytes(), [0; 8]])
+}
+
+/// How many bytes, up to the first other, the two share.
+fn alike(two: [[u8; 8]; 2]) -> u8 {
+    let [one, other] = two.map(u64::from_le_bytes);
+    (one ^ other).trailing_zeros().to_le_bytes()[0] / 8
 }
 
 #[cfg(test)]

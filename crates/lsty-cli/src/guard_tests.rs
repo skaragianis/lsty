@@ -25,7 +25,7 @@ const LIST: &str = "Call client +work\nAdd CLI ls id:k3f9\nWrite docs\n\
     C dep:d id:c\nD dep:c id:d started:2026-09-29T0800Z owner:agent1\n\
     Twin id:z\nTwin id:z\n";
 
-const FILES: [(&str, &str); 7] = [
+const FILES: [(&str, &str); 8] = [
     ("todo.txt", LIST),
     (
         "done.txt",
@@ -34,6 +34,7 @@ const FILES: [(&str, &str); 7] = [
     ),
     ("my list/todo.txt", "Other\nSub task id:s1\nBad id:_a\n"),
     ("two.txt", "A id:a1\nB id:b2\n"),
+    ("turned.txt", "a\u{202e}b\n"),
     ("two.done.txt", "x 2026-09-01 Old id:o\n"),
     ("a\tb\\.txt", "Sub task id:s1\n"),
     ("a\n", "Sub task id:s1\n"),
@@ -435,6 +436,12 @@ const REFUSED: &[Refused] = &[
         3,
         "lsty: s1 is not started\n\
          hint: start it first: lsty --file 'my list/todo.txt' start id:s1\n",
+    ),
+    // another character than the task's, though both are drawn as one
+    (
+        &["--file", "turned.txt", "id", "1", "--expect", "a\u{202d}b"],
+        3,
+        "lsty: task 1 is \"a\\u202eb\", expected \"a\\u202db\"\n",
     ),
     // no raw character is printed, nor a picture in its place
     (
