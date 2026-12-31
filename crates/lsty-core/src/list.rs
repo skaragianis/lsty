@@ -26,7 +26,7 @@ pub(crate) use cycle::{CROSSED, ENTERED, REACHED};
 pub(crate) use ids::LOOKED;
 pub use ids::finds_among;
 pub(crate) use ids::{
-    ambiguous, expect_arg, no_task, seeded, seen_text, twin_error, twin_of,
+    ambiguous, expect_arg, no_task, seeded, twin_error, twin_of,
 };
 pub use load::load;
 pub(crate) use rank::{Lender, Wanted};
