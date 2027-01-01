@@ -240,7 +240,8 @@ const REFUSED: [Row<'_>; 80] = [
     (
         ON_LOOP,
         &[Keys("dd"), Keys("u"), Says(LINE_LOOP_LOST), Keys("P")],
-        "moved 1 task",
+        "moved 1 task; 2 → 1 → 2 would be a dependency cycle; dep:a not \
+         restored",
     ),
     // the second drop keeps what the first did, in the order dropped, and
     // says so of a step that lost no text too
@@ -448,7 +449,8 @@ const REFUSED: [Row<'_>; 80] = [
         ],
         "moved 1 task; relinked 2, 3",
     ),
-    // but not with them once the undo of that delete is refused for a loop
+    // and with them once the undo of that delete is refused for a loop that
+    // is broken since
     (
         "A id:a dep:b\nB id:b\nC dep:a\nD\n",
         &[
@@ -462,7 +464,7 @@ const REFUSED: [Row<'_>; 80] = [
             Copies("Other"),
             Pastes(
                 "\nB id:b\nA id:a dep:b\n2026-09-29 A w q dep:b id:t001\n\
-                 C\nD\n",
+                 C dep:a\nD\n",
             ),
         ],
         LINE_LOOP_LOST,

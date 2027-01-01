@@ -52,6 +52,7 @@ fn losses(id: &str, [gone, lost]: [usize; 2], rows: &[usize]) -> C {
         gone,
         lost,
         changed: rows.iter().map(|n| row(*n)).collect(),
+        ..errs::Losses::default()
     }])
 }
 

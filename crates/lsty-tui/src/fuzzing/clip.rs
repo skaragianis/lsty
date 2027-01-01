@@ -11,10 +11,11 @@ use lsty_core::{
 };
 
 use super::{
-    Files, Press, Side, Spot, but_deps,
+    Files, Press, Rows, Side, Spot, but_deps,
     claims::{lines, rows_kept, twins},
     line_at,
     said::{By, Clause, Kind, Message},
+    waits::{IdOn, left_off},
 };
 use crate::{history::Way, test_util::Board};
 
@@ -70,20 +71,6 @@ impl Clip {
     /// The lines whose dependents a paste is given: not taken.
     pub(super) fn usable(&self) -> impl DoubleEndedIterator<Item = &Links> {
         self.links.iter().filter(|l| !self.foreign && !l.taken())
-    }
-
-    /// Lets go of what a step cut or took that an undo or a redo by `way`
-    /// was refused for, as it would close a loop, and dropped: the stacks
-    /// are `stacks` long after it.
-    pub(super) fn looped(&mut self, stacks: [usize; 2], way: Option<Way>) {
-        let now = stacks[0] + stacks[1];
-        let stays = |l: &Links| {
-            let dropped = way.is_some() && now < l.stacks[0] + l.stacks[1];
-            let by = [l.made, l.pasted].contains(&Some(stacks[0] + 1));
-            !(dropped && by)
-        };
-        self.links.retain(stays);
-        self.past.retain(stays);
     }
 
     /// Follows the lines only dropped steps held over `press`, which let go
@@ -1069,13 +1056,16 @@ pub(super) fn unrestored<'c>(
 }
 
 /// The id a clause says dependents of are not given back, and how many it
-/// counts; `dep:b not restored` counts none, as the clause before it does.
+/// counts; `dep:b not restored` counts none, as the clause before it does, nor
+/// does a link left off, which its loop names ([`left_off`]).
 fn lost_by(c: &Clause) -> Option<(&str, usize)> {
     match (&c.kind, &c.of) {
         (Kind::Gone(id, n) | Kind::ChangedSince(id, n), _) => {
             Some((id.as_str(), *n))
         }
-        (Kind::Unrestored(id), _) => Some((id.as_str(), 0)),
+        (Kind::Unrestored(id) | Kind::LeftOff(_, id), _) => {
+            Some((id.as_str(), 0))
+        }
         (Kind::Left, Some(id)) => Some((id.as_str(), 1)),
         _ => None,
     }
@@ -1203,33 +1193,46 @@ fn deps(line: &[u8]) -> Vec<Vec<u8>> {
         .collect()
 }
 
+/// Whether `off` has the link of the line at `row` to the id `id`.
+fn is_off(off: &[IdOn<'_>], row: usize, id: &[u8]) -> bool {
+    off.iter()
+        .any(|(at, on)| *at == (0, row) && on.as_bytes() == id)
+}
+
+/// Whether `said` has that the `dep:` on `id` is not restored.
+fn told(said: &Message, id: &[u8]) -> bool {
+    said.clauses
+        .iter()
+        .any(|c| matches!(&c.kind, Kind::Unrestored(i) if i.as_bytes() == id))
+}
+
 /// What a paste from `before` to `wrote`, its lines put where `moved`
 /// says, left unlinked: the id of each line of the clipboard (`clip`) one
 /// of whose dependents it found as the cut left it, waiting on no id the
 /// paste added (the line's own, moved, or its copy's) after it, and the
-/// message (`said`) says nothing of; each id no task holds that a `dep:`
+/// message (`said`) says nothing of, nor says left off (`off`, by its line
+/// and the id); each id no task holds that a `dep:`
 /// the paste gave a line names; and each id a `dep:` it took off one named,
 /// as a paste adds links alone.
 pub(super) fn unrelinked(
     clip: &Clip,
-    said: &Message,
+    (said, off): (&Message, &[IdOn<'_>]),
     (before, wrote): (&Files, &Files),
     moved: &Moved,
 ) -> Vec<Vec<u8>> {
     let [had, holds] = [before, wrote].map(ids);
     let added = |dep: &Vec<u8>| holds.contains(dep) && !had.contains(dep);
-    let told = |id: &[u8]| {
-        said.clauses.iter().any(
-            |c| matches!(&c.kind, Kind::Unrestored(i) if i.as_bytes() == id),
-        )
-    };
     let waits = |l: &Links, s: &Since| {
         let row = s.at(l.stacks[0]).0.and_then(|r| at(moved, r));
-        let line = row.and_then(|r| line_at(wrote, (0, r)));
-        line.is_some_and(|l| deps(l).iter().any(added))
+        row.is_some_and(|r| {
+            let line = line_at(wrote, (0, r));
+            line.is_some_and(|l| deps(l).iter().any(added))
+                || is_off(off, r, &l.id)
+        })
     };
     // one a write behind the list may not have kept may be the one told
-    let excused = |l: &Links, s: &Since| told(&l.id) && s.did(|f| f.unsure);
+    let excused =
+        |l: &Links, s: &Since| told(said, &l.id) && s.did(|f| f.unsure);
     let mut short: Vec<Vec<u8>> = (clip.usable())
         .filter(|l| {
             l.free().any(|s| {
@@ -1279,13 +1282,15 @@ pub(super) fn unowed(
 /// Checks that a paste says each dependent the clipboard holds (`clip`)
 /// that it did not put back, and that each it says changed since did;
 /// that it put back each it found as the cut left it, on ids a task holds,
-/// and took no link off ([`unrelinked`]); and that it gave no other line a
-/// link ([`unowed`]).
+/// and took no link off ([`unrelinked`]), but for those it says it left off
+/// for a loop ([`left_off`]); and that it gave no other line a link
+/// ([`unowed`]).
 pub(super) fn unrestored_held(
     clip: &Clip,
     press: &Press<'_>,
-    files: [&Files; 2],
+    (files, now): ([&Files; 2], &Rows),
 ) {
+    let off = left_off(press, now);
     let missing = unrestored(clip, &press.said, files[0]);
     let pasted = pasted(press, files);
     changed_since(clip, press, (files[0], pasted));
@@ -1296,7 +1301,8 @@ pub(super) fn unrestored_held(
         press.name
     );
     let moved = press.moved[0];
-    let short = || unrelinked(clip, &press.said, (files[0], files[1]), moved);
+    let short =
+        || unrelinked(clip, (&press.said, &off), (files[0], files[1]), moved);
     assert!(
         !pasted || short().is_empty(),
         "not relinked: {}",
@@ -1327,10 +1333,6 @@ pub(super) fn clip_held(
         g.paste = through(g.paste).unwrap_or(0);
         g.paste > 0
     });
-    let mut kinds = press.said.clauses.iter().map(|c| &c.kind);
-    if kinds.any(|k| matches!(k, Kind::Cycle(_))) {
-        clip.looped(stacks, press.way());
-    }
     for links in clip.links.iter_mut().chain(&mut clip.past) {
         links.follow(press.moved[0], (before, wrote), (stacks, press.way()));
     }

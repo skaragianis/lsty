@@ -1,7 +1,7 @@
 //! The history of the session: what each write did, so that `u` and
 //! `<C-r>` can put it back.
 
-use std::cell::Cell;
+use std::{cell::Cell, num::NonZeroU32};
 
 use jiff::Timestamp;
 use lsty_cli::Places;
@@ -24,7 +24,7 @@ use crate::{
     rows::Row,
     track::{Place, Remap, Stepped, Touched, Wrote},
     yank::{
-        Given, Yank,
+        Given, Past, Yank,
         follow::{Trail, Unfollowed},
     },
 };
@@ -32,7 +32,7 @@ use crate::{
 /// Which write a step is, the same through its undos and redos; a later
 /// one is greater.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct StepId(u32);
+pub(crate) struct StepId(NonZeroU32);
 
 /// One recorded action.
 #[derive(Debug)]
@@ -185,9 +185,8 @@ pub(crate) struct History {
     /// Any other key, or a mouse press, ends it; a message neither ends nor
     /// extends it.
     pub(crate) stopped: Option<Stopped>,
-    /// What the pastes that stand gave the lines they put in, whatever was
-    /// yanked since.
-    pub(crate) given: Vec<Given>,
+    /// What the steps tell of the links, whatever was yanked since.
+    pub(crate) past: Past,
     /// Whether a step may be one that a reading puts back on the other stack
     /// ([`Step::halted`]): `u` and `<C-r>` ask it before each.
     pub(crate) halted: bool,
@@ -209,13 +208,14 @@ pub(crate) struct History {
 impl History {
     /// The number of a new write: the id of a new step, or a stamp.
     pub(crate) const fn new_step(&mut self) -> StepId {
-        self.next += 1;
-        StepId(self.next)
+        let step = NonZeroU32::MIN.saturating_add(self.next);
+        self.next = step.get();
+        StepId(step)
     }
 
     /// Keeps what a paste, a new step, gave the lines it put in.
     pub(crate) fn gave(&mut self, given: Vec<Given>) {
-        self.given.extend(given);
+        self.past.given.extend(given);
     }
 
     /// Follows the tasks of the window to the next reading.
@@ -229,18 +229,19 @@ impl History {
     /// step whose undo stopped is still to be undone, and one whose redo
     /// stopped is not to be redone. What an undone paste gave goes with it.
     pub(crate) fn record(&mut self, step: Option<Step>) {
-        if !(self.redo.is_empty() || self.given.is_empty()) {
+        let given = &mut self.past.given;
+        if !(self.redo.is_empty() || given.is_empty()) {
             let mut undone: Vec<_> = self.redo.iter().map(|s| s.id).collect();
             undone.sort_unstable();
             let stands = |g: &Given| undone.binary_search(&g.paste).is_err();
-            self.given.retain(stands);
+            given.retain(stands);
         }
         if self.halted {
             self.end_halted();
         }
         self.redo.clear();
         if let Some(mut step) = step {
-            step.stamp = self.new_step().0;
+            step.stamp = self.new_step().0.get();
             self.undo.push(step);
         }
     }
@@ -515,21 +516,16 @@ impl Model {
         }
     }
 
-    /// Drops the top step of the stack `way` turns, refused for `code`. One
-    /// refused for a loop takes the links it cut or took with it: a paste
-    /// that wrote them would close the same loop.
+    /// Drops the top step of the stack `way` turns, refused for `code`. Of
+    /// the links that one refused for a loop cut or took, a paste leaves off
+    /// those that would be on a loop.
     fn let_go(&mut self, (way, id): (Way, StepId), code: Code) {
         self.watch_refused(way, id);
-        if code == Code::Cycle {
-            // the lines owed take their dependents before any is let go
-            self.settle_owed();
-        }
         let Some(step) = self.hist.take(way, id) else {
             return;
         };
         if code == Code::Cycle {
-            self.yanks().for_each(|yank| yank.forget(id));
-            self.hist.trails.push(Trail::nothing(id));
+            self.loosen(id);
         }
         self.hist.dropped.push(step);
     }
@@ -603,7 +599,7 @@ impl Model {
             let rec = next.rec.keep_back(step.rec);
             Box::new(Was { stamp, rec, said })
         });
-        next.stamp = self.hist.new_step().0;
+        next.stamp = self.hist.new_step().0.get();
         self.hist.halted |= stopped;
         self.hist.turned(way, next);
     }

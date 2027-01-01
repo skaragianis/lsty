@@ -26,6 +26,7 @@ fn relink(nr: u32, before: &str, after: &str) -> Relink {
     Relink {
         nr: Nr::new(nr),
         lost: false,
+        loose: false,
         before: before.as_bytes().into(),
         after: after.as_bytes().into(),
         older: None,
@@ -577,6 +578,12 @@ fn looped_pastes() -> Vec<Looped> {
             vec![b("K id:k dep:a dep:b"), a("K id:k dep:a dep:b")],
             "3 → 6 → 3",
         ),
+        // one with a loose link beside it
+        end(
+            "\n\nK id:k\n",
+            vec![a("K id:k dep:a dep:b"), loose(b("K id:k dep:a dep:b"))],
+            "3 → 4 → 3",
+        ),
         // a second loop on a task that was on one
         end(
             "A id:a dep:b\nB id:b dep:a\n",
@@ -599,6 +606,255 @@ fn check_looped((list, lines, place, looped, hint): Looped) {
         (!hint.is_empty()).then(|| format!("use lsty undep {hint} first"));
     assert_eq!(err.hint(&Lsty::CLI), want, "{list:?}");
     assert_eq!(dir.todo(), list, "wrote");
+}
+
+/// `line` with each of its links loose.
+fn loose(mut line: PasteLine) -> PasteLine {
+    if let PasteLine::Own { relink, .. } = &mut line {
+        for link in relink {
+            link.loose = true;
+        }
+    }
+    line
+}
+
+/// The list, the line of done.txt, the lines pasted and where, the list
+/// after, and what the paste says past the count.
+type Loose = (
+    &'static str,
+    Option<&'static str>,
+    Vec<PasteLine>,
+    Place,
+    &'static str,
+    &'static [&'static str],
+);
+
+const fn at_end(
+    list: &'static str,
+    lines: Vec<PasteLine>,
+    after: &'static str,
+    said: &'static [&'static str],
+) -> Loose {
+    (list, None, lines, Place::End, after, said)
+}
+
+/// Pastes of one line with a loose link.
+fn one_loose() -> Vec<Loose> {
+    let a_on_b = || loose(unlinked_by("A id:a dep:b", 2, "B id:b dep:a"));
+    let a_on_c = || unlinked_by("A id:a dep:c", 2, "B id:b dep:a");
+    vec![
+        at_end(
+            "\nB id:b\n",
+            vec![a_on_b()],
+            "\nB id:b\nA id:a dep:b\n",
+            &["2 → 3 → 2 would be a dependency cycle; dep:a not restored"],
+        ),
+        // below it the numbers move on
+        (
+            "\nB id:b\nC id:c dep:b\n",
+            None,
+            vec![loose(a_on_c())],
+            Place::After(anchor("2")),
+            "\nB id:b\nA id:a dep:c\nC id:c dep:b\n",
+            &["2 → 3 → 4 → 2 would be a dependency cycle; dep:a not restored"],
+        ),
+        // through an archived task
+        (
+            "\nB id:b\n",
+            Some("x 2026-09-01 D id:d dep:b\n"),
+            vec![loose(unlinked_by("A id:a dep:d", 2, "B id:b dep:a"))],
+            Place::End,
+            "\nB id:b\nA id:a dep:d\n",
+            &[
+                "2 → 3 → done:1 → 2 would be a dependency cycle; dep:a not restored",
+            ],
+        ),
+        // to a copy
+        at_end(
+            "A id:a\nB id:b\n",
+            vec![a_on_b()],
+            "A id:a\nB id:b\n2026-09-29 A dep:b id:aaaa\n",
+            &["2 → 3 → 2 would be a dependency cycle; dep:a not restored"],
+        ),
+        // to the one of two that is moved
+        at_end(
+            "\nB id:b\n",
+            vec![own("A id:a dep:b"), a_on_b()],
+            "\nB id:b\nA id:a dep:b\n2026-09-29 A dep:b id:aaaa\n",
+            &["2 → 3 → 2 would be a dependency cycle; dep:a not restored"],
+        ),
+        // through the other line pasted
+        at_end(
+            "\n\nD id:d\n",
+            vec![
+                loose(unlinked_by("A id:a dep:b", 3, "D id:d dep:a")),
+                own("B id:b dep:d"),
+            ],
+            "\n\nD id:d\nA id:a dep:b\nB id:b dep:d\n",
+            &["3 → 4 → 5 → 3 would be a dependency cycle; \
+               dep:a not restored"],
+        ),
+    ]
+}
+
+/// A paste of one line with several loose links: the first row is said with
+/// its loop, in whatever order the yank has them.
+fn many_loose() -> Vec<Loose> {
+    vec![at_end(
+        "\n\nX id:x\nY id:y\nZ id:z\n",
+        vec![loose(own_with(
+            "A id:a dep:x dep:y dep:z",
+            vec![
+                relink(5, "Z id:z dep:a", "Z id:z"),
+                relink(3, "X id:x dep:a", "X id:x"),
+                relink(4, "Y id:y dep:a", "Y id:y"),
+            ],
+        ))],
+        "\n\nX id:x\nY id:y\nZ id:z\nA id:a dep:x dep:y dep:z\n",
+        &["3 → 6 → 3 would be a dependency cycle; \
+               4, 5 would be on one too; dep:a not restored"],
+    )]
+}
+
+/// Pastes of lines whose links are on a loop together, or on one each.
+fn several_loose() -> Vec<Loose> {
+    let k = |raw| {
+        loose(own_with(
+            raw,
+            vec![relink(3, "K id:k dep:a dep:b", "K id:k")],
+        ))
+    };
+    vec![
+        // only together on a loop: both, or the one that is loose
+        at_end(
+            "\n\nX id:x\nY id:y\n",
+            vec![
+                loose(unlinked_by("A id:a dep:y", 3, "X id:x dep:a")),
+                loose(unlinked_by("B id:b dep:x", 4, "Y id:y dep:b")),
+            ],
+            "\n\nX id:x\nY id:y\nA id:a dep:y\nB id:b dep:x\n",
+            &["3 → 5 → 4 → 6 → 3 would be a dependency cycle; \
+               dep:a not restored; \
+               4 would be on one too; dep:b not restored"],
+        ),
+        at_end(
+            "\n\nX id:x\nY id:y\n",
+            vec![
+                loose(unlinked_by("A id:a dep:y", 3, "X id:x dep:a")),
+                unlinked_by("B id:b dep:x", 4, "Y id:y dep:b"),
+            ],
+            "\n\nX id:x\nY id:y dep:b\nA id:a dep:y\nB id:b dep:x\n",
+            &[
+                "relinked 4",
+                "3 → 5 → 4 → 6 → 3 would be a dependency cycle; \
+                 dep:a not restored",
+            ],
+        ),
+        // one dependent on two loops, and on one of two lines
+        at_end(
+            "\n\nK id:k\n",
+            vec![k("B id:b dep:k"), k("A id:a dep:k")],
+            "\n\nK id:k\nB id:b dep:k\nA id:a dep:k\n",
+            &[
+                "3 → 4 → 3 would be a dependency cycle; dep:b not restored; \
+               3 would be on one too; dep:a not restored",
+            ],
+        ),
+        at_end(
+            "\n\nK id:k\n",
+            vec![k("B id:b"), k("A id:a dep:k")],
+            "\n\nK id:k dep:b\nB id:b\nA id:a dep:k\n",
+            &[
+                "relinked 3",
+                "3 → 5 → 3 would be a dependency cycle; dep:a not restored",
+            ],
+        ),
+    ]
+}
+
+/// Pastes whose links close no loop, or one with a link the list has again.
+fn loose_past_others() -> Vec<Loose> {
+    let a_on_c = || unlinked_by("A id:a dep:c", 2, "B id:b dep:a");
+    let m_on_b = || loose(unlinked_by("M id:m dep:b", 3, "C id:c dep:m"));
+    vec![
+        // on no loop: one the list has is none of its own
+        at_end(
+            "\nB id:b\n",
+            vec![loose(unlinked_by("A id:a", 2, "B id:b dep:a"))],
+            "\nB id:b dep:a\nA id:a\n",
+            &["relinked 2"],
+        ),
+        at_end(
+            "D id:d dep:b\nB id:b dep:d\n",
+            vec![loose(own_with(
+                "A id:a",
+                vec![relink(2, "B id:b dep:d dep:a", "B id:b dep:d")],
+            ))],
+            "D id:d dep:b\nB id:b dep:d dep:a\nA id:a\n",
+            &["relinked 2"],
+        ),
+        // nothing waits for the second, so no loop is looked for there
+        at_end(
+            "\n\nX id:x\nY id:y\nW dep:x\n",
+            vec![
+                loose(unlinked_by("A id:a", 3, "X id:x dep:a")),
+                loose(unlinked_by("B id:b", 4, "Y id:y dep:b")),
+            ],
+            "\n\nX id:x dep:a\nY id:y dep:b\nW dep:x\nA id:a\nB id:b\n",
+            &["relinked 3, 4"],
+        ),
+        // past a task with no link, with one given to the task after it
+        at_end(
+            "\n\nX id:x\nN\nD id:d\n",
+            vec![
+                loose(unlinked_by("P id:p dep:x", 5, "D id:d dep:p")),
+                unlinked_by("Q id:q dep:d", 4, "N dep:q"),
+            ],
+            "\n\nX id:x\nN dep:q\nD id:d dep:p\nP id:p dep:x\nQ id:q dep:d\n",
+            &["relinked 4, 5"],
+        ),
+        // through a link that the paste does not give: one to a copy of what
+        // is waited for, and one of a task that changed
+        at_end(
+            "A id:a\nB id:b dep:a\nC id:c\n",
+            vec![a_on_c(), m_on_b()],
+            "A id:a\nB id:b dep:a\nC id:c dep:m\n\
+             2026-09-29 A dep:c id:aaaa\nM id:m dep:b\n",
+            &["relinked 3"],
+        ),
+        at_end(
+            "\nB +y id:b\nC id:c\n",
+            vec![a_on_c(), m_on_b()],
+            "\nB +y id:b\nC id:c dep:m\nA id:a dep:c\nM id:m dep:b\n",
+            &["relinked 3", "2 changed since; dep:a not restored"],
+        ),
+        // through one that the list has again
+        at_end(
+            "\nB id:b dep:a\nC id:c\n",
+            vec![a_on_c(), m_on_b()],
+            "\nB id:b dep:a\nC id:c\nA id:a dep:c\nM id:m dep:b\n",
+            &["3 → 5 → 2 → 4 → 3 would be a dependency cycle; \
+               dep:m not restored"],
+        ),
+    ]
+}
+
+/// Links a step refused for a loop cut are left off where they would be on
+/// one, and said; the paste gives the others.
+#[test]
+fn a_loose_link_that_would_be_on_a_loop_is_left_off() {
+    let all = [
+        one_loose(),
+        many_loose(),
+        several_loose(),
+        loose_past_others(),
+    ];
+    for (list, done, lines, place, after, said) in all.into_iter().flatten() {
+        let dir = folder(list, done);
+        let out = paste_at(&dir, &lines, &place).expect(list);
+        assert_eq!(dir.todo(), after, "{list:?}");
+        assert_eq!(messages(&out)[1..], *said, "{list:?}");
+    }
 }
 
 /// A paste that would leave a loop, as a copy or a move, is refused and names

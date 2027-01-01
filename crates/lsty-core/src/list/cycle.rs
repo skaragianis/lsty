@@ -10,8 +10,11 @@ use std::{
 
 use super::snapshot::{Snapshot, Task, TaskId, TaskSet};
 
+mod graph;
 mod on_loop;
 
+use graph::{Along, a_cycle};
+pub(crate) use graph::{Graph, Rounds};
 pub(crate) use on_loop::OnLoop;
 
 /// Which links of a task a walk follows: `Snapshot::waits` or
@@ -36,7 +39,11 @@ pub(super) fn mark(snap: &mut Snapshot) {
 
 /// The tasks that are part of a cycle, by place.
 pub(super) fn members(snap: &Snapshot) -> Box<[Looped]> {
-    let mut search = Tarjan::new(snap, Snapshot::blockers);
+    let graph = Along {
+        snap,
+        links: Snapshot::blockers,
+    };
+    let mut search = Tarjan::new(graph, snap.tasks.len());
     search.cyclic = Some(Vec::new());
     // A task without blockers is a component of its own and on no cycle:
     // it needs no search of its own, and one that reaches it finishes it.
@@ -75,13 +82,12 @@ const LOW: usize = 1;
 const UNSEEN: u32 = 0;
 const DONE: u32 = u32::MAX / 2;
 
-/// Tarjan's search of the strongly connected components along `links`,
-/// from the tasks asked for: each component it pops is complete, with
-/// every task its roots reach. Generic over its links, so that `members`
+/// Tarjan's search of the strongly connected components of a graph,
+/// from the places asked for: each component it pops is complete, with
+/// every place its roots reach. Generic over the graph, so that `members`
 /// calls `Snapshot::blockers` directly for every task of the list.
-struct Tarjan<'a, L> {
-    snap: &'a Snapshot,
-    links: L,
+struct Tarjan<G> {
+    graph: G,
     nodes: Vec<Node>,
     stack: Vec<usize>,
     work: Vec<(usize, usize)>,
@@ -91,12 +97,12 @@ struct Tarjan<'a, L> {
     cyclic: Option<Vec<usize>>,
 }
 
-impl<'a, L: Fn(&'a Snapshot, &'a Task) -> &'a [TaskId]> Tarjan<'a, L> {
-    fn new(snap: &'a Snapshot, links: L) -> Self {
-        Tarjan {
-            snap,
-            links,
-            nodes: vec![[UNSEEN; 2]; snap.tasks.len()],
+impl<G: Graph> Tarjan<G> {
+    /// A search of `graph`, which has `len` places.
+    fn new(graph: G, len: usize) -> Self {
+        Self {
+            graph,
+            nodes: vec![[UNSEEN; 2]; len],
             stack: Vec::new(),
             work: Vec::new(),
             next: 1,
@@ -108,8 +114,17 @@ impl<'a, L: Fn(&'a Snapshot, &'a Task) -> &'a [TaskId]> Tarjan<'a, L> {
     /// Whether both tasks are in one component, `a` having been searched;
     /// a task a search did not reach is in none.
     fn together(&self, a: usize, b: usize) -> bool {
-        let class = |t: usize| self.nodes.get(t)?[NUMBER].checked_sub(DONE);
-        class(a) == class(b)
+        self.class(a) == self.class(b)
+    }
+
+    /// Whether both are in one component, and a search reached it.
+    fn reached(&self, a: usize, b: usize) -> bool {
+        self.class(b).is_some() && self.together(a, b)
+    }
+
+    /// The component of a task that a search reached.
+    fn class(&self, task: usize) -> Option<u32> {
+        self.nodes.get(task)?[NUMBER].checked_sub(DONE)
     }
 
     /// An iterative depth-first search from `root`, unless it was reached
@@ -123,7 +138,7 @@ impl<'a, L: Fn(&'a Snapshot, &'a Task) -> &'a [TaskId]> Tarjan<'a, L> {
         let mut work = std::mem::take(&mut self.work);
         work.push((root, 0));
         while let Some((node, pos)) = work.pop() {
-            let Some(target) = self.link(node, pos) else {
+            let Some(target) = self.graph.link(node, pos) else {
                 self.leave(node, work.last().map(|&(p, _)| p));
                 continue;
             };
@@ -138,11 +153,6 @@ impl<'a, L: Fn(&'a Snapshot, &'a Task) -> &'a [TaskId]> Tarjan<'a, L> {
             }
         }
         self.work = work;
-    }
-
-    fn link(&self, node: usize, pos: usize) -> Option<usize> {
-        let task = self.snap.tasks.get(node)?;
-        (self.links)(self.snap, task).get(pos).map(|b| b.index())
     }
 
     fn enter(&mut self, node: usize) {
@@ -179,7 +189,7 @@ impl<'a, L: Fn(&'a Snapshot, &'a Task) -> &'a [TaskId]> Tarjan<'a, L> {
         let start = start.unwrap_or(self.stack.len());
         let members = &self.stack[start..];
         if let Some(cyclic) = &mut self.cyclic
-            && a_cycle(self.snap, members)
+            && a_cycle(&self.graph, members)
         {
             cyclic.extend_from_slice(members);
         }
@@ -190,16 +200,6 @@ impl<'a, L: Fn(&'a Snapshot, &'a Task) -> &'a [TaskId]> Tarjan<'a, L> {
         }
         self.components += 1;
     }
-}
-
-/// Whether the members of a component are a cycle along blockers: several,
-/// or one that is its own blocker.
-fn a_cycle(snap: &Snapshot, members: &[usize]) -> bool {
-    let &[one] = members else {
-        return true;
-    };
-    let blockers = snap.tasks.get(one).map_or(&[][..], |t| snap.blockers(t));
-    blockers.iter().any(|b| b.index() == one)
 }
 
 impl Snapshot {
@@ -629,7 +629,7 @@ pub(crate) struct Loops<'a> {
     links: Links,
     /// The first task it was asked about, answered by a walk.
     first: OnceCell<TaskId>,
-    search: OnceCell<RefCell<Tarjan<'a, Links>>>,
+    search: OnceCell<RefCell<Tarjan<Along<'a, Links>>>>,
     /// Whether a closed task waits for others.
     closed: OnceCell<bool>,
 }
@@ -767,9 +767,12 @@ impl<'a> Loops<'a> {
         way.get(round).map(<[_]>::to_vec)
     }
 
-    fn classes(&self) -> &RefCell<Tarjan<'a, Links>> {
-        self.search
-            .get_or_init(|| RefCell::new(Tarjan::new(self.snap, self.links)))
+    fn classes(&self) -> &RefCell<Tarjan<Along<'a, Links>>> {
+        self.search.get_or_init(|| {
+            let (snap, links) = (self.snap, self.links);
+            let graph = Along { snap, links };
+            RefCell::new(Tarjan::new(graph, snap.tasks.len()))
+        })
     }
 }
 

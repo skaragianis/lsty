@@ -12,15 +12,16 @@ use std::{
 
 use lsty_core::{
     errs::Nr,
-    ops::{OldCut, Relink},
+    ops::{FileRecord, OldCut, Relink},
     todotxt::wanted_id,
 };
 
 use super::{
-    Given, Unlinked, Yank,
-    kept::{Found, Kept, Older, Turns, cuts},
+    Given, Past, Unlinked, Yank,
+    kept::{Apart, Found, Kept, Mark, Older, Turns, cuts},
     owed::{Cut, own_words},
     texts::FEW,
+    waits_for,
 };
 use crate::{history::StepId, retell::Quick};
 
@@ -63,17 +64,74 @@ impl Links {
         self.older.iter_mut().for_each(|o| o.turns.rewound(step));
     }
 
+    /// Notes that the undo or redo of `step` was refused for a loop.
+    pub(super) fn loosen(&mut self, step: StepId) {
+        let loosen = |turns: &mut Turns| turns.loosen(&[step]);
+        self.kept.iter_mut().for_each(|k| loosen(&mut k.turns));
+        self.older.iter_mut().for_each(|o| loosen(&mut o.turns));
+    }
+
+    /// The paste `paste` takes those it was given. Puts the mark each had in
+    /// `marks`, one buffer for every line of a paste, and gives the last cut.
+    pub(super) fn took(
+        &mut self,
+        paste: StepId,
+        marks: &mut Vec<Option<Mark>>,
+    ) -> Option<StepId> {
+        let older = &mut self.older;
+        let mut last = None;
+        marks.clear();
+        marks.extend(self.kept.iter_mut().map(|kept| {
+            let (cut, mark) = kept.took(older, paste)?;
+            last = last.max(Some(cut));
+            Some(mark)
+        }));
+        last
+    }
+
+    /// The mark of most of `marks`, which [`Self::took`] gave, and those that
+    /// differ from it of the links to `id` that the paste wrote in `file`.
+    pub(super) fn marked(
+        &self,
+        id: &[u8],
+        file: Option<&FileRecord>,
+        marks: &[Option<Mark>],
+    ) -> Option<(Mark, Apart)> {
+        let most = most(marks.iter().flatten().copied())?;
+        let apart = self.kept.iter().zip(marks).filter_map(|(kept, mark)| {
+            let mark = mark.filter(|mark| *mark != most)?;
+            Some((kept.nr()?, &kept.link.before, mark))
+        });
+        let mut apart: Vec<_> = apart.collect();
+        apart.sort_unstable_by_key(|(nr, ..)| *nr);
+        // A record lists the lines read in order, and those put in last.
+        let mut changes = file.map_or(&[][..], |f| &f.changes);
+        let pre = file.map_or(&[][..], FileRecord::pre);
+        let apart = apart.into_iter().filter_map(|(nr, before, mark)| {
+            let above = changes.iter().take_while(|c| c.nr_after < Some(nr));
+            changes = changes.get(above.count()..)?;
+            let change = changes.first().filter(|c| c.nr_after == Some(nr))?;
+            // most often it has its old text again, which needs no reading
+            let gave = **before == change.after[..]
+                || waits_for(&change.after, |dep| dep == id);
+            let nr = change.nr_before.filter(|_| gave)?;
+            Some((nr, Arc::clone(pre.get(nr.index())?), mark))
+        });
+        Some((most, apart.collect()))
+    }
+
     /// Keeps `new`, the dependents the cut or undone paste `step` unlinked,
-    /// which none of these is.
+    /// which none of these is, each with what became of it, `turns`.
     fn put<'a>(
         &mut self,
         new: impl Iterator<Item = &'a Relink>,
-        (step, turns): (StepId, Turns),
+        step: StepId,
+        turns: impl Fn(&Relink) -> Turns,
     ) {
         self.kept.extend(new.map(|link| Kept {
             task: Found::by(step, link),
             link: link.clone(),
-            turns: turns.of(link),
+            turns: turns(link),
             out: None,
             was: None,
         }));
@@ -84,7 +142,7 @@ impl Links {
     fn take_off<'a>(
         &mut self,
         new: impl Iterator<Item = &'a Relink>,
-        turns: Turns,
+        turns: impl Fn(&Relink) -> Turns,
     ) -> Vec<&'a Relink> {
         let here = self.kept.iter().zip(0_usize..);
         let here = here.map(|(k, at)| (k.link.nr, k.link.lost, at));
@@ -102,25 +160,13 @@ impl Links {
             match at.and_then(|at| self.kept.get_mut(at)) {
                 Some(kept) => {
                     kept.link.lost = false;
-                    kept.put_in(Older::new(link, turns), &mut self.older);
+                    let new = Older::new(link, turns(link));
+                    kept.put_in(new, &mut self.older);
                 }
                 None => free.push(link),
             }
         }
         free
-    }
-
-    /// Lets go of what the step `step` cut or took.
-    pub(super) fn forget(&mut self, step: StepId) {
-        let older = &mut self.older;
-        self.kept.retain_mut(|kept| {
-            let undid = kept.turns.cut_or_took(step) && kept.turns.uncut();
-            let left = kept.only(older, |turns| !turns.cut_or_took(step));
-            // what gave the link back before, the cut undid
-            kept.turns.back.take_if(|back| undid && back.on);
-            kept.link.lost |= kept.task.cut == step;
-            left
-        });
     }
 
     /// Adds the dependents `new` of other cuts, of which only those `of` tells
@@ -329,19 +375,21 @@ pub(super) fn find_again(
         let Some(mut first) = all.next() else {
             continue;
         };
-        let by = (cutting.step, cutting.turns(id));
+        let (step, turns) = (cutting.step, cutting.turns(id));
         match (all.next(), &mut first.0.kept[..], &new[..]) {
             // Most ids have one of each, with nothing to choose between.
             (None, [one], [link]) => {
                 if one.is_of(link) {
-                    let had = one.again(link, by, &mut first.0.older);
-                    let (of, by) = (first.0.line, by.1.owner());
+                    let turns = turns(link);
+                    let older = &mut first.0.older;
+                    let had = one.again(link, (step, turns), older);
+                    let (of, by) = (first.0.line, turns.owner());
                     note(first.1.as_deref_mut(), Retaken { of, had, by });
                 }
             }
             (next, _, new) => {
                 let all = iter::once(first).chain(next).chain(all);
-                name_again(all, new, by, read);
+                name_again(all, new, (step, turns), read);
             }
         }
     }
@@ -378,11 +426,12 @@ type Of<'k> = (&'k mut Links, Option<&'k mut Vec<Retaken>>);
 type Held<'k> = (&'k mut Kept, usize);
 
 /// Does what [`find_again`] says for the dependents of one id that `all`
-/// keep, where the cut `by` took the links `new`.
+/// keep, where the cut `step` took the links `new`, each with what became of
+/// it, `turns`.
 fn name_again<'k>(
     all: impl Iterator<Item = Of<'k>>,
     new: &[Relink],
-    by: (StepId, Turns),
+    (step, turns): (StepId, impl Fn(&Relink) -> Turns),
     read: &mut Vec<Hashed>,
 ) {
     debug_assert!(new.is_sorted_by_key(|l| l.nr), "in the order of the list");
@@ -406,8 +455,9 @@ fn name_again<'k>(
         let Some((older, of, again)) = older.get_mut(at) else {
             continue;
         };
-        let had = kept.again(link, by, older);
-        let (of, by) = (*of, by.1.owner());
+        let turns = turns(link);
+        let had = kept.again(link, (step, turns), older);
+        let (of, by) = (*of, turns.owner());
         note(again.as_deref_mut(), Retaken { of, had, by });
     }
 }
@@ -622,6 +672,7 @@ pub(super) struct Cutting<'a> {
     off: &'a Unlinked<'a>,
     /// What the pastes gave, when the step is the undo of one, by the id.
     given: HashMap<&'a [u8], &'a Given>,
+    looped: &'a [StepId],
     /// How many of the ids no line has yet.
     pub(super) left: usize,
 }
@@ -630,22 +681,61 @@ impl<'a> Cutting<'a> {
     pub(super) fn new(
         step: StepId,
         off: &'a Unlinked<'a>,
-        given: &'a [Given],
+        past: &'a Past,
     ) -> Self {
-        let ours = given.iter().filter(|g| g.paste == step);
+        let ours = past.given.iter().filter(|g| g.paste == step);
         Self {
             step,
             off,
             given: ours.map(|g| (&g.id[..], g)).collect(),
+            looped: &past.looped,
             left: off.len(),
         }
     }
 
-    /// What became of the link to `id` that the step took off.
-    fn turns(&self, id: &[u8]) -> Turns {
-        let from = self.given.get(id);
-        let cut = || Turns::cut(self.step);
-        from.map_or_else(cut, |from| Turns::unpasted(from))
+    /// What became of each link to `id` that the step took off.
+    fn turns(&self, id: &[u8]) -> impl Fn(&Relink) -> Turns + use<'a> {
+        let (from, looped) = (self.given.get(id).copied(), self.looped);
+        let new = Turns::cut(self.step);
+        let new = from.map_or(new, Turns::unpasted);
+        let apart = from.map_or(&[][..], |from| &from.marks.apart);
+        let marked = move |mark| {
+            let mut turns = Turns { mark, ..new };
+            turns.loosen(looped);
+            turns
+        };
+        let most = marked(new.mark);
+        let off = self.off.get(id).map_or(&[][..], |off| off);
+        let mut here = off.iter();
+        let as_read = apart.iter().all(|(nr, text, _)| {
+            here.any(|link| link.nr == Some(*nr) && link.after == *text)
+        });
+        // If not, an outside edit came between, and nothing tells lines with
+        // one text apart: each is loose only if all of them are.
+        let mut by_text =
+            HashMap::<_, _, BuildHasherDefault<Quick>>::default();
+        for (_, text, mark) in apart.iter().filter(|_| !as_read) {
+            let all = by_text.entry(&**text).or_insert((0_usize, Mark::Loose));
+            *all = (all.0 + 1, all.1.min(marked(*mark).mark));
+        }
+        for link in off.iter().filter(|_| !as_read) {
+            let Some((left, all)) = by_text.get_mut(&*link.after) else {
+                continue;
+            };
+            match left.checked_sub(1) {
+                Some(less) => *left = less,
+                None => *all = most.mark.min(*all),
+            }
+        }
+        move |link| {
+            let own = if as_read {
+                let at = apart.binary_search_by_key(&link.nr, |a| Some(a.0));
+                at.ok().and_then(|at| apart.get(at)).map(|(.., own)| own)
+            } else {
+                by_text.get(&*link.after).map(|(_, all)| all)
+            };
+            own.map_or(most, |own| marked(*own)).of(link)
+        }
     }
 
     /// Keeps with `links`, those of a yank, the dependents cut from the ids
@@ -724,13 +814,30 @@ impl<'a> Cutting<'a> {
         if let Some(from) = self.given.get(id) {
             links.names.extend_from_slice(&from.was);
         }
-        let by = (self.step, self.turns(id));
+        let (step, turns) = (self.step, self.turns(id));
         if links.kept.is_empty() {
             links.kept.reserve_exact(all);
-            links.put(new, by);
+            links.put(new, step, turns);
         } else {
-            let new = links.take_off(new, by.1);
-            links.put(new.into_iter(), by);
+            let new = links.take_off(new, &turns);
+            links.put(new.into_iter(), step, turns);
         }
     }
+}
+
+/// The mark of more than half of `marks`, if one is, else any of them.
+fn most(marks: impl Iterator<Item = Mark>) -> Option<Mark> {
+    let (mut most, mut more) = (None, 0_usize);
+    for mark in marks {
+        if more == 0 {
+            most = Some(mark);
+        }
+        // each other one takes one of them away
+        more = if most == Some(mark) {
+            more + 1
+        } else {
+            more - 1
+        };
+    }
+    most
 }

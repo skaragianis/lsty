@@ -190,8 +190,8 @@ fn said(clause: &Clause) -> W<'_> {
         Clause::Unblocked(names) => w.t("unblocked ").list(names),
         Clause::Followed(names, now) => followed(w, names, now),
         Clause::Cycle(path, there) => {
-            let be = if *there { "is" } else { "would be" };
-            w.arrows(path).t(format!(" {be} a dependency cycle"))
+            let is = " is a dependency cycle";
+            w.arrows(path).t(if *there { is } else { WOULD_LOOP })
         }
         Clause::Blocked(name, blockers, cycle) => {
             w.t("task ").n(name).blocked(blockers, *cycle)
@@ -572,9 +572,13 @@ fn dependents(
     out.push_str(if n == 1 { one } else { more });
 }
 
-/// For each id, how many of its dependents are gone, which changed since,
-/// and that their `dep:` is not restored. It is one text up to a task it
-/// names, as one paste may say this of thousands of ids.
+/// What follows a loop that a write would close.
+const WOULD_LOOP: &str = " would be a dependency cycle";
+
+/// For each id, how many of its dependents are gone, which changed since, the
+/// loop one would be on, which others would be on one too, and that their
+/// `dep:` is not restored. It is one text up to a task it names, as one paste
+/// may say this of thousands of ids.
 fn unrestored<'a>(mut w: W<'a>, all: &'a [Losses]) -> W<'a> {
     let mut text = String::new();
     for l in all {
@@ -592,7 +596,16 @@ fn unrestored<'a>(mut w: W<'a>, all: &'a [Losses]) -> W<'a> {
             w = w.t(mem::take(&mut text)).list(&l.changed);
             text.push_str(" changed since; ");
         }
-        if l.lost > 0 || !l.changed.is_empty() {
+        if !l.path.is_empty() {
+            w = w.t(mem::take(&mut text)).arrows(&l.path);
+            text.push_str(WOULD_LOOP);
+            text.push_str("; ");
+        }
+        if !l.looped.is_empty() {
+            w = w.t(mem::take(&mut text)).list(&l.looped);
+            text.push_str(" would be on one too; ");
+        }
+        if leaves_off(l) {
             text.push_str("dep:");
             text.push_str(&l.id);
             text.push_str(" not restored; ");
@@ -602,6 +615,12 @@ fn unrestored<'a>(mut w: W<'a>, all: &'a [Losses]) -> W<'a> {
     text.pop();
     text.pop();
     w.t(text)
+}
+
+/// Whether a dependent that is there is not given its link.
+fn leaves_off(l: &Losses) -> bool {
+    let named = [&l.changed, &l.path, &l.looped];
+    l.lost > 0 || named.iter().any(|names| !names.is_empty())
 }
 
 /// What a count of the tasks passed over says of them.
@@ -1712,11 +1731,17 @@ mod tests {
             gone,
             lost,
             changed: changed.iter().map(|r| n(r)).collect(),
+            ..Losses::default()
         }
     }
 
     /// Rows of [`each_clause_says_its_words`], part 8: a write that stopped.
     fn rows_8() -> Vec<(Msg, &'static str)> {
+        let mut looped = ["k", "m"].map(|id| losses((id, 0, 0), &[]));
+        looped[0].changed = vec![n("5")];
+        looped[0].path = ["2", "3", "2"].map(n).to_vec();
+        looped[0].looped = ["4", "6"].map(n).to_vec();
+        looped[1].looped = vec![n("2")];
         vec![
             (
                 Clause::Unrestored(vec![losses(("k", 1, 0), &[])]).into(),
@@ -1732,6 +1757,12 @@ mod tests {
                 "2 dependents of k are gone; 2 dependents of k changed \
                  since; 2, 3 changed since; dep:k not restored; 4 changed \
                  since; dep:m not restored; a dependent of p is gone",
+            ),
+            (
+                Clause::Unrestored(looped.to_vec()).into(),
+                "5 changed since; 2 → 3 → 2 would be a dependency cycle; \
+                 4, 6 would be on one too; dep:k not restored; 2 would be on \
+                 one too; dep:m not restored",
             ),
             (
                 Clause::Pending(vec!["todo.txt".into()], Settle::Failed)

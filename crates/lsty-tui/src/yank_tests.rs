@@ -1216,7 +1216,8 @@ const COUNTED_EDITS: &[Counted] = &[
             ),
         )],
     ),
-    // but not those that would close the loop it was refused for
+    // but not those that would close the loop it was refused for, each said
+    // with its loop
     (
         "A id:a dep:b\nB id:b\nH id:h dep:a\nD\n",
         "",
@@ -1226,7 +1227,8 @@ const COUNTED_EDITS: &[Counted] = &[
             (
                 &[("\nB id:b dep:h\nH id:h\nD\n", None)],
                 "\nB id:b dep:h\nH id:h\nD\nA id:a dep:b\n",
-                "moved 1 task",
+                "moved 1 task; 2 → 4 → 1 → 2 would be a dependency cycle; \
+                 dep:a not restored",
             ),
         )],
     ),
@@ -1651,7 +1653,7 @@ fn paste_after(runs: impl Iterator<Item = Run>) {
         type_after(&mut model, &board, &after);
         assert_eq!(todo_of(dir.path()), want, "{name}");
         assert_eq!(model.message.text(), Some(said.as_str()), "{name}");
-        let noted = &model.hist.given;
+        let noted = &model.hist.past.given;
         let relinked = said.contains("relinked");
         assert!(!relinked || awaited(noted, want), "{name}: {noted:?}");
     }
@@ -1957,7 +1959,7 @@ fn the_kept_links_are_used_by_one_paste() {
         assert_eq!(todo_of(dir.path()), file, "{typed}");
         assert_eq!(model.message.text(), Some(said), "{typed}");
         let steps = model.hist.undo.len() + model.hist.redo.len();
-        assert!(model.hist.given.len() <= steps, "{typed}");
+        assert!(model.hist.past.given.len() <= steps, "{typed}");
     }
 }
 

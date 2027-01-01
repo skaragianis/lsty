@@ -12,7 +12,7 @@ use super::{
     id::with_drawn_id,
     ids::Taken,
     newline::invalid_text,
-    relink::{Moved, OldCut, Relink, relink},
+    relink::{Moved, OldCut, Relink, has_loose, relink},
     result::Outcome,
     run::{Rules, run_with},
     spawn::spawn,
@@ -137,11 +137,11 @@ impl<'a> Holdings<'a> {
 /// The `dep:` ids of `line` that the list's line with its id lacks, all of
 /// them when the list has none. A copy of a line with no id is held as it
 /// is, so it adds none.
-fn added_deps(
+fn added_deps<'l>(
     snap: &Snapshot,
-    line: &Line,
+    line: &'l Line,
     copy: bool,
-) -> impl Iterator<Item = Vec<u8>> {
+) -> impl Iterator<Item = &'l [u8]> {
     let id = line.tags().id;
     let have = id
         .and_then(|id| snap.first_with(id))
@@ -151,7 +151,6 @@ fn added_deps(
         .deps
         .into_iter()
         .filter(move |dep| !skip && !have.contains(dep))
-        .map(<[u8]>::to_vec)
 }
 
 /// What staging the lines learns on the way.
@@ -162,8 +161,9 @@ struct Pasting<'a> {
     lines: &'a [PasteLine],
     /// The ids no new task may get, once one is drawn.
     taken: Option<Taken>,
-    /// The `dep:` ids the own lines bring, to be found in the list.
-    deps: Vec<Vec<u8>>,
+    /// The `dep:` ids the own lines bring, to be found in the list, each with
+    /// a line break after it.
+    deps: Vec<u8>,
     /// The own lines that went in, as moves or as copies.
     moved: Vec<Moved<'a>>,
     /// The number of lines a foreign text was joined from, when several.
@@ -210,16 +210,14 @@ fn stage(
         tx.push_primary(at);
         typed.extend(foreign.map(|(line, warning)| (at, line, warning)));
     }
-    for dep in &p.deps {
-        tx.check_dep_target(dep)?;
-    }
+    let named = p.check_deps(tx)?;
     tx.say(p.summary(lines.len()));
     for (at, line, warning) in typed {
         let name = tx.row_name(at);
         tx.say_not_valid(&name, warning);
         tx.say_repeats(&name, &Line::parse([]), &line);
     }
-    relink(tx, p.moved, env.clock.today_stamp());
+    relink(tx, p.moved, named, env.clock.today_stamp());
     Ok(())
 }
 
@@ -232,6 +230,23 @@ fn own_ids(lines: &[PasteLine]) -> impl Iterator<Item = Vec<u8>> {
 }
 
 impl<'a> Pasting<'a> {
+    /// Refuses a `dep:` of the own lines that finds no one task. The tasks
+    /// they wait for, by index, where a link may be left off.
+    fn check_deps(&self, tx: &Tx) -> Result<Option<Vec<usize>>> {
+        let mut named = has_loose(&self.moved).then(Vec::new);
+        for dep in self.deps.split_inclusive(|b| *b == b'\n') {
+            let dep = dep.strip_suffix(b"\n").unwrap_or(dep);
+            let met = tx.check_dep_target(dep)?;
+            let Some(named) = &mut named else {
+                continue;
+            };
+            let first =
+                || Some(tx.snapshot().first_with(dep)?.task_id().index());
+            named.extend(met.or_else(first));
+        }
+        Ok(named)
+    }
+
     /// An own line, with the todo lines it was yanked from (`had`), goes
     /// in as a copy when the list holds it, and as a move when it does not.
     fn own(
@@ -242,7 +257,10 @@ impl<'a> Pasting<'a> {
     ) -> Result<Line> {
         let parsed = Line::parse_shared(raw);
         let copy = self.held.has(tx.snapshot(), &parsed, had);
-        self.deps.extend(added_deps(tx.snapshot(), &parsed, copy));
+        for dep in added_deps(tx.snapshot(), &parsed, copy) {
+            self.deps.extend_from_slice(dep);
+            self.deps.push(b'\n');
+        }
         if copy {
             // A copy is lsty's own line: a text that is one stamp-like word
             // gets today's creation date in front and its id.

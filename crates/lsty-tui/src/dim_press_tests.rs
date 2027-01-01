@@ -527,7 +527,7 @@ fn in_a_panel_no_key_that_works_is_dim() {
 
 /// Each kind of clause the seeds make, and the classes of the keys that say
 /// it (`write`, `refused`, `undo`, `redo`): what the seeds hold.
-const SEEDED: [(ClauseKind, &str); 48] = [
+const SEEDED: [(ClauseKind, &str); 49] = [
     // no add writes a line without an id, whose undo and redo say
     // `added`: a text of stamps alone is refused
     ((K::Added, None), "write"),
@@ -556,6 +556,8 @@ const SEEDED: [(ClauseKind, &str); 48] = [
     ((K::Is, Some(Sub::Is(Is::Done))), "refused"),
     ((K::Is, Some(Sub::Is(Is::Archived))), "refused"),
     ((K::Left, None), "write"),
+    // a paste after an undo another writer's link refused for a loop
+    ((K::LeftOff, None), "write"),
     ((K::Moved, None), "write undo redo"),
     ((K::Names, None), "write undo redo"),
     ((K::NextAdded, None), "write"),
@@ -605,7 +607,7 @@ const UNSAID: [(Pair, &str); 1] = [(
 
 /// The seeds that, together, make each kind of `SEEDED` and judge each pair
 /// of `UNSAID`: the rest are replayed in the shards, each once. Sorted.
-const WITNESSES: [&str; 52] = [
+const WITNESSES: [&str; 53] = [
     "a-delete-of-the-prerequisite-of-a-line-of-only-tags-is-refused-as-would-be-empty",
     "a-dep-on-a-task-whose-id-lsty-may-not-write-names-its-line-to-renew",
     "a-dep-on-its-own-id-typed-over-the-only-line-is-refused",
@@ -614,6 +616,7 @@ const WITNESSES: [&str; 52] = [
     "a-loop-through-a-done-task-is-refused-by-a-dep-and-a-cut",
     "a-paste-after-a-paste-and-more-were-undone-says-a-dependent-changed",
     "a-paste-after-a-refused-redo-reads-the-dependent-as-the-undo-left-it",
+    "a-paste-after-an-undo-refused-for-a-loop-says-the-loop-of-the-link-it-left-off",
     "a-paste-counts-no-dependent-it-put-back-as-lost",
     "a-paste-counts-the-dependents-changed-behind-the-list",
     "a-paste-counts-the-dependents-taken-out-behind-the-list",

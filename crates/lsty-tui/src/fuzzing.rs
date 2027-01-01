@@ -601,7 +601,7 @@ impl Side {
         let stacks = [hist.undo.len(), hist.redo.len()];
         self.steps
             .held(press, (stacks, files), || heads(press, now));
-        clip::unrestored_held(&self.clip, press, files);
+        clip::unrestored_held(&self.clip, press, (files, now));
         let step = self.steps.dropped(press.way(), stacks);
         clip::owed_held(&self.clip, press, step, (&self.board, files[1]));
         archived_as(now, press);

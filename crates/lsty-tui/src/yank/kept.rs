@@ -43,6 +43,34 @@ pub(super) struct Turns {
     pub(super) paste: Option<Turn>,
     /// The other step after the cut that gave the link back.
     pub(super) back: Option<Turn>,
+    pub(super) mark: Mark,
+}
+
+/// Whether a link is loose, which goes with it through each paste and the
+/// undo of that, until a new cut takes it. That is the greatest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Mark {
+    /// It is not: the cut that took it where it stood in the file to stay.
+    Cut(StepId),
+    /// That or a paste that took it was refused its undo or redo for a loop:
+    /// a paste leaves it off where it would be on one.
+    Loose,
+}
+
+/// The number and the text of lines, each with the mark of its link.
+pub(super) type Apart = Box<[(Nr, Arc<[u8]>, Mark)]>;
+
+/// The marks of the links that a paste gave a line it put in.
+#[derive(Clone, Debug)]
+pub(super) struct Marks {
+    /// The cut that left them off; of several, the last, which an undo
+    /// turns first.
+    pub(super) cut: StepId,
+    /// The mark of most of them, if more than half have one.
+    pub(super) most: Mark,
+    /// The mark of each that differs from that, in the order of the lines. By
+    /// the line as the paste read it, which its undo leaves there again.
+    pub(super) apart: Apart,
 }
 
 /// A step and whether what it did stands: each undo or redo of it turns
@@ -61,6 +89,7 @@ impl Turns {
             nr: None,
             paste: None,
             back: None,
+            mark: Mark::Cut(step),
         }
     }
 
@@ -73,19 +102,15 @@ impl Turns {
     }
 
     /// The link that the undo of a paste took off, which that `from` gave:
-    /// the cut that paste took it from has it off.
+    /// the cut that paste took it from has it off. Its mark is that of most.
     pub(super) const fn unpasted(from: &Given) -> Self {
         Self {
-            cut: Turn {
-                step: from.cut,
-                on: true,
-            },
-            nr: None,
             paste: Some(Turn {
                 step: from.paste,
                 on: false,
             }),
-            back: None,
+            mark: from.marks.most,
+            ..Self::cut(from.marks.cut)
         }
     }
 
@@ -118,7 +143,21 @@ impl Turns {
 
     /// Whether the step `step` cut it or took it.
     pub(super) fn cut_or_took(&self, step: StepId) -> bool {
-        self.cut.step == step || self.paste.is_some_and(|p| p.step == step)
+        self.cut.step == step || self.took_by(step)
+    }
+
+    /// Makes it loose if a step of `looped`, each refused its undo or redo
+    /// for a loop, cut or took it.
+    pub(super) fn loosen(&mut self, looped: &[StepId]) {
+        let ours = |step| self.mark == Mark::Cut(step) || self.took_by(step);
+        if looped.iter().any(|step| ours(*step)) {
+            self.mark = Mark::Loose;
+        }
+    }
+
+    /// Whether the paste `paste` took it.
+    fn took_by(&self, paste: StepId) -> bool {
+        self.paste.is_some_and(|p| p.step == paste)
     }
 
     /// Turns what the step `step` did, at an undo or a redo of it.
@@ -404,12 +443,12 @@ impl Kept {
     }
 
     /// Has the paste `paste` take it from each cut it may be pasted for.
-    /// Gives the last of these.
+    /// Gives the last of these and its mark.
     pub(super) fn took(
         &mut self,
         older: &mut [Older],
         paste: StepId,
-    ) -> Option<StepId> {
+    ) -> Option<(StepId, Mark)> {
         let mut last = None;
         let taken = Some(Turn {
             step: paste,
@@ -418,7 +457,7 @@ impl Kept {
         let those = |turns: &Turns| turns.usable() || turns.by(paste);
         self.each(older, those, |turns| {
             turns.paste = taken;
-            last = last.max(Some(turns.cut.step));
+            last.get_or_insert((turns.cut.step, turns.mark));
         });
         last
     }
@@ -463,12 +502,14 @@ impl Kept {
         link.nr = self.nr();
         let next = link.older.take();
         if self.turns.usable() {
+            link.loose = self.turns.mark == Mark::Loose;
             return Some((link, next));
         }
         let told = cuts(older, next)
             .find(|o| o.turns.usable() && (!link.lost || o.turns.given()))?;
         link.before = Arc::clone(&told.link.before);
         link.after = Arc::clone(&told.link.after);
+        link.loose = told.turns.mark == Mark::Loose;
         Some((link, told.link.older))
     }
 

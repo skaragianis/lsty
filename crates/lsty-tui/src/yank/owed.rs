@@ -814,7 +814,7 @@ impl Yank {
         let off = unlinked_by_id(file, |_| true);
         // as a yank of the lines it took out has them
         let mut cut = Self::default();
-        cut.cut_from(&file.changes, Cutting::new(step, &off, &hist.given));
+        cut.cut_from(&file.changes, Cutting::new(step, &off, &hist.past));
         if !cut.links.is_empty() {
             cut.read(&Landing::since(rec, list));
         }

@@ -40,7 +40,7 @@ pub(crate) mod owed;
 pub(crate) mod texts;
 
 use follow::id_words;
-use kept::{Kept, Turn, Turns};
+use kept::{Kept, Marks, Turn, Turns};
 use links::{Cutting, Hashed, Links, Retaken, find_again};
 use owed::{Cut, Early, Owed, own_words};
 use texts::{FEW, Texts};
@@ -64,11 +64,18 @@ pub(crate) struct Given {
     pub(crate) paste: StepId,
     /// The id the line went in with, a copy's its own.
     pub(crate) id: Arc<[u8]>,
-    /// The cut that left them off; of several, the last, which an undo
-    /// turns first.
-    cut: StepId,
+    marks: Marks,
     /// The other ids the links named before the line went in with `id`.
     was: Vec<Arc<[u8]>>,
+}
+
+/// What the steps of the history tell of a link that is cut anew.
+#[derive(Debug, Default)]
+pub(crate) struct Past {
+    /// What the pastes that stand gave the lines they put in.
+    pub(crate) given: Vec<Given>,
+    /// The steps whose undo or redo was refused for a loop.
+    pub(crate) looped: Vec<StepId>,
 }
 
 /// A write of the list, as the dependents ask it where their lines went.
@@ -363,18 +370,16 @@ impl Yank {
         self.lines.is_empty()
     }
 
-    /// Lets go of what the step `step` cut or took: it closed the loop its
-    /// undo or redo was refused for. A task that `step` cut last is told by an
-    /// older cut, but no link is written on it.
-    pub(crate) fn forget(&mut self, step: StepId) {
-        debug_assert!(self.settled(), "a yank follows only once settled");
-        self.all().for_each(|(_, links)| links.forget(step));
-    }
-
     /// The dependents of each id. Those of the steps owed are none of
     /// them: no write, reading or turn meets a step still owed.
     fn all(&mut self) -> impl Iterator<Item = (&Arc<[u8]>, &mut Links)> {
         self.links.iter_mut()
+    }
+
+    /// Notes that the undo or redo of `step` was refused for a loop: a paste
+    /// leaves off those of the links it cut or took that would be on one.
+    fn loosen(&mut self, step: StepId) {
+        self.all().for_each(|(_, links)| links.loosen(step));
     }
 
     /// The lines as lines to paste, with the dependents nothing took.
@@ -416,9 +421,9 @@ impl Yank {
     /// Keeps the dependents `off` that the step `step` cut from the ids it
     /// took out, each id's with the first line of the yank that has it,
     /// whatever became of its words since.
-    fn cut(&mut self, step: StepId, off: &Unlinked<'_>, given: &[Given]) {
+    fn cut(&mut self, step: StepId, off: &Unlinked<'_>, past: &Past) {
         debug_assert!(self.settled(), "a yank follows only once settled");
-        let mut cutting = Cutting::new(step, off, given);
+        let mut cutting = Cutting::new(step, off, past);
         cutting.again(&mut self.links, self.lines.is_empty());
         for (line, yanked) in self.lines.iter().enumerate() {
             // A long yank has many lines past the last one cut.
@@ -482,23 +487,24 @@ impl Yank {
         }
     }
 
-    /// The paste `paste` of the yank, which wrote `changes`, takes the
+    /// The paste `paste` of the yank, which made `record`, takes the
     /// dependents it was given, whether it wrote them or not. Gives what
     /// it gave each line.
-    fn took(&mut self, changes: &[Change], paste: StepId) -> Vec<Given> {
+    fn took(&mut self, record: &UndoRecord, paste: StepId) -> Vec<Given> {
         debug_assert!(self.settled(), "a yank follows only once settled");
         self.lines.iter_mut().for_each(|line| line.lost = false);
-        let went = went(&self.lines, &self.links, changes);
-        let mut all = Vec::new();
+        let file = todo_of(record);
+        let went = went(&self.lines, &self.links, todo_changes(record));
+        let (mut all, mut marks) = (Vec::new(), Vec::new());
         for (own, links) in &mut self.links {
-            let kept = links.kept.iter_mut();
-            let took = kept.filter_map(|k| k.took(&mut links.older, paste));
-            let Some(cut) = took.max() else {
+            let cut = links.took(paste, &mut marks);
+            let Some((&id, cut)) = went.get(&**own).zip(cut) else {
                 continue;
             };
-            let Some(&id) = went.get(&**own) else {
+            let Some((most, apart)) = links.marked(id, file, &marks) else {
                 continue;
             };
+            let marks = Marks { cut, most, apart };
             let mut was = links.names.clone();
             let id = if *id == **own {
                 Arc::clone(own)
@@ -511,7 +517,7 @@ impl Yank {
             all.push(Given {
                 paste,
                 id,
-                cut,
+                marks,
                 was,
             });
         }
@@ -592,15 +598,15 @@ fn may_wait(raw: &[u8]) -> bool {
 /// from an id of them it took out, next to those it holds of other steps.
 /// First a new step or a redo gives those it cut again their new name; an
 /// undo cuts none again. What the undo of a paste unlinks is off by the cut
-/// that the paste took it from, as `given` says.
+/// that the paste took it from, as `past` says.
 fn keep<'y>(
     yanks: impl Iterator<Item = &'y mut Yank>,
     write: &Write<'_>,
-    given: &[Given],
+    past: &Past,
 ) {
     if write.cuts() {
         let mut yanks: Vec<_> = yanks.collect();
-        keep_in(&mut yanks, write, given, &mut Vec::new());
+        keep_in(&mut yanks, write, past, &mut Vec::new());
     }
 }
 
@@ -609,7 +615,7 @@ fn keep<'y>(
 fn keep_in(
     yanks: &mut [&mut Yank],
     write: &Write<'_>,
-    given: &[Given],
+    past: &Past,
     read: &mut Vec<Hashed>,
 ) {
     if !write.cuts() {
@@ -618,11 +624,11 @@ fn keep_in(
     let step = write.step.id();
     let undo = matches!(write.step, Stepped::Rewound(_, Way::Undo));
     if !undo {
-        let cutting = Cutting::new(step, write.off(), given);
+        let cutting = Cutting::new(step, write.off(), past);
         find_again(yanks, &cutting, read);
     }
     for yank in yanks.iter_mut().filter(|y| !(undo && y.followed())) {
-        yank.cut(step, write.off(), given);
+        yank.cut(step, write.off(), past);
     }
 }
 
@@ -674,6 +680,7 @@ fn unlinked_by_id(
             let link = Relink {
                 nr: Some(nr),
                 lost: false,
+                loose: false,
                 before: Arc::clone(before),
                 after: Arc::clone(after),
                 older: None,
@@ -782,13 +789,19 @@ impl Model {
     /// what its step did to those kept.
     pub(crate) fn keep_links(&mut self, wrote: &Wrote<'_>) {
         let by = Write::new(wrote.record, wrote.step);
-        let given = mem::take(&mut self.hist.given);
+        let past = mem::take(&mut self.hist.past);
         self.yanks().for_each(|yank| yank.follow(&by));
-        keep(self.yanks(), &by, &given);
-        self.hist.given = given;
+        keep(self.yanks(), &by, &past);
+        self.hist.past = past;
         if wrote.stands.as_ref().is_some_and(Stands::holds_more) {
             self.yanks().for_each(Yank::unsure);
         }
+    }
+
+    /// Notes that the undo or redo of `step` was refused for a loop.
+    pub(crate) fn loosen(&mut self, step: StepId) {
+        self.hist.past.looped.push(step);
+        self.yanks().for_each(|yank| yank.loosen(step));
     }
 
     /// The last yank, and what the steps cut that is followed as one.
@@ -831,7 +844,7 @@ impl Model {
                 yank.follow(&write);
             }
             let yanks = self.clip.iter_mut().chain(&mut followed);
-            keep(yanks, &write, &hist.given);
+            keep(yanks, &write, &hist.past);
         }
         let whole = record.is_some();
         for (kept, yank) in self.hist.kept().zip(followed) {
@@ -900,7 +913,7 @@ impl Model {
             if let (true, Some(yank), Some((record, step))) =
                 (source.used, &mut m.clip, wrote)
             {
-                let given = yank.took(todo_changes(record), step);
+                let given = yank.took(record, step);
                 m.hist.gave(given);
             }
         });

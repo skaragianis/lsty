@@ -67,13 +67,7 @@ pub(super) fn unlinks_are_read(files: &impl Fn(&[u8]) -> Files) {
     let same = (false, ([1, 0], None), &*rows_kept((&gone[0], &gone[0])));
     let yanked = clip_after(cut.clone(), same, (&gone, &gone), (b"H", 1));
     taken_by_step(&cut, &back, files);
-    // so does an undo of the cut refused for a loop, not one that was not
-    let undo = Some(crate::history::Way::Undo);
-    let [mut looped, mut stands] = [cut.clone(), cut.clone()];
-    looped.looped([0, 0], undo);
-    stands.looped([1, 0], undo);
-    assert_eq!(held(&stands), [b"H"]);
-    for cut in [back, pasted, yanked, looped] {
+    for cut in [back, pasted, yanked] {
         assert_eq!(held(&cut), none);
     }
     dependents_are_rows(files);
@@ -823,7 +817,8 @@ pub(super) fn pastes_link_to_tasks(
         (b"H dep:b\nK dep:z\nB id:b", vec![b"z".to_vec()]),
     ] {
         let files = [done(b"H\nK"), done(wrote)];
-        let short = unrelinked(cut, &said, (&files[0], &files[1]), &moved);
+        let short =
+            unrelinked(cut, (&said, &[]), (&files[0], &files[1]), &moved);
         assert_eq!(short, dead);
     }
 }
