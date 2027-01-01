@@ -317,6 +317,25 @@ fn keep<'a, A: AsRef<[u8]>>(
     (kept, twins)
 }
 
+/// How many of `lines` have each text; the empty ones are hashed once.
+fn counts<'a>(
+    lines: impl Iterator<Item = &'a [u8]>,
+) -> HashMap<&'a [u8], usize> {
+    let mut count: HashMap<&[u8], usize> = HashMap::new();
+    let mut empty = 0;
+    for text in lines {
+        if text.is_empty() {
+            empty += 1;
+        } else {
+            *count.entry(text).or_default() += 1;
+        }
+    }
+    if empty > 0 {
+        count.insert(&[], empty);
+    }
+    count
+}
+
 /// `asked` of a text, where the answer for an empty one is found once.
 fn empty_once(asked: impl Fn(&[u8]) -> bool) -> impl Fn(&[u8]) -> bool {
     let empty = asked(b"");
@@ -355,14 +374,12 @@ where
         crossed,
     } = common;
     let both = |line: &[u8]| *crossed || Line::is_blank_text(line);
-    let mut old_count: HashMap<&[u8], usize> = HashMap::new();
     let left = alone(old, mapping.iter().map(Option::is_some));
-    for line in left.filter(|l| both(l)) {
-        *old_count.entry(line).or_default() += 1;
-    }
+    let old_count = counts(left.filter(|l| both(l)));
     if !old_count.values().any(|&n| n == 1) {
         return;
     }
+    let once = empty_once(|text| old_count.get(text) == Some(&1));
 
     // First index and count of each unmapped text of `new`.
     let mut new_at: HashMap<&[u8], (usize, usize)> = HashMap::new();
@@ -372,9 +389,8 @@ where
     }
 
     let left = old.iter().map(AsRef::as_ref).zip(mapping);
-    for (line, slot) in left.filter(|(_, slot)| slot.is_none()) {
-        let once = old_count.get(line) == Some(&1);
-        if let Some(&(only, 1)) = new_at.get(line).filter(|_| once) {
+    for (line, slot) in left.filter(|(l, slot)| slot.is_none() && once(l)) {
+        if let Some(&(only, 1)) = new_at.get(line) {
             *slot = Some(only);
         }
     }
