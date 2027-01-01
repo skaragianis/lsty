@@ -138,7 +138,7 @@ type Redone = (
 /// An undo that would bring a loop back is refused and names it by the lines
 /// as they stand; a move undone or redone keeps its task, so a loop it
 /// carries refuses it only when the task would come back open.
-const REDONE: [Redone; 14] = [
+const REDONE: [Redone; 16] = [
     ("A\nB\n", None, pri_b, "A\n(A) B\n", "", ["", ""]),
     (
         "A id:a\nB id:b started:2026-09-29T0800Z owner:agent1\n",
@@ -222,6 +222,26 @@ const REDONE: [Redone; 14] = [
         "G\nC id:c dep:w\nB id:b dep:w\nA id:a dep:w\n",
         "W id:w dep:a dep:b dep:c\n",
         ["", "done:3 → 2 → done:3 is"],
+    ),
+    // the redo would take the text of the open copy, which waits as it did
+    (
+        "x 2026-09-01 A id:a dep:b\n",
+        Some("A id:a dep:b\n"),
+        |env| reopen(env, &target("1"), ClaimOpts::default()).expect("reopen"),
+        "A id:a dep:b\n",
+        "B id:b dep:a\n",
+        ["", "1 → 2 → 1 is"],
+    ),
+    (
+        "x 2026-09-01 A id:a dep:b\n",
+        Some("A id:a dep:b\n"),
+        |env| {
+            let at = target("done:1");
+            reopen(env, &at, ClaimOpts::default()).expect("reopen")
+        },
+        "A id:a dep:b\n",
+        "B id:b dep:a\n",
+        ["", "1 → 2 → 1 is"],
     ),
     // R named its id in the done file too, before the twin beside it
     (

@@ -75,10 +75,14 @@ impl Tx {
         })
     }
 
-    /// The task `task` of the list the write leaves, as the write read it: in
-    /// place, also when a move was finished onto it, else before its move.
+    /// The task `task` of the list the write leaves, as the write read it.
     fn read_as(&self, task: &Task) -> Option<&Task> {
-        let row = self.row_of(task)?;
+        self.row_read(self.row_of(task)?)
+    }
+
+    /// The task `row` was read as: in place, also when a move was finished
+    /// onto it, else before its move.
+    fn row_read(&self, row: &Row) -> Option<&Task> {
         self.snap.task(row.task.or(row.origin)?)
     }
 
@@ -270,7 +274,7 @@ impl<'a> Look<'a> {
         let read = row.was().and_then(|t| tx.snap.task(t));
         let had = read.and_then(|t| tx.snap.id_text(t));
         let named = now.and_then(|t| after.id_text(t)) != had;
-        let own = now.and_then(|t| self.own((row, read), t, named));
+        let own = now.and_then(|t| self.own(row, t, named));
         own.or_else(|| {
             read.filter(|t| (named || row.moved) && t.shares_id())?;
             // the twin its id names now
@@ -288,13 +292,12 @@ impl<'a> Look<'a> {
         self.loops.through(task.task_id(), waits.iter().copied())
     }
 
-    /// The loop the write leaves `task` on, which is `row` now and was
-    /// `read`, when the write is of it: any loop for an id (`named`) or a
-    /// `dep:` the action itself gave it, else one of open tasks, which the
-    /// list shows.
+    /// The loop the write leaves `task` on, which is `row` now, when the
+    /// write is of it: any loop for an id (`named`) or a `dep:` the action
+    /// itself gave it, else one of open tasks, which the list shows.
     fn own(
         &self,
-        (row, read): (&Row, Option<&Task>),
+        row: &Row,
         task: &'a Task,
         named: bool,
     ) -> Option<Vec<TaskId>> {
@@ -308,7 +311,7 @@ impl<'a> Look<'a> {
         // a text put back as it was read is no write, where it was read: one
         // archived without its mark comes back as it is, and is open there
         let same = |t| *tx.snap.line(t).raw() == *row.raw;
-        if !row.added && read.is_some_and(same) {
+        if !row.added && tx.row_read(row).is_some_and(same) {
             return None;
         }
         if named || task.cycle() {
