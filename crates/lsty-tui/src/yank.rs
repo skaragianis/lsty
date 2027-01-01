@@ -4,7 +4,7 @@
 
 use std::{
     cell::{LazyCell, OnceCell},
-    collections::{BTreeMap, HashMap, HashSet, hash_map::Entry},
+    collections::{BTreeMap, HashMap, hash_map::Entry},
     iter, mem,
     ops::Deref,
     sync::Arc,
@@ -15,7 +15,7 @@ use lsty_core::{
     keys::Action,
     list::{Snapshot, Task, TaskId},
     ops::{
-        self, Change, ChangeKind, FileRecord, Landing, PasteLine, Place,
+        self, Change, ChangeKind, Env, FileRecord, Landing, PasteLine, Place,
         Relink, Seen, Stand, UndoRecord, may_name,
     },
     todotxt::{raw_deps, trim, wanted_id},
@@ -35,26 +35,40 @@ use crate::{
 
 pub(crate) mod follow;
 mod kept;
+mod level;
 mod links;
 pub(crate) mod owed;
 pub(crate) mod texts;
 
 use follow::id_words;
 use kept::{Kept, Marks, Turn, Turns};
+use level::Level;
 use links::{Cutting, Hashed, Links, Retaken, find_again};
 use owed::{Cut, Early, Owed, own_words};
-use texts::{FEW, Texts};
+use texts::{FEW, Map, Set, Texts, room};
 
 /// A line of the last yank.
 #[derive(Clone, Debug)]
 struct YankLine {
     raw: Arc<[u8]>,
     /// The todo lines that were exactly this one in the reading it was
-    /// yanked from, itself included, or 1 for one a dropped step held; 0 for
-    /// a line of the done file ([`PasteLine::Own`]).
+    /// yanked from, itself included, or before a dropped step that held it
+    /// ([`Self::lost`]); 0 for a line of the done file ([`PasteLine::Own`]).
     had: u32,
-    /// A dropped step held it, and no paste took it since.
-    lost: bool,
+    /// Of one a dropped step held, and no paste took since, how many lines
+    /// of both files would read so were none lost, as far as was asked.
+    lost: Option<Level>,
+}
+
+impl YankLine {
+    /// The file it was of.
+    const fn file(&self) -> Source {
+        if self.had == 0 {
+            Source::Done
+        } else {
+            Source::Todo
+        }
+    }
 }
 
 /// What a paste gave a line it put in: links a cut had left off. The undo
@@ -76,6 +90,20 @@ pub(crate) struct Past {
     pub(crate) given: Vec<Given>,
     /// The steps whose undo or redo was refused for a loop.
     pub(crate) looped: Vec<StepId>,
+    /// The [`Step::stamp`](crate::history::Step::stamp) of each step that was
+    /// dropped and held a line.
+    dropped: Map<StepId, u32>,
+    /// The pastes that put back what one cut took, each with the step of it.
+    pastes: Map<StepId, StepId>,
+}
+
+impl Past {
+    /// The [`Step::stamp`](crate::history::Step::stamp) of the dropped step
+    /// whose lines the paste `step` put back.
+    pub(crate) fn put_back(&self, step: StepId) -> Option<u32> {
+        let cut = self.pastes.get(&step)?;
+        self.dropped.get(cut).copied()
+    }
 }
 
 /// A write of the list, as the dependents ask it where their lines went.
@@ -101,7 +129,7 @@ struct Write<'a> {
     /// The lines it left that may wait for a task, by their number.
     linked: OnceCell<BTreeMap<Nr, &'a [u8]>>,
     /// The ids those may wait for.
-    awaited: OnceCell<HashSet<&'a [u8]>>,
+    awaited: OnceCell<Set<&'a [u8]>>,
 }
 
 impl<'a> Write<'a> {
@@ -228,7 +256,7 @@ impl<'a> Write<'a> {
     /// those may be a dependent with that text, back.
     fn brings(&self, text: &[u8]) -> bool {
         let more = self.more.get_or_init(|| {
-            let mut counts: HashMap<&[u8], isize> = HashMap::new();
+            let mut counts: Map<&[u8], isize> = Map::default();
             for c in self.walk() {
                 *counts.entry(&c.after).or_default() += 1;
                 *counts.entry(&c.before).or_default() -= 1;
@@ -254,7 +282,7 @@ fn unlinks(change: &Change) -> bool {
 }
 
 /// For each id, the lines a write took `dep:` of it from.
-type Unlinked<'a> = HashMap<&'a [u8], Off>;
+type Unlinked<'a> = Map<&'a [u8], Off>;
 
 /// The links to one task that a write took off: most have one, which needs
 /// no room of its own.
@@ -304,6 +332,10 @@ pub(crate) struct Yank {
     /// The steps settled whose cuts a [`follow::Trail`] has, until the yank
     /// takes those in (`History::give`).
     takes: Vec<StepId>,
+    /// The dropped steps that lost lines of it, in turn: the stamp of each,
+    /// and the last one that a step had then. Of a step with a later one than
+    /// the first of those, [`YankLine::lost`] counts what it did.
+    lost_by: Vec<(u32, u32)>,
     early: Early,
     /// The step whose delete it was yanked with, when that may have cut a
     /// link and no other line had the id of one of its lines, until it owes
@@ -340,7 +372,7 @@ impl Yank {
             .map(|(task, raw)| YankLine {
                 raw: snap.line(task).shared(),
                 had: twins(task, raw),
-                lost: false,
+                lost: None,
             })
             .collect();
         let yank = Self {
@@ -492,7 +524,6 @@ impl Yank {
     /// it gave each line.
     fn took(&mut self, record: &UndoRecord, paste: StepId) -> Vec<Given> {
         debug_assert!(self.settled(), "a yank follows only once settled");
-        self.lines.iter_mut().for_each(|line| line.lost = false);
         let file = todo_of(record);
         let went = went(&self.lines, &self.links, todo_changes(record));
         let (mut all, mut marks) = (Vec::new(), Vec::new());
@@ -560,8 +591,8 @@ fn went<'a>(
     lines: &'a [YankLine],
     cut: &Cut,
     changes: &'a [Change],
-) -> HashMap<&'a [u8], &'a [u8]> {
-    let mut went = HashMap::with_capacity(cut.len());
+) -> Map<&'a [u8], &'a [u8]> {
+    let mut went = room(cut.len());
     if cut.is_empty() {
         return went;
     }
@@ -645,12 +676,12 @@ pub(crate) fn lost_deps<'a>(
 ) -> impl Iterator<Item = &'a [u8]> {
     // Most lines wait for nothing once they lost one.
     let to = if may_wait(to) { to } else { &[] };
-    let still: HashSet<_> = raw_deps(to).filter(|d| wanted(d)).collect();
+    let still: Set<_> = raw_deps(to).filter(|d| wanted(d)).collect();
     let lost = raw_deps(from);
     let mut lost = lost.filter(move |d| wanted(d) && !still.contains(d));
     // Most lines wait for one.
     let first = lost.next();
-    let mut had = HashSet::new();
+    let mut had = Set::default();
     let more = lost.filter(move |d| Some(*d) != first && had.insert(*d));
     first.into_iter().chain(more)
 }
@@ -661,11 +692,15 @@ fn unlinked_by_id(
     file: &FileRecord,
     wanted: impl Fn(&[u8]) -> bool,
 ) -> Unlinked<'_> {
-    let mut by_id = Unlinked::new();
+    let mut by_id = Unlinked::default();
     let out = file.changes.iter().filter(|c| took_out(c)).count();
     let stay = file.changes.len() - out;
-    let lines = file.changes.iter().filter(|c| unlinks(c)).filter_map(|c| {
+    let changed = |c: &&Change| c.kind == ChangeKind::Changed;
+    let lines = file.changes.iter().filter(changed).filter_map(|c| {
         let before = file.pre().get(c.nr_before?.index())?;
+        if !may_wait(before) {
+            return None;
+        }
         let nr = c.nr_after?;
         Some((before, file.post().get(nr.index())?, nr))
     });
@@ -790,7 +825,9 @@ impl Model {
     pub(crate) fn keep_links(&mut self, wrote: &Wrote<'_>) {
         let by = Write::new(wrote.record, wrote.step);
         let past = mem::take(&mut self.hist.past);
-        self.yanks().for_each(|yank| yank.follow(&by));
+        for yank in self.yanks() {
+            yank.follow(&by);
+        }
         keep(self.yanks(), &by, &past);
         self.hist.past = past;
         if wrote.stands.as_ref().is_some_and(Stands::holds_more) {
@@ -798,10 +835,43 @@ impl Model {
         }
     }
 
+    /// Has the yanks count the files that the write `wrote` changed.
+    pub(crate) fn count_wrote(&mut self, wrote: &Wrote<'_>) {
+        let of = |file| wrote.record.unwritten != Some(file);
+        for yank in self.yanks() {
+            yank.recount(wrote.record, of, wrote.back);
+        }
+    }
+
     /// Notes that the undo or redo of `step` was refused for a loop.
     pub(crate) fn loosen(&mut self, step: StepId) {
         self.hist.past.looped.push(step);
         self.yanks().for_each(|yank| yank.loosen(step));
+    }
+
+    /// Has the yanks follow `wrote`, if they do, to `left`, which is not
+    /// shown.
+    pub(crate) fn follow_unshown(
+        &mut self,
+        wrote: Option<&Wrote<'_>>,
+        left: Snapshot,
+    ) {
+        let Some(wrote) = wrote else { return };
+        let remap = Remap::written(wrote.record);
+        let by = Write::new(wrote.record, wrote.step);
+        self.yanks().for_each(|yank| yank.written(&remap, &by));
+        self.keep_links(wrote);
+        self.live.unshown = Some(left);
+    }
+
+    /// Reads the yanks from the list a write left that was not shown to
+    /// `now`, the first reading after it.
+    pub(crate) fn read_unshown(&mut self, now: Option<&Snapshot>) {
+        if let Some(left) = self.live.unshown.take() {
+            let landing = Landing::of(&left, now.unwrap_or(&self.snap));
+            self.yanks().for_each(|yank| yank.read(&landing));
+            self.live.landed = true;
+        }
     }
 
     /// The last yank, and what the steps cut that is followed as one.
@@ -902,19 +972,32 @@ impl Model {
             return self.warn(Clause::Fail(none));
         };
         let place = self.paste_place(action);
-        let result =
-            self.attempt(|env| ops::paste(env, &source.lines, &place));
+        // The links go by the numbers of the list the yanks were followed to.
+        let aim = self.live.unshown.as_ref().unwrap_or(&self.snap);
+        let result = self.attempt(|env| {
+            let env = Env {
+                aim: Some(aim),
+                ..env.clone()
+            };
+            ops::paste(&env, &source.lines, &place)
+        });
         let (outcome, clock) = match result {
             Ok(done) => done,
             Err(e) => return self.fail(&e),
         };
         let first = self.first_touched(&outcome);
+        if let (true, Some(yank)) = (source.used, &mut self.clip) {
+            // back by this write, which is not to count them as more
+            yank.lines.iter_mut().for_each(|line| line.lost = None);
+        }
         self.adopt_then((outcome, clock), false, |m, wrote| {
             if let (true, Some(yank), Some((record, step))) =
                 (source.used, &mut m.clip, wrote)
             {
                 let given = yank.took(record, step);
                 m.hist.gave(given);
+                let cut = yank.cut.map(|cut| (step, cut));
+                m.hist.past.pastes.extend(cut);
             }
         });
         self.again = Some(Again::Task { action, count: 0 });

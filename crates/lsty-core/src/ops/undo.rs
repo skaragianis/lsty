@@ -13,7 +13,7 @@ use super::{
 use crate::{
     errs::{Nr, Source},
     lineid,
-    list::{Snapshot, Task},
+    list::{Near, Snapshot, Task},
     todotxt::{Eol, File, Line},
 };
 
@@ -156,11 +156,24 @@ impl UndoRecord {
             .map(|(source, lost, _)| (source, lost))
     }
 
-    /// [`Self::own`] by value: the file of each, its line before and after.
-    pub fn into_own(self) -> impl Iterator<Item = (Source, Vec<u8>, Vec<u8>)> {
+    /// Every line of its files after, taken out of it.
+    #[must_use]
+    pub fn take_post(&mut self) -> Near {
+        let mut take = |source| {
+            let file = self.files.iter_mut().find(|f| f.source == source);
+            file.map_or_default(|f| mem::take(&mut f.post))
+        };
+        let mut all = take(Source::Todo);
+        let todo = all.len();
+        all.append(&mut take(Source::Done));
+        (all, todo)
+    }
+
+    /// [`Self::own`] by value.
+    pub fn into_own(self) -> impl Iterator<Item = (Source, Change)> {
         self.files.into_iter().flat_map(|f| {
             let own = f.changes.into_iter().filter(|c| c.own);
-            own.map(move |c| (f.source, c.before, c.after))
+            own.map(move |c| (f.source, c))
         })
     }
 

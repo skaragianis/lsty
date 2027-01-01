@@ -10,7 +10,7 @@ use std::{
     sync::Arc,
 };
 
-pub(super) use loose::has_loose;
+pub(super) use loose::Waits;
 
 use self::loose::Off;
 use super::{cascade::follow, landing::Stand, staged::Row, tx::Tx};
@@ -65,46 +65,29 @@ pub(super) struct Moved<'a> {
     pub(super) older: &'a [OldCut],
 }
 
-/// Why a dependent was not given its `dep:` back.
+/// Why a dependent was not given its `dep:` back, with its row where it has
+/// one. In the order in which a message says them of one id.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Loss {
     /// It is on no line.
     Gone,
     /// The list lost it: it names no row.
     Lost,
-    /// Its row, which changed since.
-    Changed(Box<Name>),
-    /// Its link would be on a loop: its row, and the loop where that is named.
-    Loop(Box<Name>, Vec<Name>),
-}
-
-impl Losses {
-    /// Adds the `loss` of one of the `all` dependents of the line.
-    fn add(&mut self, loss: Loss, all: usize) {
-        match loss {
-            Loss::Gone => self.gone += 1,
-            Loss::Lost => self.lost += 1,
-            Loss::Changed(name) => {
-                if self.changed.is_empty() {
-                    // room for no more than it needs: a name is long
-                    self.changed.reserve_exact(all.min(4));
-                }
-                self.changed.push(*name);
-            }
-            Loss::Loop(name, path) if path.is_empty() => {
-                self.looped.push(*name);
-            }
-            Loss::Loop(_, path) => self.path = path,
-        }
-    }
+    /// Its row changed since.
+    Changed(usize),
+    /// Its link would be on the loop that the message names.
+    Loop,
+    /// Its link would be on a loop.
+    Looped(usize),
 }
 
 /// Restores the dependents of the pasted lines and says so. Loose links are
-/// left off where they would be on a loop: with one, `named` has the tasks, by
-/// index, that the lines pasted wait for.
+/// left off where they would be on a loop: with one, `waits` is what the lines
+/// pasted wait for.
 pub(super) fn relink(
     tx: &mut Tx,
     mut moved: Vec<Moved<'_>>,
-    named: Option<Vec<usize>>,
+    waits: Option<Waits>,
 ) {
     let copies = copies_of(&moved);
     let mut paste = Pasted {
@@ -113,36 +96,33 @@ pub(super) fn relink(
         off: None,
         by_id: OnceCell::new(),
     };
-    paste.off = named.and_then(|named| tx.on_loops(&paste, &named));
+    paste.off = waits.and_then(|waits| tx.on_loops(&paste, &waits));
     let mut nrs = Vec::new();
     let mut back = HashSet::new();
-    let mut unrestored = Vec::new();
+    let mut losses = Vec::new();
     for (at, line) in oldest_first(&moved) {
-        let mut losses = Losses::default();
         for dependent in line.relink {
             match tx.restore(&paste, line, dependent) {
-                Ok(Some(nr)) if back.insert(nr.row()) => nrs.push(nr),
+                Ok(Some(row)) if back.insert(row) => nrs.push(row),
                 Ok(_) => {}
-                Err(loss) => losses.add(loss, line.relink.len()),
+                Err(loss) => losses.push((at, loss)),
             }
         }
-        if losses != Losses::default() {
-            losses.changed.sort_by_key(|n| n.place);
-            losses.looped.sort_by_key(|n| n.place);
-            unrestored.push((at, losses));
-        }
     }
-    unrestored.sort_by_key(|(at, _)| *at);
+    let mut path = paste.off.map_or_default(Off::into_loop);
     if !nrs.is_empty() {
-        nrs.sort_by_key(|n| n.place);
-        tx.say(Clause::Relinked(nrs));
+        nrs.sort_unstable();
+        let names = nrs.into_iter().filter_map(|row| tx.todo_name(row));
+        tx.say(Clause::Relinked(names.collect()));
     }
-    if !unrestored.is_empty() {
-        let named = unrestored.into_iter().map(|(at, losses)| Losses {
-            id: text_of(mem::take(&mut moved[at].id)),
-            ..losses
+    if !losses.is_empty() {
+        losses.sort_unstable();
+        let of_line = losses.chunk_by(|(a, _), (b, _)| a == b);
+        let of_line = of_line.map(|of| {
+            let id = mem::take(&mut moved[of[0].0].id);
+            tx.losses(id, of, &mut path)
         });
-        tx.say(Clause::Unrestored(named.collect()));
+        tx.say(Clause::Unrestored(of_line.collect()));
     }
 }
 
@@ -276,7 +256,7 @@ impl Pasted<'_> {
     /// `nr`, which reads `orig`, its link back, as [`Tx::restore`] does for
     /// that line.
     fn gives(&self, id: &[u8], nr: Option<Nr>, orig: &[u8]) -> bool {
-        if self.off.as_ref().is_some_and(|o| o.of(nr, id).is_some()) {
+        if self.off.as_ref().is_some_and(|o| o.has(nr, id)) {
             return false;
         }
         let giver = self.giver(id, nr);
@@ -376,7 +356,46 @@ impl Pasted<'_> {
 }
 
 impl Tx {
-    /// Gives the dependent of `relink` back the `dep:` a cut took: its name,
+    /// The task on row `index` of the todo file, by its line as written.
+    fn todo_name(&self, index: usize) -> Option<Name> {
+        let at = self.todo.position(index);
+        // its number is not written out until it is asked for
+        let typed = Some(String::new());
+        Self::named_at(self.todo.line_ref(index), at, typed).ok()
+    }
+
+    /// The `losses` of one line, in order, as a message says them; `path` is
+    /// the loop it names.
+    fn losses(
+        &self,
+        id: Vec<u8>,
+        losses: &[(usize, Loss)],
+        path: &mut Vec<Name>,
+    ) -> Losses {
+        let mut said = Losses {
+            id: text_of(id),
+            ..Losses::default()
+        };
+        let add = |names: &mut Vec<_>, row| {
+            if names.is_empty() {
+                // room for no more than it needs: a name is long
+                names.reserve_exact(losses.len().min(4));
+            }
+            names.extend(self.todo_name(row));
+        };
+        for &(_, loss) in losses {
+            match loss {
+                Loss::Gone => said.gone += 1,
+                Loss::Lost => said.lost += 1,
+                Loss::Changed(row) => add(&mut said.changed, row),
+                Loss::Loop => said.path = mem::take(path),
+                Loss::Looped(row) => add(&mut said.looped, row),
+            }
+        }
+        said
+    }
+
+    /// Gives the dependent of `relink` back the `dep:` a cut took: its row,
     /// or why not. The first line of the paste to give it one writes all
     /// that the paste gives it, in place ([`Pasted::before_cut`]); where that
     /// can't be, each line puts its own at the end. A dependent that waits
@@ -386,12 +405,17 @@ impl Tx {
         paste: &Pasted<'_>,
         line: &Moved<'_>,
         relink: &Relink,
-    ) -> Result<Option<Name>, Loss> {
+    ) -> Result<Option<usize>, Loss> {
         let index = self.dependent_of(relink)?;
-        let at = self.todo.line_ref(index);
-        let position = self.todo.position(index);
-        let name =
-            Self::named_at(at, position, None).map_err(|_| Loss::Gone)?;
+        if let Some(off) = &paste.off
+            && off.has(relink.nr, &line.id)
+        {
+            return Err(if off.is_named(relink.nr, &line.id) {
+                Loss::Loop
+            } else {
+                Loss::Looped(index)
+            });
+        }
         let row = &self.todo.rows()[index];
         let waits = |line: &[u8], id: &[u8]| raw_deps(line).any(|d| d == id);
         if waits(&row.orig, &line.id) {
@@ -400,11 +424,7 @@ impl Tx {
         let copy = paste.copies.get(&line.id);
         let id = copy.map_or(&line.id[..], FoundId::bytes);
         if waits(&row.raw, id) {
-            return Ok(Some(name));
-        }
-        let off = paste.off.as_ref();
-        if let Some(path) = off.and_then(|o| o.of(relink.nr, &line.id)) {
-            return Err(Loss::Loop(Box::new(name), path.take()));
+            return Ok(Some(index));
         }
         let cut = paste.cut_of(relink, line.older, &row.orig);
         let back = cut.and_then(|cut| {
@@ -422,7 +442,7 @@ impl Tx {
             whole.or_else(appended)
         });
         let Some(back) = back else {
-            return Err(Loss::Changed(Box::new(name)));
+            return Err(Loss::Changed(index));
         };
         debug_assert!(
             waits(back.raw(), id),
@@ -431,8 +451,8 @@ impl Tx {
         if let Some(row) = self.todo.row_mut(index) {
             row.set_line(back);
         }
-        self.side.push(at);
-        Ok(Some(name))
+        self.side.push(self.todo.line_ref(index));
+        Ok(Some(index))
     }
 
     /// The row the dependent of `relink` stands on, or whether it is gone

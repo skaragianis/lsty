@@ -12,7 +12,7 @@ use super::{
     id::with_drawn_id,
     ids::Taken,
     newline::invalid_text,
-    relink::{Moved, OldCut, Relink, has_loose, relink},
+    relink::{Moved, OldCut, Relink, Waits, relink},
     result::Outcome,
     run::{Rules, run_with},
     spawn::spawn,
@@ -70,6 +70,9 @@ pub fn paste(
     })
 }
 
+/// A line to paste as written, and its id.
+type Read<'l> = (&'l [u8], Option<&'l [u8]>);
+
 /// What the paste itself has taken, and of each pasted own line with no
 /// id, how many of its lines may still move: those it had beyond those the
 /// todo file holds now; and how many are pasted.
@@ -104,29 +107,28 @@ impl<'a> Holdings<'a> {
         }
     }
 
-    /// Whether the line, or the task it names, is held: a line with no id
-    /// that its yank counted in no todo line (`had`) always is.
-    fn has(&self, snap: &Snapshot, line: &Line, had: usize) -> bool {
-        match line.tags().id {
+    /// Whether the line `raw`, or the task its `id` names, is held: a line
+    /// with no id that its yank counted in no todo line (`had`) always is.
+    fn has(&self, snap: &Snapshot, (raw, id): Read<'_>, had: usize) -> bool {
+        match id {
             Some(id) => {
                 self.ids.contains(id)
                     || snap.tasks_with_id(id).next().is_some()
             }
             None => {
-                had == 0
-                    || self.left.get(line.raw()).is_none_or(|(n, _)| *n == 0)
+                had == 0 || self.left.get(raw).is_none_or(|(n, _)| *n == 0)
             }
         }
     }
 
-    /// Notes that the line is now held.
-    fn take(&mut self, line: &Line) {
-        match line.tags().id {
+    /// Notes that the line `raw`, of the id `id`, is now held.
+    fn take(&mut self, (raw, id): Read<'_>) {
+        match id {
             Some(id) => {
                 self.ids.insert(id.to_vec());
             }
             None => {
-                if let Some((n, _)) = self.left.get_mut(line.raw()) {
+                if let Some((n, _)) = self.left.get_mut(raw) {
                     *n -= 1;
                 }
             }
@@ -134,23 +136,24 @@ impl<'a> Holdings<'a> {
     }
 }
 
-/// The `dep:` ids of `line` that the list's line with its id lacks, all of
-/// them when the list has none. A copy of a line with no id is held as it
-/// is, so it adds none.
-fn added_deps<'l>(
+/// Takes from `deps`, the `dep:` ids of a pasted line of the id `id`, those
+/// that the list's line with that id has. A `copy` of a line with no id is
+/// held as it is, so it adds none; what is no copy is not in the list.
+fn keep_added(
     snap: &Snapshot,
-    line: &'l Line,
-    copy: bool,
-) -> impl Iterator<Item = &'l [u8]> {
-    let id = line.tags().id;
-    let have = id
-        .and_then(|id| snap.first_with(id))
-        .map_or_else(Vec::new, |task| snap.line(task).tags().deps);
-    let skip = copy && id.is_none();
-    line.tags()
-        .deps
-        .into_iter()
-        .filter(move |dep| !skip && !have.contains(dep))
+    deps: &mut Vec<&[u8]>,
+    (id, copy): (Option<&[u8]>, bool),
+) {
+    match id {
+        _ if !copy => {}
+        None => deps.clear(),
+        Some(id) => {
+            if let Some(task) = snap.first_with(id) {
+                let have = snap.line(task).tags().deps;
+                deps.retain(|dep| !have.contains(dep));
+            }
+        }
+    }
 }
 
 /// What staging the lines learns on the way.
@@ -162,8 +165,11 @@ struct Pasting<'a> {
     /// The ids no new task may get, once one is drawn.
     taken: Option<Taken>,
     /// The `dep:` ids the own lines bring, to be found in the list, each with
-    /// a line break after it.
+    /// a line break after it; with `loose`, one more after those of each
+    /// line.
     deps: Vec<u8>,
+    /// Whether a link may be left off.
+    loose: bool,
     /// The own lines that went in, as moves or as copies.
     moved: Vec<Moved<'a>>,
     /// The number of lines a foreign text was joined from, when several.
@@ -186,15 +192,19 @@ fn stage(
         lines,
         taken: None,
         deps: Vec::new(),
+        loose: has_loose(lines),
         moved: Vec::new(),
         joined: 0,
     };
     let mut typed = Vec::new();
+    let first = tx.todo.rows().len();
     for line in lines {
-        let (line, path, foreign) = match line {
+        let (line, path) = match line {
             PasteLine::Foreign(text) => {
                 let (line, warning) = p.foreign(tx, text)?;
-                (line.clone(), Path::Text, Some((line, warning)))
+                let index = tx.todo.rows().len();
+                typed.push((index, line.clone(), warning));
+                (line, Path::Text)
             }
             PasteLine::Own {
                 raw,
@@ -203,22 +213,31 @@ fn stage(
                 had,
             } => {
                 let line = p.own(tx, (raw, *had), (relink, older))?;
-                (line, Path::Action, None)
+                (line, Path::Action)
             }
         };
-        let at = tx.insert_line(p.after, line, path);
-        tx.push_primary(at);
-        typed.extend(foreign.map(|(line, warning)| (at, line, warning)));
+        tx.hold_line(line, path);
     }
-    let named = p.check_deps(tx)?;
+    for index in tx.todo.place(p.after, first) {
+        tx.push_primary(tx.todo.line_ref(index));
+    }
+    let waits = p.check_deps(tx)?;
     tx.say(p.summary(lines.len()));
-    for (at, line, warning) in typed {
-        let name = tx.row_name(at);
+    for (index, line, warning) in typed {
+        let name = tx.row_name(tx.todo.line_ref(index));
         tx.say_not_valid(&name, warning);
         tx.say_repeats(&name, &Line::parse([]), &line);
     }
-    relink(tx, p.moved, named);
+    relink(tx, p.moved, waits);
     Ok(())
+}
+
+/// Whether a link that the lines give back is loose.
+fn has_loose(lines: &[PasteLine]) -> bool {
+    lines.iter().any(|line| match line {
+        PasteLine::Own { relink, .. } => relink.iter().any(|r| r.loose),
+        PasteLine::Foreign(_) => false,
+    })
 }
 
 /// The ids of the own lines, which no new task may take.
@@ -231,20 +250,23 @@ fn own_ids(lines: &[PasteLine]) -> impl Iterator<Item = Vec<u8>> {
 
 impl<'a> Pasting<'a> {
     /// Refuses a `dep:` of the own lines that finds no one task. The tasks
-    /// they wait for, by index, where a link may be left off.
-    fn check_deps(&self, tx: &Tx) -> Result<Option<Vec<usize>>> {
-        let mut named = has_loose(&self.moved).then(Vec::new);
+    /// they wait for, where a link may be left off.
+    fn check_deps(&self, tx: &Tx) -> Result<Option<Waits>> {
+        let mut waits = self.loose.then(Waits::default);
         for dep in self.deps.split_inclusive(|b| *b == b'\n') {
             let dep = dep.strip_suffix(b"\n").unwrap_or(dep);
-            let met = tx.check_dep_target(dep)?;
-            let Some(named) = &mut named else {
+            if dep.is_empty() {
+                waits.iter_mut().for_each(Waits::end_line);
                 continue;
-            };
-            let first =
-                || Some(tx.snapshot().first_with(dep)?.task_id().index());
-            named.extend(met.or_else(first));
+            }
+            let met = tx.check_dep_target(dep)?;
+            if let Some(waits) = &mut waits {
+                let first = || tx.snapshot().first_with(dep);
+                let first = || Some(first()?.task_id().index());
+                waits.add(met.or_else(first));
+            }
         }
-        Ok(named)
+        Ok(waits)
     }
 
     /// An own line, with the todo lines it was yanked from (`had`), goes
@@ -256,9 +278,15 @@ impl<'a> Pasting<'a> {
         (relink, older): (&'a [Relink], &'a [OldCut]),
     ) -> Result<Line> {
         let parsed = Line::parse_shared(raw);
-        let copy = self.held.has(tx.snapshot(), &parsed, had);
-        for dep in added_deps(tx.snapshot(), &parsed, copy) {
+        let mut tags = parsed.tags();
+        let named = (parsed.raw(), tags.id);
+        let copy = self.held.has(tx.snapshot(), named, had);
+        keep_added(tx.snapshot(), &mut tags.deps, (tags.id, copy));
+        for dep in &tags.deps {
             self.deps.extend_from_slice(dep);
+            self.deps.push(b'\n');
+        }
+        if self.loose {
             self.deps.push(b'\n');
         }
         if copy {
@@ -270,16 +298,16 @@ impl<'a> Pasting<'a> {
             let today = self.env.clock.today_stamp();
             let line = with_drawn_id(&copied, &id, today);
             self.moved.push(Moved {
-                id: parsed.tags().id.unwrap_or_default().to_vec(),
+                id: tags.id.unwrap_or_default().to_vec(),
                 copy: Some(FoundId::new(id)),
                 relink,
                 older,
             });
             return Ok(line);
         }
-        self.held.take(&parsed);
+        self.held.take(named);
         self.moved.push(Moved {
-            id: parsed.tags().id.unwrap_or_default().to_vec(),
+            id: tags.id.unwrap_or_default().to_vec(),
             copy: None,
             relink,
             older,

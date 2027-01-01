@@ -739,18 +739,11 @@ impl Tx {
         self.file(source).line_ref(index)
     }
 
-    /// As [`Tx::insert`], a line already parsed, in the todo file.
-    pub(super) fn insert_line(
-        &mut self,
-        after: usize,
-        line: Line,
-        path: Path,
-    ) -> LineRef {
-        let index = self.todo.insert(after, line.shared(), path);
-        if let Some(row) = self.todo.row_mut(index) {
-            row.set_line(line);
-        }
-        self.todo.line_ref(index)
+    /// Holds a line already parsed for the todo file ([`StagedFile::hold`]).
+    pub(super) fn hold_line(&mut self, line: Line, path: Path) {
+        let mut row = Row::added(line.shared(), path, None);
+        row.set_line(line);
+        self.todo.hold(row);
     }
 
     /// Stages a new line at the end of `source`.

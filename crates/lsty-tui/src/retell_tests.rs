@@ -162,7 +162,7 @@ const LINE_LOOP_LOST: &str = "can't undo: line 1 → 1 → line 1 would be a \
 
 /// An undo or a redo that is refused for good drops its step: the key again
 /// takes the next one, and what only the step still held is what `p` pastes.
-const REFUSED: [Row<'_>; 80] = [
+const REFUSED: [Row<'_>; 109] = [
     (
         LOOPED,
         &[UNDEP, LOOPED_NOW, Keys("u")],
@@ -724,6 +724,129 @@ const REFUSED: [Row<'_>; 80] = [
         ],
         "moved 2 tasks; relinked 3",
     ),
+    // a line is lost also where one that reads the same still stands, and
+    // once for each of them that was taken out, also by more cuts than one
+    (
+        "A id:a\nT\nT\nC dep:a\n",
+        &[
+            Keys(":del 1,2<CR>"),
+            Outside("\n\nT\nC q\n"),
+            Keys("u"),
+            Keys("Gp"),
+        ],
+        "moved 2 tasks; a dependent of a changed since; dep:a not restored",
+    ),
+    (
+        "A id:a\nT\nB id:b\nT\nC dep:a\nD dep:b\nT\n",
+        &[
+            Keys(":del 1,2<CR>:del 1,2<CR>"),
+            Outside("\n\n\n\nC q\nD q\nT\n"),
+            Keys("uu"),
+            Keys("Gp"),
+        ],
+        "moved 4 tasks; a dependent of b changed since; dep:b not restored; \
+         a dependent of a changed since; dep:a not restored",
+    ),
+    (
+        "A id:a\nT\nB id:b\nT\nC dep:a\nD dep:b\n",
+        &[
+            Keys(":del 1,2<CR>ggVjd"),
+            Outside("\n\n\n\nC q\nD q\n"),
+            Keys("uu"),
+            Keys("Gp"),
+        ],
+        "moved 4 tasks; a dependent of b changed since; dep:b not restored; \
+         a dependent of a changed since; dep:a not restored",
+    ),
+    // but not one that is back, nor as more than one a line yanked with it
+    (
+        "A id:a\nT\nT\nC dep:a\n",
+        &[
+            Keys(":del 1,2<CR>"),
+            Outside("\n\nT\nC q\nT\n"),
+            Keys("u"),
+            Keys("Gp"),
+        ],
+        "moved 1 task; a dependent of a changed since; dep:a not restored",
+    ),
+    (
+        "A id:a\nT\nT\nC dep:a\n",
+        &[
+            Keys("ggVjd"),
+            Copies("Other"),
+            Outside("\n\nT\nC q\n"),
+            Keys("u"),
+            Keys("Gp"),
+        ],
+        "moved 2 tasks; a dependent of a changed since; dep:a not restored",
+    ),
+    // nor one that another program took out, beside what the cut took
+    (
+        "A\nA\nZed id:z\nOld dep:z\n",
+        &[
+            Keys("ggjVjd"),
+            Outside("\n\n\nOld q\n"),
+            Keys("u"),
+            Keys("Gp"),
+        ],
+        "moved 2 tasks; a dependent of z changed since; dep:z not restored",
+    ),
+    // as many of them are lost as fewer stand than did, also once a later
+    // step is dropped: of two, of three, and of two with one of them yanked
+    (
+        "T\nT\nA id:a\nD dep:a\nX\nB id:b\nE dep:b\n",
+        &[
+            Keys(":del 1,2,3<CR>"),
+            Outside("\n\n\nD q\nX\nB id:b\nE dep:b\n"),
+            Keys("u"),
+            Keys(":del 2,3<CR>"),
+            Outside("\nT\n\nD q\n\n\nE q\n"),
+            Keys("u"),
+            Keys("Gp"),
+        ],
+        "moved 4 tasks; a dependent of a changed since; dep:a not restored; \
+         a dependent of b changed since; dep:b not restored",
+    ),
+    (
+        "T\nT\nT\nA id:a\nD dep:a\nX\nB id:b\nE dep:b\n",
+        &[
+            Keys(":del 1,2,4<CR>"),
+            Outside("\n\nT\n\nD q\nX\nB id:b\nE dep:b\n"),
+            Keys("u"),
+            Keys(":del 3,4<CR>"),
+            Outside("\nT\nT\n\nD q\n\n\nE q\n"),
+            Keys("u"),
+            Keys("Gp"),
+        ],
+        "moved 4 tasks; a dependent of a changed since; dep:a not restored; \
+         a dependent of b changed since; dep:b not restored",
+    ),
+    (
+        "A\nZed id:z\nOld dep:z\nYed id:y\nBeta dep:y\nEnd\n",
+        &[
+            Keys("ggyy"),
+            Outside("A\nA\nZed id:z\nOld dep:z\nYed id:y\nBeta dep:y\nEnd\n"),
+            Keys(":del 4<CR>:del 1,2,3<CR>"),
+            Outside("A\nOld q\nBeta q\nEnd\n"),
+            Keys("u"),
+            Keys("u"),
+            Keys("Gp"),
+        ],
+        "moved 3 tasks; a dependent of z changed since; dep:z not restored; \
+         a dependent of y changed since; dep:y not restored",
+    ),
+    // those of two cuts, the yank of the later one
+    (
+        "A id:a\nT\nT\nT\nB id:b\nC dep:a\nD dep:b\n",
+        &[
+            Keys(":del 1,2<CR>ggVjjd"),
+            Outside("T\n\n\n\n\nC q\nD q\n"),
+            Keys("uu"),
+            Keys("Gp"),
+        ],
+        "moved 4 tasks; a dependent of b changed since; dep:b not restored; \
+         a dependent of a changed since; dep:a not restored",
+    ),
     // each with its own line, also once one before that is let go
     (
         "A id:a\nB id:b\nC id:c\nP dep:a\nQ dep:b\nR dep:c\nD\n",
@@ -748,7 +871,7 @@ const REFUSED: [Row<'_>; 80] = [
             Keys("Gp"),
         ],
         "moved 2 tasks; relinked 1; a dependent of b changed since; \
-         dep:b not restored; 2 dependents of a changed since; \
+         dep:b not restored; a dependent of a changed since; \
          dep:a not restored",
     ),
     // a link still there when the refused cuts are dropped comes back
@@ -775,8 +898,7 @@ const REFUSED: [Row<'_>; 80] = [
             Keys("Gp"),
         ],
         "moved 2 tasks; relinked 1, 2; a dependent of a changed since; \
-         dep:a not restored; a dependent of b changed since; \
-         dep:b not restored",
+         dep:a not restored",
     ),
     (
         "A id:a\nB id:b\nC id:c\nH dep:c dep:a dep:b\nJ dep:c dep:b dep:a\n",
@@ -787,8 +909,7 @@ const REFUSED: [Row<'_>; 80] = [
             Keys("Gp"),
         ],
         "moved 3 tasks; relinked 1, 2; a dependent of b changed since; \
-         dep:b not restored; a dependent of a changed since; \
-         dep:a not restored; 2 dependents of c changed since; \
+         dep:b not restored; a dependent of c changed since; \
          dep:c not restored",
     ),
     // one that another program put back and took off stays off
@@ -927,7 +1048,7 @@ const REFUSED: [Row<'_>; 80] = [
             Keys("jVjjdpuggVjy"),
             Outside("Old\nNew\n"),
             Keys("<C-r>u"),
-            Pastes("Old\nB\nB id:b\n2026-09-29 B id:t001\nB\nNew\n"),
+            Pastes("Old\nB\nB id:b\n2026-09-29 B id:t001\nB\nB\nNew\n"),
         ],
         LOST,
     ),
@@ -980,6 +1101,322 @@ const REFUSED: [Row<'_>; 80] = [
             Pastes("C z\nB\nA id:a\nB\nB\n"),
         ],
         "undid: moved 4 tasks",
+    ),
+    // and two that read the same, each cut once the cut of the other is
+    // refused: the one lost already is not the next
+    (
+        "T\nT\nA id:a\nD dep:a\nB id:b\nE dep:b\n",
+        &[
+            Keys(":del 1,3<CR>"),
+            Outside("T\nD q\nB id:b\nE dep:b\n"),
+            Keys("u"),
+            Keys(":del 1,3<CR>"),
+            Outside("D q\nE q\n"),
+            Keys("u"),
+            Pastes("D q\nT\nA id:a\nT\nB id:b\nE q\n"),
+        ],
+        LOST,
+    ),
+    // nor is one back that the undo of its own cut puts back between two
+    // refused ones
+    (
+        "T\nT\nA id:a\nD dep:a\nB id:b\nE dep:b\n",
+        &[
+            Keys(":del 5<CR>:del 1<CR>:del 1,2<CR>"),
+            Outside("D q\nE q\n"),
+            Keys("u"),
+            Keys("u"),
+            Keys("u"),
+            Pastes("T\nT\nA id:a\nB id:b\nD q\nE q\n"),
+        ],
+        LOST,
+    ),
+    (
+        "T\nT\nA id:a\nD dep:a\n",
+        &[
+            Keys(":del 1<CR>:del 1,2<CR>"),
+            Outside("D q\n"),
+            Keys("u"),
+            Keys("u"),
+            Pastes("T\nT\nA id:a\nD q\n"),
+        ],
+        "undid: 1 deleted",
+    ),
+    // and a third, once two are lost
+    (
+        "T\nT\nA id:a\nB id:b\nT\nC id:c\nD dep:a\nE dep:b\nF dep:c\n",
+        &[
+            Keys(":del 2,3<CR>"),
+            Outside("T\n\n\nB id:b\nT\nC id:c\nD q\nE dep:b\nF dep:c\n"),
+            Keys("u"),
+            Keys(":del 1,2<CR>"),
+            Outside("\n\n\n\nT\nC id:c\nD q\nE q\nF dep:c\n"),
+            Keys("u"),
+            Keys(":del 1,2<CR>"),
+            Outside("\n\n\n\n\n\nD q\nE q\nF q\n"),
+            Keys("u"),
+            Keys("Gp"),
+        ],
+        "moved 6 tasks; a dependent of a changed since; dep:a not \
+            restored; a dependent of b changed since; dep:b not restored; \
+            a dependent of c changed since; dep:c not restored",
+    ),
+    // or two more by one step, while one stands
+    (
+        "B id:b\nT\nT\nT\nA id:a\nT\nD dep:a\nE dep:b\n",
+        &[
+            Keys(":del 3,5<CR>"),
+            Outside("B id:b\nT\n\nT\n\nT\nD q\nE dep:b\n"),
+            Keys("u"),
+            Keys(":del 1,3,4<CR>"),
+            Outside("\nT\n\n\n\n\nD q\nE q\n"),
+            Keys("u"),
+            Keys("Gp"),
+        ],
+        "moved 5 tasks; a dependent of a changed since; dep:a not \
+            restored; a dependent of b changed since; dep:b not restored",
+    ),
+    // one of them by the redo refused after an older step
+    (
+        "T\nB id:b\nT\nT\nA id:a\nD dep:a\nE dep:a\nF dep:b\n",
+        &[
+            Keys(":del 1,2<CR>:del 1,3<CR>"),
+            Outside("\n\n\nT\n\nD q\nE\nF\n"),
+            Keys("u"),
+            Keys("Gp"),
+            Keys("u"),
+            Keys("ggjyy"),
+            Outside("\n\n\nT\n\nD q\nE q\nF q\n"),
+            Keys("u"),
+            Keys("<C-r>"),
+            Says(REDO_LOST),
+            Keys("Gp"),
+        ],
+        "moved 4 tasks; a dependent of b changed since; dep:b not \
+            restored; a dependent of a changed since; dep:a not restored",
+    ),
+    // nor is one still lost that a redo of ours put back before the next is
+    // refused, be it a task with an id or a line that others read the same as
+    (
+        "A id:a\nT\nM\nC dep:a\nC\nE\n",
+        &[
+            Keys("ggVjd:replace 2 D<CR>Gp:replace 1 D<CR>"),
+            Keys("uu"),
+            Outside("C\n\n\nM\nM\nD q\nC\nC\nE\n"),
+            Keys("u"),
+            Says(LOST),
+            Keys("u"),
+            Says(LOST),
+            Keys("<C-r>"),
+            Says("redid: moved 2 tasks"),
+            Keys("<C-r>"),
+            Says(REDO_LOST),
+            Keys("Gp"),
+        ],
+        "moved 1 task",
+    ),
+    // or an undo
+    (
+        "A id:a\nB id:b\nO dep:b\nE\n",
+        &[
+            Keys(":replace 4 F<CR>ggddGp:del 1,4<CR>"),
+            Outside("\n\nO q\nF q\n"),
+            Keys("u"),
+            Says(LOST),
+            Keys("u"),
+            Says(LOST),
+            Keys("u"),
+            Says("undid: 1 deleted"),
+            Keys("u"),
+            Says(LOST),
+            Keys("Gp"),
+        ],
+        "moved 2 tasks; a dependent of b changed since; dep:b not restored",
+    ),
+    // one stays lost where a redo moves another to the done file
+    (
+        "A id:a\nO dep:a\nx 2026-09-01 P\nx 2026-09-01 P\nB id:b\nO dep:b\n",
+        &[
+            Keys(":del 1,4<CR>:archive<CR>u"),
+            Outside("O q\nx 2026-09-01 P\nB id:b\nO dep:b\n"),
+            Keys("u"),
+            Says(LOST),
+            Keys("<C-r>:del 2<CR>"),
+            Outside("O q\n\nO q\n"),
+            Keys("u"),
+            Says(LOST),
+            Keys("Gp"),
+        ],
+        "moved 3 tasks; a dependent of a changed since; \
+         dep:a not restored; a dependent of b changed since; \
+         dep:b not restored",
+    ),
+    // one stays lost where a step written since, undone before another was
+    // lost, is redone
+    (
+        "O dep:b\nP dep:a\nB id:b\nT\nA id:a\nE\n",
+        &[
+            Keys(":del 3<CR>:del 3,4<CR>"),
+            Outside("O\nP q\n\n\n\nE\n"),
+            Keys("u"),
+            Says(LOST),
+            Keys(":replace 3 T<CR>u"),
+            Outside("O q\nP q\n\n\n\nE\n"),
+            Keys("u"),
+            Says(LOST),
+            Keys("<C-r>Gp"),
+        ],
+        "moved 3 tasks; a dependent of a changed since; \
+         dep:a not restored; a dependent of b changed since; \
+         dep:b not restored",
+    ),
+    // or where one that puts in another is redone and undone
+    (
+        "O dep:b\nZ id:z\nY dep:z\nP\nB id:b\nT\nE\n",
+        &[
+            Keys(":del 2<CR>:del 4,5<CR>:replace 4 T<CR>u"),
+            Outside("O q\n\nY\nP\n\n\nE\n"),
+            Keys("u"),
+            Says(LOST),
+            Keys("<C-r>u"),
+            Outside("O q\n\nY q\nP\n\n\nE\n"),
+            Keys("u"),
+            Says(LOST),
+            Keys("Gp"),
+        ],
+        "moved 3 tasks; a dependent of b changed since; \
+         dep:b not restored; a dependent of z changed since; \
+         dep:z not restored",
+    ),
+    // or one puts back what another yank lost
+    (
+        "Y dep:z\nO dep:x\nP\nZ id:z\nT\nX id:x\nT\nE\n",
+        &[
+            Keys("ggjjjVjdggjjjVjd"),
+            Outside("Y\nO q\nP\n\n\n\n\nE\n"),
+            Keys("Gpuu"),
+            Says(LOST),
+            Keys("ggjjyy"),
+            Outside("Y q\nO q\nP\n\n\n\n\nE\n"),
+            Keys("u"),
+            Says(LOST),
+            Keys("<C-r>Gp"),
+        ],
+        "moved 2 tasks; a dependent of z changed since; \
+         dep:z not restored",
+    ),
+    // or one that another program put back is replaced: none reads so then
+    (
+        "H dep:g\nG id:g\nO dep:x\nP\nX id:x\nT\nE\n",
+        &[
+            Keys(":del 5,6<CR>"),
+            Outside("H dep:g\nG id:g\nO q\nP\n\n\nE\n"),
+            Keys("u"),
+            Says(LOST),
+            Shown("H dep:g\nG id:g\nO q\nP\nT\n\nE\n"),
+            Keys(":replace 5 W<CR>:del 2<CR>"),
+            Outside("H q\n\nO q\nP\nW\n\nE\n"),
+            Keys("u"),
+            Says(LOST),
+            Keys("Gp"),
+        ],
+        "moved 3 tasks; a dependent of x changed since; \
+         dep:x not restored; a dependent of g changed since; \
+         dep:g not restored",
+    ),
+    // pasted, it stands: the next paste copies it
+    (
+        "A id:a\nT\nO dep:a\n",
+        &[
+            Keys(":del 1,2<CR>"),
+            Outside("\n\nO q\n"),
+            Keys("u"),
+            Says(LOST),
+            Keys("GpGp"),
+        ],
+        "pasted 2 tasks; clipboard not readable — pasted the last yank",
+    ),
+    // though not one the yank has already
+    (
+        "T\nT\nA id:a\nT\nB id:b\nD dep:b\nE dep:a\n",
+        &[
+            Keys("2GV5Gy"),
+            Keys(":del 4,5<CR>"),
+            Outside("T\nT\nA id:a\n\n\nD q\nE dep:a\n"),
+            Keys("u"),
+            Keys(":del 1,3<CR>"),
+            Outside("\nT\n\n\n\nD q\nE q\n"),
+            Keys("u"),
+            Keys("Gp"),
+        ],
+        "moved 4 tasks; a dependent of a changed since; dep:a not \
+            restored; a dependent of b changed since; dep:b not restored",
+    ),
+    // nor is one lost that a later cut takes, and the list has again: one
+    // the undo of its own cut put back,
+    (
+        "T\nT\nA id:a\nD dep:a\nB id:b\nE dep:b\n",
+        &[
+            Keys(":del 2,3<CR>"),
+            Outside("T\n\n\nD q\nB id:b\nE dep:b\n"),
+            Keys("u"),
+            Keys(":del 1<CR>"),
+            Keys("u"),
+            Keys(":del 3<CR>"),
+            Outside("T\nT\n\nD q\n\nE q\n"),
+            Keys("u"),
+            Keys("Gp"),
+        ],
+        "moved 2 tasks; a dependent of a changed since; dep:a not \
+            restored; a dependent of b changed since; dep:b not restored",
+    ),
+    // or one cut before the other was lost
+    (
+        "T\nT\nA id:a\nD dep:a\nB id:b\nE dep:b\n",
+        &[
+            Keys(":del 1<CR>"),
+            Keys(":del 1,2<CR>"),
+            Outside("\n\n\nD q\nB id:b\nE dep:b\n"),
+            Keys("u"),
+            Keys("u"),
+            Keys("<C-r>"),
+            Keys("u"),
+            Keys(":del 3<CR>"),
+            Outside("T\nT\n\nD q\n\nE q\n"),
+            Keys("u"),
+            Keys("Gp"),
+        ],
+        "moved 2 tasks; a dependent of a changed since; dep:a not \
+            restored; a dependent of b changed since; dep:b not restored",
+    ),
+    // but two lost by one step are two, and only one of them is back
+    (
+        "T\nT\nT\nA id:a\nD dep:a\nB id:b\nE dep:b\n",
+        &[
+            Keys(":del 1<CR>"),
+            Keys(":del 1,2,3<CR>"),
+            Outside("\n\n\n\nD q\nB id:b\nE dep:b\n"),
+            Keys("u"),
+            Keys("u"),
+            Keys(":del 3<CR>"),
+            Outside("T\n\n\n\nD q\n\nE q\n"),
+            Keys("u"),
+            Keys("Gp"),
+        ],
+        "moved 4 tasks; a dependent of a changed since; dep:a not \
+            restored; a dependent of b changed since; dep:b not restored",
+    ),
+    // the one that is back is pasted as a copy where the yank is of the
+    // refused cut itself
+    (
+        "T\nA id:a\nT\nT\nD dep:a\n",
+        &[
+            Keys("2GV4Gd"),
+            Outside("T\n\n\nT\n\nD q\n"),
+            Keys("u"),
+            Keys("Gp"),
+        ],
+        "pasted 3 tasks (2 tasks moved); a dependent of a changed since; dep:a not restored",
     ),
     // one yanked of four, of which the list has three again
     (
@@ -1277,6 +1714,35 @@ fn a_removed_task_is_named_by_its_id_only_where_that_id_finds_it() {
     check(&ROWS);
 }
 
+/// The dependents of a dropped cut are looked for by what later cuts did to
+/// each line, whatever it reads: each step is followed once.
+fn looks_for_dependents() {
+    let lost = "4 dependents of i changed since; dep:i not restored";
+    let most = "a dependent of i changed since; dep:i not restored";
+    let looked = [("", ""), (" dep:b", ""), ("", " q"), (" dep:b", " q")];
+    for (dep, edit) in looked {
+        let rows = |end: String| {
+            let rows = (1..=3).map(|i| format!("D{i}{end}\n"));
+            rows.collect::<Vec<_>>().concat()
+        };
+        let waits = rows(format!(" dep:i{dep}"));
+        let todo = format!("T id:i\nS id:s\n{waits}E dep:i\nF dep:s\n");
+        let left = rows(format!("{dep}{edit}"));
+        let left = format!("\n\n{left}E z\nF z\n").leak();
+        let steps = [Keys("dddd"), Outside(left), Keys("uu"), Keys("Gp")];
+        let (back, told) = match edit {
+            "" => ("relinked 1, 2, 3; ", most),
+            _ => ("", lost),
+        };
+        let said = format!(
+            "moved 2 tasks; {back}a dependent of s changed since; dep:s not \
+             restored; {told}"
+        );
+        check(&[(&todo, &steps, &said)]);
+        assert_eq!(SOUGHT.get(), 14, "{dep}{edit}");
+    }
+}
+
 #[test]
 fn a_refused_step_is_dropped_and_its_text_yanked() {
     check(&REFUSED);
@@ -1333,4 +1799,5 @@ fn a_refused_step_is_dropped_and_its_text_yanked() {
         check(&[(&todo, &steps, &said)]);
         assert_eq!(SOUGHT.get(), 2 * n, "{n} lines with{dep}");
     }
+    looks_for_dependents();
 }

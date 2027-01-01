@@ -20,6 +20,14 @@ const LEFT_OFF: OutsideEdit = (
      dep:a not restored",
 );
 
+/// A done task of no words: a cut takes it out of done.txt too.
+const EMPTY: &str = "x 2026-09-01 pri:B\n";
+/// A list with that task above two that are awaited.
+const EMPTY_ONCE: &str = "A id:a\nx 2026-09-01 pri:B\nB dep:a\nC id:c\n\
+    S dep:c\nR dep:z\nZ id:z\n";
+const EMPTY_TWICE: &str =
+    "R dep:z\nx 2026-09-01 pri:B\nx 2026-09-01 pri:B\nZ id:z\n";
+
 /// Rows as in [`super::COUNTED_EDITS`].
 pub(super) const REFUSED_EDITS: &[Counted] = &[
     // two lines of one id go in as copies, and the links go to the last:
@@ -111,7 +119,8 @@ pub(super) const REFUSED_EDITS: &[Counted] = &[
         ],
     ),
     (
-        "A id:a\nH dep:a\nI dep:a\nJ dep:a\nD dep:x\nX id:x\nE dep:y\nY id:y\n",
+        "A id:a\nH dep:a\nI dep:a\nJ dep:a\nD dep:x\nX id:x\nE dep:y\nY \
+         id:y\n",
         "ggyy",
         &[(
             ":del 1<CR>:del 5<CR>:del 6<CR>",
@@ -123,6 +132,96 @@ pub(super) const REFUSED_EDITS: &[Counted] = &[
                  a dependent of y changed since; dep:y not restored; \
                  a dependent of x changed since; dep:x not restored; \
                  a dependent of a changed since; dep:a not restored",
+            ),
+        )],
+    ),
+    // one of two lines that read alike is written on, and put back between:
+    // both stand where they stood
+    (
+        "A id:a\nB id:b\nC dep:a\nC\nD dep:a\nE dep:b\n",
+        "",
+        &[(
+            ":del 1<CR>:append 2 w<CR>\n:del 1<CR>",
+            "uuuGp",
+            (
+                &[
+                    ("\nB id:b\nC\nC\nD\nE dep:b\n", None),
+                    ("\n\nC\nC\nD q\nE q\n", None),
+                ],
+                "\n\nC dep:a\nC\nD q\nE q\nB id:b\nA id:a\n",
+                "moved 2 tasks; relinked 1; a dependent of b changed since; \
+                 dep:b not restored; a dependent of a changed since; \
+                 dep:a not restored",
+            ),
+        )],
+    ),
+    // one of two lines that read alike is written on twice, and the first
+    // write is dropped before the second: no telling which of them stands
+    (
+        "A id:a\nB\nC dep:a\nD dep:a\nC dep:a\n",
+        "",
+        &[(
+            ":del 1<CR>:append 2 x<CR>:append 2 x<CR>u",
+            "u<C-r>uGp",
+            (
+                &[("B\nC\nC\n", None)],
+                "B\nC\nC\nC x x\nA id:a\n",
+                "moved 2 tasks; a dependent of a is gone; \
+                 2 dependents of a changed since; dep:a not restored",
+            ),
+        )],
+    ),
+    // two cuts undone and redone, and refused out of turn: a line whose last
+    // write is undone is told from its twins by what the undo left
+    (
+        "A id:a\nB id:b\nC dep:a\nC dep:a +p\nC dep:b\nC\nE\n",
+        "dd",
+        &[(
+            "ggdd:untag 2 +p<CR>uuu<C-r><C-r>",
+            "uu<C-r>Gp",
+            (
+                &[("C\n\nC\n\nC\nC +p\nC q\nC\nE\n", None)],
+                "C\n\nC\n\nC\nC dep:a +p\nC q\nC\nE\nB id:b\nA id:a\n",
+                "moved 2 tasks; relinked 4; a dependent of b changed since; \
+                 dep:b not restored; a dependent of a changed since; dep:a \
+                 not restored",
+            ),
+        )],
+    ),
+    // a dropped redo wrote the words a dependent had: it may be either line
+    (
+        "A id:a\nC +p\nC dep:a\nM +p\nD dep:a\nE\n",
+        "dd",
+        &[(
+            ":untag 1,3 +p<CR>Gpuuu<C-r><C-r>\nuu",
+            "<C-r>Gp",
+            (
+                &[
+                    ("M\n\nC\nC\nC q\nM\nD q\nE\n", None),
+                    ("M\n\nC\nC\nC q\nM\nD q\nE r\n", None),
+                ],
+                "M\n\nC\nC\nC q\nM\nD q\nE r\nC +p\nM +p\nA id:a\n",
+                "moved 3 tasks; 2 dependents of a changed since; dep:a not \
+                 restored",
+            ),
+        )],
+    ),
+    // one of two lines that read alike is taken out between: no telling which
+    (
+        "A id:a\nB id:b\nE dep:b\nK\nC dep:a\nC\n",
+        "ggVjy",
+        &[(
+            ":del 1<CR>:append 3 w<CR>\n:del 1<CR>",
+            "uuuGp",
+            (
+                &[
+                    ("\nB id:b\nE dep:b\nK w\nC\n", None),
+                    ("\n\nE q\nK q\nC\n", None),
+                ],
+                "\n\nE q\nK q\nC\nB id:b\nK\nA id:a\n",
+                "moved 3 tasks; a dependent of b changed since; \
+                 dep:b not restored; a dependent of a changed since; \
+                 dep:a not restored",
             ),
         )],
     ),
@@ -1367,6 +1466,992 @@ pub(super) const REFUSED_EDITS: &[Counted] = &[
                  2026-09-29 B id:t001\n",
                 "pasted 1 task; relinked 1, 2; a dependent of a changed \
                  since; dep:a not restored",
+            ),
+        )],
+    ),
+    // a line that two cuts took a link of each is where the later left it
+    (
+        "A id:a\nB id:b\nC dep:a dep:b\nD dep:a\nE dep:b\n",
+        "dd",
+        &[
+            (
+                "ggdd",
+                "uuGp",
+                (
+                    &[("\n\nC\nD q\nE q\n", None)],
+                    "\n\nC dep:a dep:b\nD q\nE q\nB id:b\nA id:a\n",
+                    "moved 2 tasks; relinked 1; a dependent of b changed \
+                     since; dep:b not restored; a dependent of a changed \
+                     since; dep:a not restored",
+                ),
+            ),
+            (
+                "ggdd",
+                "uuGp",
+                (
+                    &[("\n\nC\nD\nE q\n", None)],
+                    "\n\nC dep:a dep:b\nD dep:a\nE q\nB id:b\nA id:a\n",
+                    "moved 2 tasks; relinked 1, 2; a dependent of b changed \
+                     since; dep:b not restored",
+                ),
+            ),
+            (
+                "ggdd",
+                "uGp",
+                (
+                    &[("\n\nC\nD q\nE q\n", None)],
+                    "\n\nC dep:b\nD q\nE q\nB id:b\n",
+                    "moved 1 task; relinked 1; a dependent of b changed \
+                     since; dep:b not restored",
+                ),
+            ),
+            // not once a write or a reading came between the two refused
+            (
+                "ggdd",
+                "u:append 1 z<CR>uuGp",
+                (
+                    &[("\n\nC\nD q\nE q\n", None)],
+                    "\n\nC dep:b\nD q\nE q\nB id:b\nA id:a\n",
+                    "moved 2 tasks; relinked 1; a dependent of b changed \
+                     since; dep:b not restored; 2 dependents of a changed \
+                     since; dep:a not restored",
+                ),
+            ),
+            (
+                "ggdd\nu",
+                "uGp",
+                (
+                    &[("\n\nC\nD q\nE q\n", None), ("\n\nC\nD\nE q\n", None)],
+                    "\n\nC dep:b\nD dep:a\nE q\nB id:b\nA id:a\n",
+                    "moved 2 tasks; relinked 1, 2; a dependent of b changed \
+                     since; dep:b not restored; a dependent of a changed \
+                     since; dep:a not restored",
+                ),
+            ),
+            // not where an own edit wrote other words on it
+            (
+                ":append 2 w<CR>:del 1<CR>",
+                "uuuGp",
+                (
+                    &[("\n\nC w\nD q\nE q\n", None)],
+                    "\n\nC dep:b w\nD q\nE q\nB id:b\nC dep:b\nA id:a\n",
+                    "moved 3 tasks; relinked 1; a dependent of b changed \
+                     since; dep:b not restored; 2 dependents of a changed \
+                     since; dep:a not restored",
+                ),
+            ),
+            // and where another program had moved it between the two cuts
+            (
+                "\n:del 2<CR>",
+                "uuGp",
+                (
+                    &[
+                        ("New\n\nB id:b\nC dep:b\nD\nE dep:b\n", None),
+                        ("New\n\n\nC\nD q\nE q\n", None),
+                    ],
+                    "New\n\n\nC dep:a dep:b\nD q\nE q\nB id:b\nA id:a\n",
+                    "moved 2 tasks; relinked 2; a dependent of b changed \
+                     since; dep:b not restored; a dependent of a changed \
+                     since; dep:a not restored",
+                ),
+            ),
+            // where that added one that reads the same, neither is it
+            (
+                "\nggdd",
+                "uuGp",
+                (
+                    &[
+                        ("\nB id:b\nC dep:b\nC dep:b\nD\nE dep:b\n", None),
+                        ("\n\nC\nC\nD q\nE q\n", None),
+                    ],
+                    "\n\nC dep:b\nC dep:b\nD q\nE q\nB id:b\nA id:a\n",
+                    "moved 2 tasks; relinked 1, 2; a dependent of b changed \
+                     since; dep:b not restored; 2 dependents of a changed \
+                     since; dep:a not restored",
+                ),
+            ),
+            (
+                "\nggdd",
+                "uuGp",
+                (
+                    &[
+                        ("\nB id:b\nC dep:b\nC dep:b\nD\nE dep:b\n", None),
+                        ("\n\nC\nC w\nD q\nE q\n", None),
+                    ],
+                    "\n\nC\nC w\nD q\nE q\nB id:b\nA id:a\n",
+                    "moved 2 tasks; 3 dependents of b changed since; dep:b \
+                     not restored; 2 dependents of a changed since; dep:a \
+                     not restored",
+                ),
+            ),
+            // nor the one left where the later cut took the other out
+            (
+                "\n:del 1,3<CR>",
+                "uuGp",
+                (
+                    &[
+                        ("\nB id:b\nC dep:b\nC dep:b\nD\nE dep:b\n", None),
+                        ("\n\nC\n\nD q\nE q\n", None),
+                    ],
+                    "\n\nC dep:b\n\nD q\nE q\nB id:b\nC dep:b\nA id:a\n",
+                    "moved 3 tasks; relinked 1; a dependent of b changed \
+                     since; dep:b not restored; 2 dependents of a changed \
+                     since; dep:a not restored",
+                ),
+            ),
+        ],
+    ),
+    // another that reads as it did is not it, which waits for one only
+    (
+        "A id:a\nB id:b\nC dep:a dep:b\nC dep:b\nD dep:a\nE dep:b\n",
+        "dd",
+        &[
+            (
+                "ggdd",
+                "uuGp",
+                (
+                    &[("\n\nC\nC\nD q\nE q\n", None)],
+                    "\n\nC dep:a dep:b\nC dep:b\nD q\nE q\nB id:b\nA id:a\n",
+                    "moved 2 tasks; relinked 1, 2; a dependent of b changed \
+                     since; dep:b not restored; a dependent of a changed \
+                     since; dep:a not restored",
+                ),
+            ),
+            (
+                "\nggdd",
+                "uuGp",
+                (
+                    &[
+                        ("\nB id:b\nC dep:b w\nC dep:b\nD q\nE dep:b\n", None),
+                        ("\n\nC w\nC\nD q\nE q\n", None),
+                    ],
+                    "\n\nC dep:b w\nC dep:b\nD q\nE q\nB id:b\nA id:a\n",
+                    "moved 2 tasks; relinked 1, 2; a dependent of b changed \
+                     since; dep:b not restored; 2 dependents of a changed \
+                     since; dep:a not restored",
+                ),
+            ),
+            (
+                "\nggdd",
+                "uuGp",
+                (
+                    &[
+                        ("\nB id:b\nC dep:b\nD q\nE dep:b\n", None),
+                        ("\n\nC\nD q\nE q\n", None),
+                    ],
+                    "\n\nC dep:b\nD q\nE q\nB id:b\nA id:a\n",
+                    "moved 2 tasks; relinked 1; a dependent of b changed \
+                     since; dep:b not restored; 2 dependents of a changed \
+                     since; dep:a not restored",
+                ),
+            ),
+        ],
+    ),
+    // nor one that waited for the same task, or that another cut left so
+    (
+        "A id:a\nB id:b\nT dep:b dep:a\nT dep:b\nS dep:a dep:b\n",
+        ":del 2<CR>",
+        &[(
+            "\nggdd",
+            "uuGp",
+            (
+                &[
+                    ("A id:a\n\nT dep:a\nT w\nS dep:a\n", None),
+                    ("\n\nT\nT w\nS q\n", None),
+                ],
+                "\n\nT dep:b dep:a\nT w\nS q\nA id:a\nB id:b\n",
+                "moved 2 tasks; relinked 1; a dependent of a changed since; \
+                 dep:a not restored; 2 dependents of b changed since; dep:b \
+                 not restored",
+            ),
+        )],
+    ),
+    (
+        "A id:a\nB id:b\nT dep:a\nT dep:b\nS dep:a dep:b\n",
+        ":del 2<CR>",
+        &[(
+            "\nggdd",
+            "uuGp",
+            (
+                &[
+                    ("A id:a\n\nT dep:a\nT w\nS dep:a\n", None),
+                    ("\n\nT\nT w\nS q\n", None),
+                ],
+                "\n\nT dep:a\nT w\nS q\nA id:a\nB id:b\n",
+                "moved 2 tasks; relinked 1; a dependent of a changed since; \
+                 dep:a not restored; 2 dependents of b changed since; dep:b \
+                 not restored",
+            ),
+        )],
+    ),
+    (
+        "A id:a\nB id:b\nF id:f\nT dep:a dep:b\nT dep:a dep:f\n\
+         C dep:a dep:b dep:f\n",
+        ":del 2<CR>",
+        &[(
+            ":del 1<CR>:del 1,2<CR>",
+            "uuuGp",
+            (
+                &[("\n\n\n\nT\nC q\n", None)],
+                "\n\n\n\nT dep:a dep:f\nC q\nF id:f\nT\nA id:a\nB id:b\n",
+                "moved 4 tasks; relinked 1; a dependent of f changed since; \
+                 dep:f not restored; 2 dependents of a changed since; dep:a \
+                 not restored; 2 dependents of b changed since; dep:b not \
+                 restored",
+            ),
+        )],
+    ),
+    // nor the line a later cut left so, also of one refused before a reading
+    (
+        "A id:a\nB id:b\nC dep:b\nC dep:a\nD dep:a\n",
+        "dd",
+        &[
+            (
+                "ggdd",
+                "uuGp",
+                (
+                    &[("\n\nC\nC q\nD q\n", None)],
+                    "\n\nC\nC q\nD q\nB id:b\nA id:a\n",
+                    "moved 2 tasks; a dependent of b changed since; \
+                     dep:b not restored; 2 dependents of a changed since; \
+                     dep:a not restored",
+                ),
+            ),
+            (
+                "ggdd\nu",
+                "uGp",
+                (
+                    &[("\n\nC q\nC\nD\n", None), ("\n\nC\nC q\nD q\n", None)],
+                    "\n\nC\nC q\nD q\nB id:b\nA id:a\n",
+                    "moved 2 tasks; a dependent of b changed since; \
+                     dep:b not restored; 2 dependents of a changed since; \
+                     dep:a not restored",
+                ),
+            ),
+        ],
+    ),
+    // also of one refused whole, as a line it wrote names an older cut's id
+    (
+        "Z id:z\nA id:a\nB id:b\nC dep:b\nC dep:a\nD dep:a\nQ dep:z dep:b\n",
+        "dd",
+        &[(
+            "Gpggddggdd\nu",
+            "uGp",
+            (
+                &[
+                    ("\n\n\nC q\nC\nD\nQ dep:z\nZ id:z\n", None),
+                    ("\n\n\nC\nC q\nD q\nQ dep:z\nZ id:z\n", None),
+                ],
+                "\n\n\nC\nC q\nD q\nQ dep:z\nZ id:z\nB id:b\nA id:a\n",
+                "moved 2 tasks; 2 dependents of b changed since; dep:b not \
+                 restored; 2 dependents of a changed since; dep:a not restored",
+            ),
+        )],
+    ),
+    // nor one that read so when it was cut, where an own edit wrote over it
+    (
+        "A id:a\nB id:b\nF id:f\nC\nC dep:a\nS dep:a dep:b\n",
+        "dd",
+        &[(
+            "ggVjd:append 2 t<CR>\n",
+            "uuuGp",
+            (
+                &[("\n\n\nC\n\nS\n", None), ("\n\n\nC\nC\n\nS q\n", None)],
+                "\n\n\nC\nC\n\nS q\nB id:b\nF id:f\nA id:a\n",
+                "moved 3 tasks; a dependent of b changed since; dep:b not \
+                 restored; 2 dependents of a changed since; dep:a not \
+                 restored",
+            ),
+        )],
+    ),
+    // nor its twin, where an own edit wrote over one that read so
+    (
+        "A id:a\nB id:b\nC dep:a\nC\nD dep:a\nE dep:b\n",
+        "dd",
+        &[(
+            ":append 2 t<CR>\n:del 1<CR>",
+            "uuuGp",
+            (
+                &[
+                    ("\nB id:b\nC\nC\nD q\nE dep:b\n", None),
+                    ("\n\nC\nC\nD q\nE q\n", None),
+                ],
+                "\n\nC\nC\nD q\nE q\nB id:b\nA id:a\n",
+                "moved 2 tasks; a dependent of b changed since; dep:b not \
+                 restored; 2 dependents of a changed since; dep:a not \
+                 restored",
+            ),
+        )],
+    ),
+    // nor another put where it was, which a later edit made read so
+    (
+        "A id:a\nB id:b\nC dep:a\nD dep:a\nE dep:b\n",
+        "dd",
+        &[(
+            ":append 2 t<CR>\n:replace 2 C dep:b<CR>:del 1<CR>",
+            "uuuuGp",
+            (
+                &[
+                    ("\nB id:b\nC z\nD\nE dep:b\n", None),
+                    ("\n\nC\nD q\nE q\n", None),
+                ],
+                "\n\nC dep:b\nD q\nE q\nB id:b\nC z\nA id:a\n",
+                "moved 3 tasks; relinked 1; a dependent of b changed since; \
+                 dep:b not restored; 2 dependents of a changed since; dep:a \
+                 not restored",
+            ),
+        )],
+    ),
+    // nor one that reads so in another place, or where its twin had a link
+    (
+        "S dep:a\nD dep:a\nA id:a\nD\n",
+        ":del 3<CR>",
+        &[(
+            "",
+            "uGp",
+            (
+                &[("D\nD\n\nS w\n", None)],
+                "D\nD\n\nS w\nA id:a\n",
+                "moved 1 task; 2 dependents of a changed since; dep:a not \
+                 restored",
+            ),
+        )],
+    ),
+    (
+        "A id:a\nB id:b\nD dep:b\nE\nE dep:a\n",
+        ":del 1<CR>",
+        &[(
+            "ggdd",
+            "uuggP",
+            (
+                &[("New\n\n\nE\nE\nE q\nD dep:b\n", None)],
+                "B id:b\nA id:a\nNew\n\n\nE\nE\nE q\nD dep:b\n",
+                "moved 2 tasks; a dependent of b changed since; dep:b not \
+                 restored; a dependent of a changed since; dep:a not restored",
+            ),
+        )],
+    ),
+    (
+        "D\nD dep:a\nB id:b\nA id:a\nS dep:b dep:a\n",
+        ":del 4<CR>",
+        &[(
+            "\n4Gdd",
+            "uuGp",
+            (
+                &[
+                    ("D\nD\nD\nB id:b\n\nS dep:b\n", None),
+                    ("D\nD\nD dep:a\n\n\nS q\n", None),
+                ],
+                "D\nD\nD dep:a\n\n\nS q\nB id:b\nA id:a\n",
+                "moved 2 tasks; a dependent of b changed since; dep:b not \
+                 restored; 2 dependents of a changed since; dep:a not \
+                 restored",
+            ),
+        )],
+    ),
+    (
+        "A id:a\nB id:b\nF id:f\nC dep:f\nC dep:a\nD dep:a\nG dep:b\n",
+        "dd",
+        &[(
+            ":del 2<CR>:del 3<CR>\nu",
+            "uuGp",
+            (
+                &[
+                    ("\n\n\nC q\nC\nD\nG\n", None),
+                    ("\n\n\nC\nC q\nD q\nG q\n", None),
+                ],
+                "\n\n\nC\nC q\nD q\nG q\nF id:f\nA id:a\n",
+                "moved 2 tasks; a dependent of f changed since; \
+                 dep:f not restored; 2 dependents of a changed since; \
+                 dep:a not restored",
+            ),
+        )],
+    ),
+    // also one of three, and one of two ids that one cut took
+    (
+        "A id:a\nB id:b\nF id:f\nC dep:a dep:b dep:f\nG dep:f\n",
+        "dd",
+        &[(
+            "ggdd:del 1<CR>",
+            "uuuGp",
+            (
+                &[("\n\n\nC\nG q\n", None)],
+                "\n\n\nC dep:a dep:b dep:f\nG q\nF id:f\nB id:b\nA id:a\n",
+                "moved 3 tasks; relinked 1; a dependent of f changed since; \
+                 dep:f not restored",
+            ),
+        )],
+    ),
+    (
+        "A id:a\nF id:f\nB id:b\nC dep:a dep:b dep:f\nE dep:b\n",
+        "Vjd",
+        &[(
+            "ggdd",
+            "uuGp",
+            (
+                &[("\n\n\nC\nE q\n", None)],
+                "\n\n\nC dep:a dep:b dep:f\nE q\nB id:b\nA id:a\nF id:f\n",
+                "moved 3 tasks; relinked 1; a dependent of b changed since; \
+                 dep:b not restored",
+            ),
+        )],
+    ),
+    // the step undone last wrote last: another line has the words the first
+    // left on the one that waited
+    (
+        "A id:a\nC dep:a\nC\nD dep:a\n",
+        "dd",
+        &[(
+            ":replace 2 M<CR>Gpuuggyy",
+            "<C-r><C-r>Gp",
+            (
+                &[("\nC q\nC\nM\nD it\n", None)],
+                "\nC q\nC\nM\nD it\nA id:a\n",
+                "moved 1 task; 2 dependents of a changed since; dep:a not \
+                 restored",
+            ),
+        )],
+    ),
+    // and so where no undo came between
+    (
+        "A id:a\nC dep:a\nM\nD dep:a\n",
+        "dd",
+        &[(
+            ":replace 2 C<CR>ggyy",
+            "uuGp",
+            (
+                &[("\nC q\nC\nM\nD it\n", None)],
+                "\nC q\nC\nM\nD it\nA id:a\n",
+                "moved 1 task; 2 dependents of a changed since; dep:a not \
+                 restored",
+            ),
+        )],
+    ),
+    // a later step, or another program, can leave the words the first cut left
+    // on a line that is another: it is not told for the one that waited
+    (
+        "A id:a\nB id:b\nC dep:a\nD dep:b\nC\n(A) D\n(A) X\nE\n",
+        ":del 2<CR>:del 1<CR>",
+        &[(
+            ":depri 4,5<CR>",
+            "uuuGp",
+            (
+                &[("\nC\n\n\nC q\nD q\n\nD\nX q\nE\n", None)],
+                "\nC\n\n\nC q\nD q\n\nD\nX q\nE\nA id:a\nB id:b\n",
+                "moved 2 tasks; a dependent of a changed since; dep:a not \
+                 restored; a dependent of b changed since; dep:b not \
+                 restored",
+            ),
+        )],
+    ),
+    (
+        "A id:a\nB id:b\nC dep:a\nD dep:b\nC\n",
+        ":del 2<CR>:del 1<CR>",
+        &[(
+            "",
+            "uuGp",
+            (
+                &[("\n\nC\nD\nC q\nD q\nC q\n", None)],
+                "\n\nC\nD\nC q\nD q\nC q\nA id:a\nB id:b\n",
+                "moved 2 tasks; a dependent of a changed since; dep:a not \
+                 restored; a dependent of b changed since; dep:b not \
+                 restored",
+            ),
+        )],
+    ),
+    // one that may be another at the second cut has no link of the first
+    (
+        "Old\nBeta dep:a dep:z\nAlpha id:a\nZed id:z\nQ dep:z\n",
+        ":del 3<CR>",
+        &[(
+            "\n:del 3<CR>",
+            "uuGp",
+            (
+                &[
+                    ("Beta dep:z\nNew\n\nZed id:z\nQ dep:z\n", None),
+                    ("Beta\nNew\n\n\nQ q\n", None),
+                ],
+                "Beta dep:z\nNew\n\n\nQ q\nZed id:z\nAlpha id:a\n",
+                "moved 2 tasks; relinked 1; a dependent of z changed since; \
+                 dep:z not restored; a dependent of a changed since; dep:a \
+                 not restored",
+            ),
+        )],
+    ),
+    // a lost line moves in once, whatever reads the same in done.txt: the next
+    // paste makes a copy
+    (
+        "x 2026-09-01 Old\nA id:a\nB dep:a\n",
+        ":del 1,2<CR>",
+        &[(
+            "",
+            "uGpGp",
+            (
+                &[("\n\nB q\n", None)],
+                "\n\nB q\nx 2026-09-01 Old\nA id:a\n\
+                 2026-09-29 Old id:t001\n2026-09-29 A id:t002\n",
+                "pasted 2 tasks",
+            ),
+        )],
+    ),
+    // also where two steps lost one each
+    (
+        "x 2026-09-01 Old\nA id:a\nB dep:a\n\
+         x 2026-09-01 Old\nC id:c\nD dep:c\n",
+        ":set noauto_archive<CR>:del 1,2<CR>:del 2,3<CR>",
+        &[(
+            "",
+            "uuGpGp",
+            (
+                &[("\n\nB q\n\n\nD q\n", None)],
+                "\n\nB q\n\n\nD q\n\
+                 x 2026-09-01 Old\nC id:c\nx 2026-09-01 Old\nA id:a\n\
+                 2026-09-29 Old id:t001\n2026-09-29 C id:t002\n\
+                 2026-09-29 Old id:t003\n2026-09-29 A id:t004\n",
+                "pasted 4 tasks",
+            ),
+        )],
+    ),
+    (
+        "x 2026-09-01 Old\nA id:a\nB dep:a\nC id:c\nD dep:c\n",
+        ":del 4<CR>:del 1,2<CR>",
+        &[(
+            "",
+            "uuGpGp",
+            (
+                &[("\n\nB q\n\nD q\n", None)],
+                "\n\nB q\n\nD q\nx 2026-09-01 Old\nA id:a\nC id:c\n\
+                 2026-09-29 Old id:t001\n2026-09-29 A id:t002\n\
+                 2026-09-29 C id:t003\n",
+                "pasted 3 tasks",
+            ),
+        )],
+    ),
+    // a task that has an id is not lost once it is back, in either file
+    (
+        "T id:t\nA id:a\nB dep:a\n",
+        ":del 1,2<CR>",
+        &[
+            (
+                "",
+                "uGp",
+                (
+                    &[("\n\nB q\n", Some("T id:t\n"))],
+                    "\n\nB q\nA id:a\n",
+                    "moved 1 task; a dependent of a changed since; dep:a not \
+                     restored",
+                ),
+            ),
+            (
+                "",
+                "uGp",
+                (
+                    &[("T id:t\n\nB q\n", None)],
+                    "T id:t\n\nB q\nA id:a\n",
+                    "moved 1 task; a dependent of a changed since; dep:a not \
+                     restored",
+                ),
+            ),
+        ],
+    ),
+    // nor where another line of it stands
+    (
+        "T id:t\nA id:a\nB dep:a\nT id:t\n",
+        ":del 1,2<CR>",
+        &[(
+            "",
+            "uGp",
+            (
+                &[("\n\nB q\nT id:t\n", None)],
+                "\n\nB q\nT id:t\nA id:a\n",
+                "moved 1 task; a dependent of a changed since; dep:a not \
+                 restored",
+            ),
+        )],
+    ),
+    (
+        "T id:t\nT id:t\nA id:a\nB dep:a\n",
+        ":del 1,3<CR>",
+        &[(
+            "",
+            "uGp",
+            (
+                &[("\nT id:t\n\nB q\n", None)],
+                "\nT id:t\n\nB q\nA id:a\n",
+                "moved 1 task; a dependent of a changed since; dep:a not \
+                 restored",
+            ),
+        )],
+    ),
+    // nor is another one that was cut, once one line of it is back
+    (
+        "T id:t\nT id:t\nA id:a\nB dep:a\n",
+        ":del 1,2,3<CR>",
+        &[(
+            "",
+            "uGp",
+            (
+                &[("T id:t\n\n\nB q\n", None)],
+                "T id:t\n\n\nB q\nA id:a\n",
+                "moved 1 task; a dependent of a changed since; dep:a not \
+                 restored",
+            ),
+        )],
+    ),
+    // at a later refused undo too; where none is back, two cuts lost one task
+    (
+        "T id:t\nT id:t\nA id:a\nB dep:a\nC id:c\nD dep:c\n",
+        ":del 5<CR>:del 1,2,3<CR>",
+        &[(
+            "\nu",
+            "uGp",
+            (
+                &[
+                    ("\n\n\nB q\n\nD\n", None),
+                    ("T id:t\n\n\nB q\n\nD q\n", None),
+                ],
+                "T id:t\n\n\nB q\n\nD q\nA id:a\nC id:c\n",
+                "moved 2 tasks; a dependent of a changed since; dep:a not \
+                 restored; a dependent of c changed since; dep:c not \
+                 restored",
+            ),
+        )],
+    ),
+    (
+        "T id:t\nT id:t\nA id:a\nB dep:a\nC id:c\nD dep:c\n",
+        ":del 1,5<CR>:del 1,2<CR>",
+        &[(
+            "",
+            "uuGp",
+            (
+                &[("\n\n\nB q\n\nD q\n", None)],
+                "\n\n\nB q\n\nD q\nT id:t\nA id:a\nC id:c\n",
+                "moved 3 tasks; a dependent of a changed since; dep:a not \
+                 restored; a dependent of c changed since; dep:c not \
+                 restored",
+            ),
+        )],
+    ),
+    // also where a write of ours puts in one more line of it between
+    (
+        "T id:t\nT id:t\nA id:a\nB dep:a\nC id:c\nD dep:c\n",
+        ":del 1,5<CR>:del 1,2<CR>",
+        &[(
+            "\nu:restore done:1<CR>",
+            "uuGp",
+            (
+                &[
+                    ("\n\n\nB q\n\nD\n", Some("x 2026-09-01 T id:t\n")),
+                    ("\n\n\nB q\n\nD q\n", Some("x 2026-09-01 T id:t\n")),
+                ],
+                "\n\n\nB q\n\nD q\n2026-09-29 T id:t001\nA id:a\nC id:c\n",
+                "pasted 3 tasks (2 tasks moved); a dependent of a changed \
+                 since; dep:a not restored; a dependent of c changed since; \
+                 dep:c not restored",
+            ),
+        )],
+    ),
+    // one of the same id with other words is another line: it is still lost
+    (
+        "T id:t\nT two id:t\nA id:a\nB dep:a\n",
+        ":del 1,2,3<CR>",
+        &[(
+            "",
+            "uGp",
+            (
+                &[("\n\n\nB q\nT id:t\n", None)],
+                "\n\n\nB q\nT id:t\n2026-09-29 T two id:t001\nA id:a\n",
+                "pasted 2 tasks (1 task moved); a dependent of a changed since; dep:a not \
+                 restored",
+            ),
+        )],
+    ),
+    // a line moves in once also where one that stood beside it went to
+    // done.txt since
+    (
+        "x 2026-09-01 Old\nA id:a\nB dep:a\nx 2026-09-01 Old\n",
+        ":del 1,2<CR>",
+        &[(
+            "",
+            "u:archive<CR>GpGp",
+            (
+                &[("\n\nB q\nx 2026-09-01 Old\n", None)],
+                "B q\nx 2026-09-01 Old\nA id:a\n\
+                 2026-09-29 Old id:t001\n2026-09-29 A id:t002\n",
+                "pasted 2 tasks",
+            ),
+        )],
+    ),
+    // or where a line of done.txt that reads the same is taken out since
+    (
+        "x 2026-09-01 Old\nA id:a\nB dep:a\nx 2026-09-01 Old\n",
+        ":del 1,2<CR>",
+        &[(
+            "",
+            "u:restore done:1<CR>GpGp",
+            (
+                &[("\n\nB q\nx 2026-09-01 Old\n", None)],
+                "\n\nB q\nx 2026-09-01 Old\nOld\nx 2026-09-01 Old\nA id:a\n\
+                 2026-09-29 Old id:t001\n2026-09-29 A id:t002\n",
+                "pasted 2 tasks",
+            ),
+        )],
+    ),
+    // or where it was moved in and cut once before
+    (
+        "x 2026-09-01 Old\nA id:a\nB dep:a\n",
+        "ggVjd",
+        &[(
+            "GpggjVjd",
+            "uuuGpGp",
+            (
+                &[("\n\nB q\n\n\n", None)],
+                "\n\nB q\n\n\nx 2026-09-01 Old\nA id:a\n\
+                 2026-09-29 Old id:t001\n2026-09-29 A id:t002\n",
+                "pasted 2 tasks",
+            ),
+        )],
+    ),
+    // one of two that were cut is back: the other is still lost
+    (
+        "x 2026-09-01 Old\nx 2026-09-01 Old\nA id:a\nB dep:a\nC id:c\n\
+         D dep:c\n",
+        ":del 5<CR>:del 1,2,3<CR>",
+        &[(
+            "",
+            "uuGp",
+            (
+                &[("x 2026-09-01 Old\n\n\nB q\n\nD q\n", None)],
+                "x 2026-09-01 Old\n\n\nB q\n\nD q\nx 2026-09-01 Old\n\
+                 A id:a\nC id:c\n",
+                "moved 3 tasks; a dependent of a changed since; dep:a not \
+                 restored; a dependent of c changed since; dep:c not \
+                 restored",
+            ),
+        )],
+    ),
+    // one that is back in done.txt at the next refused undo is lost no more
+    (
+        "x 2026-09-01 Old\nA id:a\nB dep:a\nC id:c\nD dep:c\n",
+        ":del 4<CR>:del 1,2<CR>",
+        &[(
+            "\nu",
+            "uGp",
+            (
+                &[
+                    ("\n\nB q\n\nD\n", None),
+                    (
+                        "\n\nB q\n\nD q\n",
+                        Some("x 2026-09-01 Old\nx 2026-09-01 Old\n"),
+                    ),
+                ],
+                "\n\nB q\n\nD q\nA id:a\nC id:c\n",
+                "moved 2 tasks; a dependent of a changed since; dep:a not \
+                 restored; a dependent of c changed since; dep:c not \
+                 restored",
+            ),
+        )],
+    ),
+    // of two that read alike the one of the file that misses it is lost
+    (
+        EMPTY_ONCE,
+        "",
+        &[
+            (
+                "\nGkVjd\nu:del 1,2<CR>\nu\n:del id:c<CR>",
+                "uGp",
+                (
+                    &[
+                        (EMPTY_ONCE, Some(EMPTY)),
+                        (
+                            "A id:a\nx 2026-09-01 pri:B\nB dep:a\nC id:c\n\
+                             S dep:c\nR q\n",
+                            None,
+                        ),
+                        ("\n\nB q\nC id:c\nS dep:c\nR q\n", None),
+                        ("\n\nB q\nC id:c\nS dep:c\nR q\n", Some(EMPTY)),
+                        ("\n\nB q\n\nS q\nR q\n", None),
+                    ],
+                    "\n\nB q\n\nS q\nR q\nZ id:z\nA id:a\n\
+                     x 2026-09-01 pri:B\nC id:c\n",
+                    "moved 4 tasks; a dependent of z changed since; dep:z \
+                     not restored; a dependent of a changed since; dep:a not \
+                     restored; a dependent of c changed since; dep:c not \
+                     restored",
+                ),
+            ),
+            (
+                "\nGkVjd\nu:del 1,2<CR>\nu\n:del id:c<CR>",
+                "uGp",
+                (
+                    &[
+                        (EMPTY_ONCE, Some(EMPTY)),
+                        (
+                            "A id:a\nx 2026-09-01 pri:B\nB dep:a\nC id:c\n\
+                             S dep:c\nR q\n",
+                            None,
+                        ),
+                        ("\n\nB q\nC id:c\nS dep:c\nR q\n", None),
+                        (
+                            "\nx 2026-09-01 pri:B\nB q\nC id:c\nS dep:c\n\
+                             R q\n",
+                            None,
+                        ),
+                        ("\nx 2026-09-01 pri:B\nB q\n\nS q\nR q\n", None),
+                    ],
+                    "\nx 2026-09-01 pri:B\nB q\n\nS q\nR q\nZ id:z\n\
+                     (B) 2026-09-29 id:t001\nA id:a\nC id:c\n",
+                    "pasted 4 tasks (3 tasks moved); a dependent of z \
+                     changed since; dep:z not restored; a dependent of a \
+                     changed since; dep:a not restored; a dependent of c \
+                     changed since; dep:c not restored",
+                ),
+            ),
+        ],
+    ),
+    // also where one cut took one of each file, and another stands
+    (
+        EMPTY_TWICE,
+        "",
+        &[
+            (
+                "\njjVGdggyy",
+                "uGp",
+                (
+                    &[
+                        (EMPTY_TWICE, Some(EMPTY)),
+                        ("R q\nx 2026-09-01 pri:B\n", Some(EMPTY)),
+                    ],
+                    "R q\nx 2026-09-01 pri:B\nx 2026-09-01 pri:B\nZ id:z\n",
+                    "moved 2 tasks; a dependent of z changed since; dep:z \
+                     not restored",
+                ),
+            ),
+            (
+                "\njjVGkdggyy",
+                "uGp",
+                (
+                    &[
+                        (
+                            EMPTY_TWICE,
+                            Some("x 2026-09-01 pri:B\nx 2026-09-01 pri:B\n"),
+                        ),
+                        (
+                            "R q\nx 2026-09-01 pri:B\nx 2026-09-01 pri:B\n",
+                            Some(EMPTY),
+                        ),
+                    ],
+                    "R q\nx 2026-09-01 pri:B\nx 2026-09-01 pri:B\nZ id:z\n\
+                     (B) 2026-09-29 id:t001\n",
+                    "pasted 2 tasks (1 task moved); a dependent of z changed \
+                     since; dep:z not restored",
+                ),
+            ),
+            // both are back, in todo.txt
+            (
+                "\njjVGdggyy",
+                "uGp",
+                (
+                    &[
+                        (EMPTY_TWICE, Some(EMPTY)),
+                        (
+                            "R q\nx 2026-09-01 pri:B\nx 2026-09-01 pri:B\n\
+                             x 2026-09-01 pri:B\n",
+                            Some(""),
+                        ),
+                    ],
+                    "R q\nx 2026-09-01 pri:B\nx 2026-09-01 pri:B\n\
+                     x 2026-09-01 pri:B\nZ id:z\n",
+                    "moved 1 task; a dependent of z changed since; dep:z not \
+                     restored",
+                ),
+            ),
+        ],
+    ),
+    // two cuts took one each of todo.txt, where another stands in done.txt
+    (
+        "A id:a\nx 2026-09-01 pri:B\nB dep:a\nC id:c\nx 2026-09-01 pri:B\n\
+         S dep:c\nx 2026-09-01 pri:B\n",
+        "",
+        &[(
+            "\n:del 1,2<CR>\nu\n:del 2,3<CR>",
+            "uGp",
+            (
+                &[
+                    (
+                        "A id:a\nx 2026-09-01 pri:B\nB dep:a\nC id:c\n\
+                         x 2026-09-01 pri:B\nS dep:c\nx 2026-09-01 pri:B\n",
+                        Some(EMPTY),
+                    ),
+                    (
+                        "\n\nB q\nC id:c\nx 2026-09-01 pri:B\nS dep:c\n\
+                         x 2026-09-01 pri:B\n",
+                        None,
+                    ),
+                    (
+                        "\n\nB q\nC id:c\nx 2026-09-01 pri:B\nS dep:c\n\
+                         x 2026-09-01 pri:B\n",
+                        None,
+                    ),
+                    ("\n\nB q\n\n\nS q\nx 2026-09-01 pri:B\n", None),
+                ],
+                "\n\nB q\n\n\nS q\nx 2026-09-01 pri:B\nA id:a\n\
+                 x 2026-09-01 pri:B\nC id:c\nx 2026-09-01 pri:B\n",
+                "moved 4 tasks; a dependent of a changed since; dep:a not \
+                 restored; a dependent of c changed since; dep:c not restored",
+            ),
+        )],
+    ),
+    // one of todo.txt that was back before a later cut is not missed twice
+    (
+        "x 2026-09-01 pri:B\nC id:c\nA id:a\nx 2026-09-01 pri:B\nB dep:a\n\
+         S dep:c\nR dep:z\nZ id:z\nx 2026-09-01 pri:B\n",
+        "",
+        &[(
+            "\nGkkVjjd\nu\n:del 1,2<CR>\nu\n:del 2,3<CR>",
+            "uGp",
+            (
+                &[
+                    (
+                        "x 2026-09-01 pri:B\nC id:c\nA id:a\n\
+                         x 2026-09-01 pri:B\nB dep:a\nS dep:c\nR dep:z\n\
+                         Z id:z\nx 2026-09-01 pri:B\n",
+                        Some(EMPTY),
+                    ),
+                    (
+                        "x 2026-09-01 pri:B\nC id:c\nA id:a\n\
+                         x 2026-09-01 pri:B\nB dep:a\nS dep:c\nR q\n\n\n",
+                        None,
+                    ),
+                    (
+                        "x 2026-09-01 pri:B\nC id:c\nA id:a\n\
+                         x 2026-09-01 pri:B\nB dep:a\nS dep:c\nR q\n\
+                         x 2026-09-01 pri:B\n\n",
+                        None,
+                    ),
+                    (
+                        "\n\nA id:a\nx 2026-09-01 pri:B\nB dep:a\nS q\nR q\n\
+                         x 2026-09-01 pri:B\n\n",
+                        None,
+                    ),
+                    (
+                        "x 2026-09-01 pri:B\n\nA id:a\nx 2026-09-01 pri:B\n\
+                         B dep:a\nS q\nR q\nx 2026-09-01 pri:B\n\n",
+                        None,
+                    ),
+                    (
+                        "x 2026-09-01 pri:B\n\n\n\nB q\nS q\nR q\n\
+                         x 2026-09-01 pri:B\n\n",
+                        None,
+                    ),
+                ],
+                "x 2026-09-01 pri:B\n\n\n\nB q\nS q\nR q\n\
+                 x 2026-09-01 pri:B\nZ id:z\nx 2026-09-01 pri:B\n\
+                 (B) 2026-09-29 id:t001\nC id:c\nA id:a\n\n",
+                "pasted 5 tasks (4 tasks moved); a dependent of z changed \
+                 since; dep:z not restored; a dependent of c changed since; \
+                 dep:c not restored; a dependent of a changed since; dep:a \
+                 not restored",
             ),
         )],
     ),

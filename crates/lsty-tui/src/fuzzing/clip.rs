@@ -1392,10 +1392,11 @@ fn own_words(line: &[u8]) -> Vec<Vec<u8>> {
 }
 
 /// The lines only a dropped step held, which would have given back the files
-/// `back` for those it `left`: each line it took out that `now` lacks, but
-/// for one whose words a line it wrote has; and whether it surely was: no
-/// line at all that it left has them, past the marks and dates it starts
-/// with, which a step may have written alone.
+/// `back` for those it `left`: each text it took out that `now` has fewer
+/// lines of than it read, but for one whose words a line it wrote has; and
+/// whether it surely was: no line of `now` reads so, and none at all that it
+/// left has them, past the marks and dates it starts with, which a step may
+/// have written alone.
 pub(super) fn lost<'s>(
     [back, left]: &'s [Files; 2],
     now: &Files,
@@ -1419,9 +1420,9 @@ pub(super) fn lost<'s>(
         is.iter().any(|l| bare_words(l) == words)
     };
     (was.iter().copied())
-        .filter(|l| !blank(l) && !here.contains(l) && more(l, &was, &is))
+        .filter(|l| !blank(l) && more(l, &was, &here) && more(l, &was, &is))
         .filter(|l| !came(l))
-        .map(|l| (l, !stands(l)))
+        .map(|l| (l, !stands(l) && !here.contains(&l)))
         .collect()
 }
 

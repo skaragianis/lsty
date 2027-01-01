@@ -500,6 +500,7 @@ impl Model {
             record,
             touched: &touched,
             step: Stepped::New(step),
+            back: None,
             stands,
         });
         let from = self.cursor_place();
@@ -612,6 +613,7 @@ impl Model {
             self.settle_owed();
             self.live.landed = self.finish_links(whole);
         }
+        self.read_unshown(read);
         let unmade = self.hist.unmade(read.unwrap_or(&self.snap));
         if !unmade.is_empty() {
             self.settle_owed();
@@ -619,6 +621,7 @@ impl Model {
         for step in unmade {
             self.unmake_links(step);
         }
+        self.count_found();
         // before the write of the same key takes its room
         self.end_unmaking();
     }

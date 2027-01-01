@@ -4,6 +4,7 @@
 use std::{
     cell::{Cell, OnceCell},
     collections::HashSet,
+    ops::Range,
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -594,6 +595,25 @@ impl StagedFile {
         raw: Arc<[u8]>,
         path: Path,
     ) -> usize {
+        let first = self.all.len();
+        self.hold(Row::added(raw, path, None));
+        self.place(after, first).start
+    }
+
+    /// Takes in `row`, made with [`Row::added`], on no line until
+    /// [`StagedFile::place`] puts it on one.
+    pub(super) fn hold(&mut self, row: Row) {
+        self.all.push(row);
+    }
+
+    /// As [`StagedFile::insert`], the rows held from index `first` on as one
+    /// block: what goes below it moves once, however many they are. Their
+    /// indexes.
+    pub(super) fn place(
+        &mut self,
+        after: usize,
+        first: usize,
+    ) -> Range<usize> {
         let mut at = self.run_start(after);
         while let Some(&next) = self.order.get(at) {
             let row = &self.all[next];
@@ -603,11 +623,23 @@ impl StagedFile {
             }
             at += 1;
         }
-        let index = self.all.len();
-        self.log(index);
-        self.all
-            .push(Row::added(raw, path, u32::try_from(after).ok()));
-        self.order.insert(at, index);
+        let anchor = u32::try_from(after).ok();
+        let new = first..self.all.len();
+        for row in self.all.iter_mut().skip(first) {
+            row.anchor = anchor;
+            // one asked for before it stood has none
+            row.slot.set(Slot::UNKNOWN);
+        }
+        self.order.splice(at..at, new.clone());
+        for (at, index) in (at..).zip(new.clone()) {
+            self.log(index);
+            self.placed(after, at);
+        }
+        new
+    }
+
+    /// Notes that a line added after original line `after` went in at `at`.
+    fn placed(&mut self, after: usize, at: usize) {
         self.tail = Some(Tail { after, at });
         let (k, last) = self.below.get();
         if self.fresh.get() == usize::MAX {
@@ -619,7 +651,6 @@ impl StagedFile {
             self.below.set((0, 0));
             self.fresh.set(self.fresh.get().min(at));
         }
-        index
     }
 
     /// Where the lines added after original line `after` begin: for the

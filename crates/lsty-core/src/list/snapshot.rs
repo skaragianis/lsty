@@ -513,6 +513,10 @@ pub(super) struct Vain {
     pub(super) name: Option<[u8; FIRST_LENGTH]>,
 }
 
+/// Lines of both files ([`Snapshot::near`]), and how many of them, the
+/// first, are of the todo file.
+pub type Near = (Vec<Arc<[u8]>>, usize);
+
 /// Both files as read at one moment, with derived state.
 #[derive(Clone, Debug)]
 pub struct Snapshot {
@@ -655,7 +659,7 @@ impl Snapshot {
     /// The lines of both files that may be one of `texts`: all that are, and
     /// few others. To look for each in a set costs a hash of all its text.
     #[must_use]
-    pub fn near(&self, texts: &[&[u8]]) -> Vec<Arc<[u8]>> {
+    pub fn near(&self, texts: &[&[u8]]) -> Near {
         let bits = (texts.len() * 32).next_power_of_two().max(64);
         let mut seen = vec![0_u64; bits / 64];
         let place = |raw: &[u8]| {
@@ -665,13 +669,17 @@ impl Snapshot {
         for (at, bit) in texts.iter().map(|raw| place(raw)) {
             seen[at] |= bit;
         }
-        let lines =
-            [&self.todo, &self.done].into_iter().flat_map(|f| &f.lines);
-        let lines = lines.filter(|line| {
-            let (at, bit) = place(line.raw());
-            seen[at] & bit != 0
-        });
-        lines.map(Line::shared).collect()
+        let of = |file: &File| {
+            let lines = file.lines.iter().filter(|line| {
+                let (at, bit) = place(line.raw());
+                seen[at] & bit != 0
+            });
+            lines.map(Line::shared).collect::<Vec<_>>()
+        };
+        let mut all = of(&self.todo);
+        let todo = all.len();
+        all.append(&mut of(&self.done));
+        (all, todo)
     }
 
     /// Takes the snapshot apart, so a rebuild can reuse the files.

@@ -1,43 +1,67 @@
 //! Which links a paste leaves off: those that are loose ([`Relink::loose`])
 //! and would be on a loop.
 
-use std::{
-    cell::{Cell, OnceCell},
-    collections::HashMap,
-};
+use std::{cell::OnceCell, collections::HashMap};
 
 use super::{Moved, Pasted, Relink};
 use crate::{
     errs::{FoundId, Name, Nr},
-    list::{Graph, Rounds, Task},
+    list::{Graph, Rounds, Snapshot, Task},
     ops::tx::Tx,
     todotxt::raw_deps,
 };
 
-/// Whether a link that `moved` gives back is loose.
-pub(in crate::ops) fn has_loose(moved: &[Moved<'_>]) -> bool {
-    moved.iter().any(|m| m.relink.iter().any(|r| r.loose))
+/// What each line put in waits for, as the check of its `dep:` ids met it.
+#[derive(Default)]
+pub(in crate::ops) struct Waits {
+    /// By index, the task as read that each id finds, if one; those of one
+    /// line after another.
+    to: Vec<Option<usize>>,
+    /// Where those of each line end.
+    ends: Vec<usize>,
 }
 
-/// The links a paste leaves off, in the order of the line of the dependent
-/// and the id of the line yanked, the first that the message says of them with
-/// the loop it would be on: one loop is named, whatever their number.
-pub(super) struct Off<'a>(Vec<(Key<'a>, Loop)>);
+impl Waits {
+    /// Adds what an id of the line finds.
+    pub(in crate::ops) fn add(&mut self, to: Option<usize>) {
+        self.to.push(to);
+    }
+
+    /// Ends the line.
+    pub(in crate::ops) fn end_line(&mut self) {
+        self.ends.push(self.to.len());
+    }
+}
+
+/// The links a paste leaves off.
+pub(super) struct Off<'a> {
+    /// In order.
+    links: Vec<Key<'a>>,
+    /// The first that the message says.
+    first: Key<'a>,
+    /// The tasks on the loop it would be on, the first again at the end: one
+    /// loop is named, whatever their number.
+    path: Vec<Name>,
+}
 
 /// The line of a dependent, and the id of the line yanked.
 type Key<'a> = (Nr, &'a [u8]);
 
-/// The tasks on a loop, the first again at the end; none where it is not
-/// named, and once it is said.
-type Loop = Cell<Vec<Name>>;
-
 impl Off<'_> {
-    /// The loop for which the link of the dependent on line `nr` to the line
-    /// yanked with the id `id` is left off.
-    pub(super) fn of(&self, nr: Option<Nr>, id: &[u8]) -> Option<&Loop> {
-        let key = (nr?, id);
-        let at = self.0.binary_search_by_key(&key, |(key, _)| *key).ok()?;
-        self.0.get(at).map(|(_, path)| path)
+    /// Whether the link of the dependent on line `nr` to the line yanked with
+    /// the id `id` is left off.
+    pub(super) fn has(&self, nr: Option<Nr>, id: &[u8]) -> bool {
+        nr.is_some_and(|nr| self.links.binary_search(&(nr, id)).is_ok())
+    }
+
+    /// Whether it is the one that the loop is named of.
+    pub(super) fn is_named(&self, nr: Option<Nr>, id: &[u8]) -> bool {
+        nr == Some(self.first.0) && self.first.1 == id
+    }
+
+    /// The loop named.
+    pub(super) fn into_loop(self) -> Vec<Name> {
+        self.path
     }
 }
 
@@ -112,13 +136,16 @@ impl<'a> New<'_, 'a> {
     }
 
     /// Where the loose links of `given` lead from a task that one waits for:
-    /// `named`, or one that a task as read waits for. No other can be on a
-    /// loop.
-    fn suspects(&self, given: &[Given<'_>], named: &[usize]) -> Vec<usize> {
+    /// one of `met`, or one that a task as read waits for. No other can be on
+    /// a loop.
+    fn suspects(&self, given: &[Given<'_>], met: &Waits) -> Vec<usize> {
         let snap = self.tx.snapshot();
         let mut waited = vec![false; self.first()];
         let read = snap.tasks().iter().flat_map(|t| snap.waits(t));
-        for to in read.map(|t| t.index()).chain(named.iter().copied()) {
+        for to in read
+            .map(|t| t.index())
+            .chain(met.to.iter().flatten().copied())
+        {
             if let Some(waited) = waited.get_mut(to) {
                 *waited = true;
             }
@@ -144,6 +171,33 @@ impl<'a> New<'_, 'a> {
         links
     }
 
+    /// Where the links of the lines put in lead, those of one after another,
+    /// and where those of each end. An id that the check of them did not ask
+    /// for, as the line copied has it, or that finds no task as read is
+    /// looked up here.
+    fn waits(&self, met: &Waits) -> (Vec<usize>, Vec<usize>) {
+        let snap = self.tx.snapshot();
+        let mut to = Vec::with_capacity(met.to.len());
+        let mut ends = Vec::with_capacity(met.ends.len());
+        let mut from = 0;
+        for ((at, line), &end) in self.moved.iter().enumerate().zip(&met.ends)
+        {
+            let found = met.to.get(from..end).unwrap_or_default();
+            from = end;
+            if line.copy.is_none() && found.iter().all(Option::is_some) {
+                to.extend(found.iter().flatten());
+            } else if let Some(row) = self.tx.todo.rows().get(self.row(at)) {
+                let read = |id| Some(snap.first_with(id)?.task_id().index());
+                let deps = raw_deps(&row.raw);
+                to.extend(
+                    deps.filter_map(|id| read(id).or_else(|| self.place(id))),
+                );
+            }
+            ends.push(to.len());
+        }
+        (to, ends)
+    }
+
     /// The name of what is at a place, by its line as written.
     fn name(&self, place: usize) -> Name {
         let (tx, tasks) = (self.tx, self.tx.snapshot().tasks());
@@ -161,35 +215,22 @@ fn now<'a>(line: &'a Moved<'_>) -> &'a [u8] {
 }
 
 /// The list a paste leaves.
-struct Left<'g, 'a> {
-    new: &'g New<'g, 'a>,
+struct Left<'g> {
+    snap: &'g Snapshot,
     /// See [`New::links`].
     links: &'g [Link],
-    /// Where the links of each line put in lead, once a search asks.
-    waits: &'g [OnceCell<Vec<usize>>],
+    /// See [`New::waits`].
+    waits: &'g (Vec<usize>, Vec<usize>),
 }
 
-impl Left<'_, '_> {
-    /// Where the links of the line at `at` of those put in lead.
-    fn waits(&self, at: usize) -> Option<&[usize]> {
-        let (new, tx) = (self.new, self.new.tx);
-        let waits = self.waits.get(at)?.get_or_init(|| {
-            let line = tx.todo.rows().get(new.row(at));
-            let deps = line.into_iter().flat_map(|row| raw_deps(&row.raw));
-            let snap = tx.snapshot();
-            let read = |id| Some(snap.first_with(id)?.task_id().index());
-            deps.filter_map(|id| read(id).or_else(|| new.place(id)))
-                .collect()
-        });
-        Some(waits)
-    }
-}
-
-impl Graph for Left<'_, '_> {
+impl Graph for Left<'_> {
     fn link(&self, node: usize, pos: usize) -> Option<usize> {
-        let snap = self.new.tx.snapshot();
+        let snap = self.snap;
         let Some(task) = snap.tasks().get(node) else {
-            return self.waits(node - snap.tasks().len())?.get(pos).copied();
+            let (to, ends) = self.waits;
+            let at = node - snap.tasks().len();
+            let from = at.checked_sub(1).map_or(0, |before| ends[before]);
+            return to.get(from..*ends.get(at)?)?.get(pos).copied();
         };
         let read = snap.waits(task);
         if let Some(to) = read.get(pos) {
@@ -203,12 +244,12 @@ impl Graph for Left<'_, '_> {
 
 impl Tx {
     /// The loose links that would be on a loop of the list the paste leaves,
-    /// were each link given; `named` are the tasks that the lines put in wait
-    /// for. Most pastes have none that can be on one, and search nothing.
+    /// were each link given; `met` is what the lines put in wait for.
+    /// Most pastes have none that can be on one, and search nothing.
     pub(super) fn on_loops<'a>(
         &self,
         paste: &Pasted<'a>,
-        named: &[usize],
+        met: &Waits,
     ) -> Option<Off<'a>> {
         let new = New {
             tx: self,
@@ -216,18 +257,18 @@ impl Tx {
             ids: OnceCell::new(),
         };
         let mut given = new.given(paste);
-        let roots = new.suspects(&given, named);
+        let roots = new.suspects(&given, met);
         if roots.is_empty() {
             return None;
         }
-        let waits = vec![OnceCell::new(); paste.moved.len()];
+        let waits = new.waits(met);
         let search = |links| {
             let graph = Left {
-                new: &new,
+                snap: self.snapshot(),
                 links,
                 waits: &waits,
             };
-            let len = new.first() + waits.len();
+            let len = new.first() + paste.moved.len();
             Rounds::new(graph, len, roots.iter().copied())
         };
         let (all, rest);
@@ -240,22 +281,16 @@ impl Tx {
             rest = new.links(&given);
             on = search(&rest);
         }
-        let left = given.iter().filter(|g| g.relink.loose && on.has(g.link));
-        let mut left: Vec<_> = left
-            .filter_map(|g| Some(((g.relink.nr?, &g.line.id[..]), g.link)))
-            .collect();
-        let first = left.first().map(|((_, id), _)| *id);
-        left.sort_unstable_by_key(|(key, _)| *key);
-        let named = left.iter().position(|((_, id), _)| Some(*id) == first);
-        let off = left.into_iter().enumerate().map(|(i, (key, link))| {
-            let path = if Some(i) == named {
-                on.round(link).iter().map(|&at| new.name(at)).collect()
-            } else {
-                Vec::new()
-            };
-            (key, Cell::new(path))
-        });
-        Some(Off(off.collect()))
+        given.retain(|g| g.relink.loose && on.has(g.link));
+        let key = |g: &Given<'a>| Some((g.relink.nr?, &g.line.id[..]));
+        let id = &given.first()?.line.id;
+        let of_first = given.iter().take_while(|g| g.line.id == *id);
+        let first = of_first.min_by_key(|g| g.relink.nr)?;
+        let path = on.round(first.link).iter().map(|&at| new.name(at));
+        let (path, first) = (path.collect(), key(first)?);
+        let mut links: Vec<_> = given.iter().filter_map(key).collect();
+        links.sort_unstable();
+        Some(Off { links, first, path })
     }
 
     /// Whether the paste gives the link: its dependent does not wait for the

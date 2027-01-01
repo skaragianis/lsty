@@ -91,7 +91,7 @@ impl Landing {
 
     /// Whether every line stands where it stood, as in an ordinary write.
     #[inline]
-    pub(super) const fn is_same(&self) -> bool {
+    pub const fn is_same(&self) -> bool {
         matches!((&self.todo, &self.done), (Map::Same, Map::Same))
     }
 
@@ -283,4 +283,14 @@ pub enum Stand {
     Gone,
     /// Changed, moved, twinned or put back: nothing about it is sure.
     Lost,
+}
+
+impl Stand {
+    /// The 0-based line it surely stands on.
+    pub const fn line(self) -> Option<usize> {
+        match self {
+            Self::At(line) => Some(line),
+            Self::Gone | Self::Lost => None,
+        }
+    }
 }
