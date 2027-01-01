@@ -8,6 +8,16 @@ const REOPENED: (Code, &str, &str) = (
     "use lsty undep 1 on 2 first",
 );
 
+const HELD: &str = "C id:c\nx 2026-09-28 B id:b dep:c \
+                    started:2026-09-28T0800Z owner:agent1\n";
+const HELD_COPY: Option<&str> =
+    Some("B id:b dep:c started:2026-09-28T0800Z owner:agent2\n");
+const HELD_SAID: &[&str] = &[
+    "finished an interrupted move of id:b",
+    "2 reopened",
+    "2 stopped: waits for 1 (was claimed by agent1)",
+];
+
 pub(super) const ROWS: &[Case] = &[
     Case {
         name: "archive of the done task of a loop",
@@ -57,6 +67,53 @@ pub(super) const ROWS: &[Case] = &[
         done: Some("A id:a dep:b\n"),
         refs: "1",
         err: Some(REOPENED),
+        op: Op::Reopen,
+        ..BASE
+    },
+    // a `dep:` of the task is not new, though the copy lacks it
+    Case {
+        name: "reopen of a task on a done loop, its copy with fewer deps",
+        todo: "x 2026-09-28 A id:a dep:b dep:d\nx 2026-09-28 D id:d dep:a\n\
+               B id:b\n",
+        done: Some("A id:a dep:b\n"),
+        want_todo: "A id:a dep:b dep:d\nx 2026-09-28 D id:d dep:a\nB id:b\n",
+        want_done: Some("\n"),
+        msgs: &["finished an interrupted move of id:a", "1 reopened"],
+        op: Op::Reopen,
+        ..BASE
+    },
+    Case {
+        name: "archive of a task on a loop over its copy with other deps",
+        todo: "(B) A id:a dep:b\nx 2026-09-28 B id:b dep:a\n",
+        done: Some("B id:b dep:b\n"),
+        want_todo: "(B) A id:a dep:b\n",
+        want_done: Some("x 2026-09-28 B id:b dep:a\n"),
+        msgs: &[
+            "archived 1 task to done.txt",
+            "finished an interrupted move of id:b",
+        ],
+        ..BASE
+    },
+    // the claim that ends is the task's, not its copy's
+    Case {
+        name: "reopen of a task that waits, its copy another's",
+        todo: HELD,
+        done: HELD_COPY,
+        refs: "2",
+        want_todo: "C id:c\nB id:b dep:c\n",
+        want_done: Some("\n"),
+        msgs: HELD_SAID,
+        op: Op::Reopen,
+        ..BASE
+    },
+    Case {
+        name: "reopen by its copy of a task that waits, the copy another's",
+        todo: HELD,
+        done: HELD_COPY,
+        refs: "done:1",
+        want_todo: "C id:c\nB id:b dep:c\n",
+        want_done: Some("\n"),
+        msgs: HELD_SAID,
         op: Op::Reopen,
         ..BASE
     },

@@ -68,7 +68,7 @@ impl Tx {
     /// place or before a move, when its id named it then.
     fn led(&self, task: &Task) -> Option<&Task> {
         let row = self.row_of(task)?;
-        [row.task, row.origin].into_iter().flatten().find_map(|t| {
+        row.reads().find_map(|t| {
             let read = self.snap.task(t)?;
             let first = self.snap.first_with(self.snap.id_text(read)?)?;
             (first.task_id() == t).then_some(read)
@@ -82,8 +82,8 @@ impl Tx {
 
     /// The task `row` was read as: in place, also when a move was finished
     /// onto it, else before its move.
-    fn row_read(&self, row: &Row) -> Option<&Task> {
-        self.snap.task(row.task.or(row.origin)?)
+    pub(super) fn row_read(&self, row: &Row) -> Option<&Task> {
+        self.snap.task(row.reads().next()?)
     }
 
     /// Whether `from` waited for a task as the write read them, whatever
@@ -102,8 +102,7 @@ impl Tx {
         };
         move |to| {
             let row = after.task(to).and_then(|t| self.row_of(t));
-            let read = row.map(|row| [row.task, row.origin]);
-            read.into_iter().flatten().flatten().any(&was)
+            row.is_some_and(|row| row.reads().any(&was))
         }
     }
 
@@ -126,12 +125,12 @@ impl Tx {
         if !row.edited() || deps.peek().is_none() {
             return Vec::new();
         }
-        let was = row.was().and_then(|t| self.line(t));
+        let was = row.reads().filter_map(|t| self.line(t));
         // most writes leave them as they were: nothing is collected
-        if was.is_some_and(|l| l.deps().eq(now.deps())) {
+        if was.clone().any(|l| l.deps().eq(now.deps())) {
             return Vec::new();
         }
-        let had = among(was.map_or_default(|l| l.deps().collect()));
+        let had = among(was.flat_map(Line::deps).collect());
         deps.filter(|&id| !had(id)).collect()
     }
 

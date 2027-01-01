@@ -1,7 +1,8 @@
 use std::fs;
 
 use super::{
-    Actor, Placement, deduplicate, down, parse_one, parse_refs, reorder,
+    Actor, ClaimOpts, Placement, deduplicate, down, parse_one, parse_refs,
+    reopen, reorder,
     test_util::{folder, parts, said, snapshot},
     up,
 };
@@ -518,6 +519,11 @@ fn tasks_after_and_before() {
         .map(|i| out.after().line(i).raw())
         .collect();
     assert_eq!(raw, [b"A".as_slice(), b"B".as_slice()]);
+    // a task named by the line it keeps is one, whatever its copy is
+    let dir = folder("x 2026-09-28 A id:a\n", Some("A id:a\n"));
+    let at = parse_refs("1").unwrap();
+    let out = reopen(&dir.env(), &at, ClaimOpts::default()).unwrap();
+    assert_eq!(nrs(&out), (vec![1], vec![1]));
 }
 
 #[test]
