@@ -14,7 +14,7 @@ use crate::{
     errs::{Nr, Source},
     lineid,
     list::{Snapshot, Task},
-    todotxt::{File, Line},
+    todotxt::{Eol, File, Line},
 };
 
 /// What an operation wrote: which files, and what changed in them.
@@ -651,6 +651,9 @@ pub struct Change {
     /// gives the line it puts back there the task this one is then, so its
     /// own record says the same of that line.
     pub from: Option<Nr>,
+    /// Its line end, which an undo or redo gives back with a line that is
+    /// gone: its file need not have another one like it.
+    pub eol: Eol,
 }
 
 // A record holds one for each line of a large step.
@@ -695,6 +698,7 @@ impl StagedFile {
                 over: kind == ChangeKind::Changed && row.as_read(),
                 // a move is from the other file
                 from: row.origin.and_then(|o| before.task(o)).map(Task::nr),
+                eol: row.eol,
             };
             let read = row.task.and_then(|t| before.task(t));
             let back = read.and_then(|read| {

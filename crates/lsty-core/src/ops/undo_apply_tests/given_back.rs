@@ -16,11 +16,18 @@ fn renamed_by_undo(dir: &Dir, rec: &UndoRecord) -> (Vec<String>, UndoRecord) {
     (order.seen.take(), undone.expect("record"))
 }
 
-/// All an undo of `rec` goes by.
+/// All an undo of `rec` goes by: of line ends, those of lines that are gone.
 fn told(rec: &UndoRecord) -> (&str, Vec<impl PartialEq + fmt::Debug + '_>) {
     let files = rec.files.iter().map(|f| {
         let lines = [f.pre(), f.post(), &f.elsewhere];
-        (f.source, lines, &f.changes, f.open_end)
+        let gone = |c: &Change| c.nr_after.is_none().then_some(c.eol);
+        let eol = |c: &Change| gone(c).unwrap_or(Eol::None);
+        let changes = f.changes.iter();
+        let changes = changes.map(|c| Change {
+            eol: eol(c),
+            ..c.clone()
+        });
+        (f.source, lines, changes.collect::<Vec<_>>(), f.open_end)
     });
     (&rec.action, files.collect())
 }
@@ -128,6 +135,7 @@ fn a_record_is_given_back_as_it_was() {
     let old = "x 2026-08-01 Old\n";
     let next = "2026-09-29 A rec:1w due:2026-10-06 id:aaaa\n";
     let mixed = "x 2026-09-01 A\nB\nx 2026-09-01 C\n";
+    let ends = "x 2026-09-01 A\r\nB\nx 2026-09-01 C\r\n";
     let rows = [
         // nothing, a blank line less, none left
         ("A\nB\n", None, two, "", "\n"),
@@ -142,6 +150,7 @@ fn a_record_is_given_back_as_it_was() {
         ("A rec:1w due:2026-09-29\nB\n", None, two, next, ""),
         // lines it took out whole
         (mixed, Some(old), all, "", ""),
+        (ends, Some(old), all, "", ""),
         ("A\n", Some(old), BACK, "", ""),
     ];
     for (todo, done, run, then, again) in rows {
@@ -183,5 +192,48 @@ fn a_record_is_given_back_as_it_was() {
         }
         let back = renamed_by_undo(&dir, &rec).1.keep_back(rec);
         assert!(matches!(back, Back::Held(_)), "{todo:?} {then:?}");
+    }
+}
+
+#[test]
+fn an_undo_gives_back_both_files_byte_for_byte() {
+    let all: Run = |env| archive(env).expect("archive");
+    let old = "x 2026-09-01 Z";
+    for (todo, done, run, wrote) in [
+        (
+            "A\nx 2026-09-28 B",
+            old,
+            all,
+            ["A\n", "x 2026-09-01 Z\nx 2026-09-28 B\n"],
+        ),
+        // no line left has the line end of the one that went
+        (
+            "x 2026-09-28 B\r\n",
+            old,
+            all,
+            ["", "x 2026-09-01 Z\nx 2026-09-28 B\n"],
+        ),
+        (
+            "x 2026-09-28 B\r\nA\n",
+            "",
+            all,
+            ["A\n", "x 2026-09-28 B\n"],
+        ),
+        (
+            "A\r\nx 2026-09-28 B\n",
+            "",
+            all,
+            ["A\r\n", "x 2026-09-28 B\n"],
+        ),
+        ("A\n", "x 2026-09-01 Z\r\n", BACK, ["A\nZ\n", "\r\n"]),
+    ] {
+        let mut dir = folder(todo, Some(done));
+        dir.config.auto_archive = true;
+        let mut rec = run(&dir.env()).take_undo().expect("record");
+        assert_eq!([dir.todo(), dir.done()], wrote);
+        for want in [[todo, done], wrote, [todo, done]] {
+            rec = renamed_by_undo(&dir, &rec).1;
+            assert_eq!([dir.todo(), dir.done()], want, "{todo:?} {done:?}");
+        }
     }
 }

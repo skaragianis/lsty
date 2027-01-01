@@ -3,6 +3,7 @@ use std::sync::Arc;
 use lsty_core::{
     errs::{Nr, Source},
     ops::{Change, ChangeKind, FileRecord, UndoRecord},
+    todotxt::Eol,
 };
 
 use crate::{
@@ -409,6 +410,7 @@ fn change(
         own: true,
         over: false,
         from: None,
+        eol: Eol::Lf,
     }
 }
 

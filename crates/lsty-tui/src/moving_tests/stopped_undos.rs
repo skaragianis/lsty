@@ -2629,8 +2629,9 @@ pub(super) const LINKED: &[Stops] = &[
         ],
         ["A\n", "x 2026-09-01 Z"],
     ),
-    // A line goes back as the undo left it, not as its file reads: a line
-    // end keeps no carriage return that the text ends with.
+    // A line goes back with its own line end, and what ends its text: it is
+    // the line that went, so it is back at once, and once more when the
+    // undo is given up.
     (
         "L\nA\nA\r\r\n",
         &[
@@ -2643,18 +2644,18 @@ pub(super) const LINKED: &[Stops] = &[
             Write("L\nA\r\r\n"),
             Read,
             Hold(Some(&Held("done.txt"))),
-            Keys("u", UNDO_HELD, (1, 0)),
+            Keys("u", UNDO_HELD, (0, 1)),
             Hold(None),
             Write("L\nA\n"),
             Read,
             Keys(
                 "u",
                 "did not finish the write that stopped: todo.txt changed \
-                 since; undid: line 3 done: A\r",
+                 since; undid: 3 done: A\r",
                 (0, 1),
             ),
         ],
-        ["L\nA\r\nA\n", ""],
+        ["L\nA\nA\r\r\n", ""],
     ),
     // It is not back where its line is in no file.
     (
