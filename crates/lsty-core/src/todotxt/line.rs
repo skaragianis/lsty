@@ -367,6 +367,11 @@ impl Line {
         self.created.as_ref().map(Stamp::as_str)
     }
 
+    /// The creation date as a stamp.
+    pub(crate) const fn created_stamp(&self) -> Option<Stamp> {
+        self.created
+    }
+
     /// The creation date as a number, 0 for none.
     pub(crate) fn created_day(&self) -> u64 {
         self.created.map_or(0, Stamp::number)
