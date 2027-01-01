@@ -279,8 +279,9 @@ impl Since {
 /// changed it, which the list never writes on again; whether one surely
 /// took it out ([`took_only`]); and whether one may not have kept it: a
 /// task off its row, its text on another number of lines, or the lines the
-/// write kept, blank ones too, in another order; a blank row, a write that
-/// did more than take lines out.
+/// write kept, blank ones too, in another order, or a task where lines may
+/// have slid ([`slid`]); a blank row, a write that did more than take lines
+/// out.
 #[derive(Clone, Copy, Default)]
 struct Flags {
     lost: bool,
@@ -368,6 +369,7 @@ impl Links {
         let ordered = in_order(todo);
         let came = (0..2).any(|f| came(&self.seen[f], &read[f])) || !ordered;
         let took = (0..2).all(|f| took_only(&self.seen[f], &read[f]));
+        let slid = slid(todo);
         let moved = rows_kept((&self.seen[0], &read[0]));
         let depth = self.stacks[0];
         for since in &mut self.since {
@@ -388,7 +390,7 @@ impl Links {
             } else {
                 (took, &mut since.out)
             };
-            flags.unsure |= !kept;
+            flags.unsure |= !kept || task && slid;
             flags.behind(task, (counts, off), [took, came]);
         }
         self.seen.clone_from(read);
@@ -781,6 +783,18 @@ fn in_order([from, to]: [&[u8]; 2]) -> bool {
 fn came(from: &[u8], to: &[u8]) -> bool {
     let [from, to] = [from, to].map(tasks);
     to.iter().any(|l| count(&to, l) > count(&from, l))
+}
+
+/// Whether a write from the file `from` to `to` took a task line out, put a
+/// line in, blank or not, and left one that stands on another row: the task
+/// there may then be the one that went, edited.
+fn slid([from, to]: [&[u8]; 2]) -> bool {
+    let went = came(to, from);
+    let [from, to] = [from, to].map(lines);
+    let mut rest = from.iter();
+    let put_in = !to.iter().all(|l| rest.any(|f| f == l));
+    let mut rows = from.iter().enumerate();
+    went && put_in && rows.any(|(r, l)| to.get(r) != Some(l) && to.contains(l))
 }
 
 /// How many of `lines` are `line`.

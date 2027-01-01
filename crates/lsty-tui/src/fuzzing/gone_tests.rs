@@ -293,6 +293,16 @@ pub(super) fn writes_take_lines_out() {
     }
 }
 
+/// The clipboard after a cut of `A id:a` above two lines of one text, the
+/// second of which waited for it.
+fn slid(files: &impl Fn(&[u8]) -> Files) -> Clip {
+    let was = files(b"A id:a\nC dep:b\nC dep:a");
+    let now = files(b"\nC dep:b\nC");
+    let moved = recorded(&was, &now);
+    let step = (false, ([1, 0], None), &*moved);
+    clip_after(Clip::default(), step, (&was, &now), (b"A id:a", 0))
+}
+
 /// The clipboard, the todo and done files a write behind the list left,
 /// the todo file the paste read, what it says, and whether that holds.
 type Gone<'a> = (&'a Clip, [&'a str; 2], &'a str, &'a [C], bool);
@@ -321,7 +331,10 @@ pub(super) fn pastes_say_gone(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
     let back =
         given_back(&blanked, files, (b" \nZ", b"H\nZ"), &[Some(0), Some(1)]);
     let [reopened, undone, first, both] = reopened(&blanked, files);
-    let rows: [Gone<'_>; 28] = [
+    let (slid, slid_said) = (slid(files), &[lost("a", 1)]);
+    let rows: [Gone<'_>; 30] = [
+        (&slid, ["\nC\nC q", ""], "\nC\nC q", slid_said, true),
+        (&slid, ["\nC", ""], "\nC", slid_said, false),
         (cut, [" ", ""], " ", gone, true),
         (cut, [" ", ""], " ", changed, false),
         (cut, [" ", ""], "Z", &[], true),
