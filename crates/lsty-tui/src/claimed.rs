@@ -223,31 +223,44 @@ fn within(tasks: &[Task], range: Option<(Nr, Nr)>) -> &[Task] {
     tasks.get(from..to).unwrap_or_default()
 }
 
-/// Says the claims of the lines `rec` took out whole: each against the line
-/// it is in the other file ([`came`]), or against none. A done line that
-/// stood, as the copy of an interrupted move does when an undo takes the
-/// task back off it, is read against that task. A line there that stood is
-/// judged by its own file's changes ([`Notes::rewritten`]), so it counts
-/// only as one that holds the claim still.
+/// Says the claims of the lines `rec` took out whole, and of the done lines
+/// it rewrote: each against the line it is in the other file ([`came`]), as
+/// the copy of an interrupted move is when an undo takes the task back off
+/// it. A line there that stood is judged by its own file's changes
+/// ([`Notes::rewritten`]), so it counts only as one that holds the claim
+/// still. Of the others, a done line that stands is read against itself, but
+/// one a task went onto is gone: a claim the two shared is said of the task,
+/// and by nobody when that task was done already.
 fn moves(notes: &mut Notes<'_>) {
     let (read, left, rec) = (notes.read, notes.left, notes.rec);
     let came = came(rec);
     let mut came = InOrder::new(&came);
     for (source, c) in rec.changes() {
         let read_here = c.after.is_empty() || source == Source::Done;
-        let Some(nr) = c.nr_before.filter(|_| read_here) else {
+        let was = c.nr_before.filter(|_| read_here);
+        // a line that had no text is brought in whole
+        let Some(was) = was.and_then(|nr| read.at(source, nr)) else {
             continue;
         };
-        let was = read.at(source, nr);
-        let held = || was.and_then(|t| Side::of(read, t).holder);
         let other = source.pick(Source::Done, Source::Todo);
-        let now = came.find(&(source, nr), |&(from, ..)| from);
-        let now = now.and_then(|&(_, nr, stood)| {
-            let now = left.at(other, nr)?;
-            let holds = || Side::of(left, now).holder;
-            (!stood || holds().as_deref() == held().as_deref()).then_some(now)
-        });
-        notes.say(was, now);
+        // whether the line, which `side` is of, has the holder this one had
+        let shared = |side: &Side<'_>| {
+            side.holder.as_deref() == Side::of(read, was).holder.as_deref()
+        };
+        let now = came.find(&(source, was.nr()), |&(from, ..)| from);
+        let now = if let Some(&(_, nr, stood)) = now {
+            let now = left.at(other, nr);
+            now.filter(|now| !stood || shared(&Side::of(left, now)))
+        } else if let Some(from) = c.from {
+            let task = read.at(other, from).map(|t| Side::of(read, t));
+            if task.as_ref().is_some_and(shared) {
+                continue;
+            }
+            None
+        } else {
+            c.nr_after.and_then(|nr| left.at(source, nr))
+        };
+        notes.say(Some(was), now);
     }
 }
 
