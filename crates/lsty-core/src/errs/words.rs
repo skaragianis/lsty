@@ -2,15 +2,15 @@
 
 mod fail;
 
-use std::{borrow::Cow, fmt};
+use std::{borrow::Cow, fmt, fmt::NumBuffer, mem};
 
 use super::{
     Guard, Name, Source,
     clause::{
         Added, After, Back, Before, Blocker, ById, Call, Clause, Count, Did,
-        Fail, Failed, File, First, Fixed, Given, Hidden, Hint, Notice, Of,
-        Pass, Phrase, Reach, Screen, Settle, Show, Shown, Skip, Status, Tasks,
-        Waits, Way, Words,
+        Fail, Failed, File, First, Fixed, Given, Hidden, Hint, Losses, Notice,
+        Of, Pass, Phrase, Reach, Screen, Settle, Show, Shown, Skip, Status,
+        Tasks, Waits, Way, Words,
     },
     quote,
     said::Part,
@@ -171,7 +171,6 @@ pub(super) fn parts(clause: &Clause) -> Vec<Part<'_>> {
     said(clause).0
 }
 
-#[expect(clippy::too_many_lines, reason = "every clause is listed")]
 fn said(clause: &Clause) -> W<'_> {
     let w = W::default();
     match clause {
@@ -216,14 +215,7 @@ fn said(clause: &Clause) -> W<'_> {
             file.name
         )),
         Clause::NoTask(typed) => w.t(format!("no task {typed}")),
-        Clause::Unrestored(id) => w.t(format!("dep:{id} not restored")),
-        Clause::DependentChanged(id, n) => {
-            w.t(dependents(id, *n, ["changed since"; 2]))
-        }
-        Clause::DependentGone(id, n) => {
-            w.t(dependents(id, *n, ["is gone", "are gone"]))
-        }
-        Clause::ChangedSince(names) => w.list(names).t(" changed since"),
+        Clause::Unrestored(all) => unrestored(w, all),
         Clause::Count(count) => w.t(counting(count)),
         Clause::Logged(text) | Clause::Command(text) => w.t(text),
         Clause::Pending(files, settle) => w.t(pending(files, *settle)),
@@ -562,14 +554,54 @@ pub fn counted(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
-/// What became of `n` of the dependents of `id`, in the words for `one` and
-/// for `more`: `a dependent of a is gone`, `2 dependents of a are gone`.
-fn dependents(id: &str, n: usize, [one, more]: [&str; 2]) -> String {
+/// Adds to `out` what became of `n` of the dependents of `id`, in the words
+/// for `one` and for `more`: `a dependent of a is gone`, `2 dependents of a
+/// are gone`.
+fn dependents(
+    out: &mut String,
+    (id, n): (&str, usize),
+    [one, more]: [&str; 2],
+) {
     if n == 1 {
-        format!("a dependent of {id} {one}")
+        out.push_str("a dependent of ");
     } else {
-        format!("{n} dependents of {id} {more}")
+        out.push_str(n.format_into(&mut NumBuffer::new()));
+        out.push_str(" dependents of ");
     }
+    out.push_str(id);
+    out.push_str(if n == 1 { one } else { more });
+}
+
+/// For each id, how many of its dependents are gone, which changed since,
+/// and that their `dep:` is not restored. It is one text up to a task it
+/// names, as one paste may say this of thousands of ids.
+fn unrestored<'a>(mut w: W<'a>, all: &'a [Losses]) -> W<'a> {
+    let mut text = String::new();
+    for l in all {
+        if l.gone > 0 {
+            dependents(
+                &mut text,
+                (&l.id, l.gone),
+                [" is gone; ", " are gone; "],
+            );
+        }
+        if l.lost > 0 {
+            dependents(&mut text, (&l.id, l.lost), [" changed since; "; 2]);
+        }
+        if !l.changed.is_empty() {
+            w = w.t(mem::take(&mut text)).list(&l.changed);
+            text.push_str(" changed since; ");
+        }
+        if l.lost > 0 || !l.changed.is_empty() {
+            text.push_str("dep:");
+            text.push_str(&l.id);
+            text.push_str(" not restored; ");
+        }
+    }
+    // the `; ` after the last
+    text.pop();
+    text.pop();
+    w.t(text)
 }
 
 /// What a count of the tasks passed over says of them.
@@ -1317,8 +1349,7 @@ mod tests {
                 "id:k is in todo.txt and done.txt; using the todo.txt copy",
             ),
             (
-                Msg::from(Clause::DependentChanged("k".into(), 1))
-                    .with(Clause::Unrestored("k".into())),
+                Clause::Unrestored(vec![losses(("k", 0, 1), &[])]).into(),
                 "a dependent of k changed since; dep:k not restored",
             ),
         ]
@@ -1672,24 +1703,35 @@ mod tests {
         ]
     }
 
+    fn losses(
+        (id, gone, lost): (&str, usize, usize),
+        changed: &[&str],
+    ) -> Losses {
+        Losses {
+            id: id.into(),
+            gone,
+            lost,
+            changed: changed.iter().map(|r| n(r)).collect(),
+        }
+    }
+
     /// Rows of [`each_clause_says_its_words`], part 8: a write that stopped.
     fn rows_8() -> Vec<(Msg, &'static str)> {
         vec![
             (
-                Clause::DependentChanged("k".into(), 2).into(),
-                "2 dependents of k changed since",
-            ),
-            (
-                Clause::DependentGone("k".into(), 1).into(),
+                Clause::Unrestored(vec![losses(("k", 1, 0), &[])]).into(),
                 "a dependent of k is gone",
             ),
             (
-                Clause::DependentGone("k".into(), 2).into(),
-                "2 dependents of k are gone",
-            ),
-            (
-                Clause::ChangedSince(vec![n("2"), n("3")]).into(),
-                "2, 3 changed since",
+                Clause::Unrestored(vec![
+                    losses(("k", 2, 2), &["2", "3"]),
+                    losses(("m", 0, 0), &["4"]),
+                    losses(("p", 1, 0), &[]),
+                ])
+                .into(),
+                "2 dependents of k are gone; 2 dependents of k changed \
+                 since; 2, 3 changed since; dep:k not restored; 4 changed \
+                 since; dep:m not restored; a dependent of p is gone",
             ),
             (
                 Clause::Pending(vec!["todo.txt".into()], Settle::Failed)

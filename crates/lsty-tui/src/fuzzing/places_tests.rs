@@ -77,10 +77,7 @@ pub(super) fn places_say_what_their_clause_does() {
             of(1, O::Pass(Pass::AlreadyDone, None)),
             [(1, Said::Already, At::After)].to_vec(),
         ),
-        (
-            C::ChangedSince(vec![row(2)]),
-            [(2, Said::Left, At::After)].to_vec(),
-        ),
+        (since("b", &[2]), [(2, Said::Left, At::After)].to_vec()),
         (
             of(2, O::HasNo(b"owner:agent2".to_vec())),
             [(2, Said::Already, At::After)].to_vec(),

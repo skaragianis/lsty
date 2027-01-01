@@ -5,9 +5,9 @@
 use lsty_core::{
     errs::{
         Added, After, Back, Before, Blocker, ById, Clause as C, Count, Did,
-        File, First, Fixed, Given, Hint, Name, Notice, Of as O, Pass, Phrase,
-        Reach, Screen, Show, Shown, TaskWords, Tasks, Token, Verb, Waits, Way,
-        Words,
+        File, First, Fixed, Given, Hint, Losses, Name, Notice, Of as O, Pass,
+        Phrase, Reach, Screen, Show, Shown, TaskWords, Tasks, Token, Verb,
+        Waits, Way, Words,
     },
     priority::Priority,
     todotxt::Holder,
@@ -104,9 +104,7 @@ pub(super) fn parts(c: &mut C) -> Result<Vec<Part<'_>>, Unchecked> {
         C::FinishedMove(at, id) => {
             vec![Part::Name(Slot::One(at)), Part::NotInWords(id)]
         }
-        C::Relinked(names) | C::ChangedSince(names) | C::Unblocked(names) => {
-            named(names, [])
-        }
+        C::Relinked(names) | C::Unblocked(names) => named(names, []),
         C::Cycle(p, there) => named(p, [Part::Flag(Lie::CycleThere, there)]),
         C::Followed(names, id) => {
             named(names, [Part::Id(Lie::FollowedId, id)])
@@ -127,9 +125,7 @@ pub(super) fn parts(c: &mut C) -> Result<Vec<Part<'_>>, Unchecked> {
             Part::Count(Lie::IdOnLinesOfCount, lines),
             Part::File(file),
         ],
-        C::Unrestored(id) => vec![Part::Id(Lie::UnrestoredId, id)],
-        C::DependentChanged(id, n) => dependents(id, n, CHANGED),
-        C::DependentGone(id, n) => dependents(id, n, GONE),
+        C::Unrestored(all) => all.iter_mut().flat_map(losses).collect(),
         C::Count(count) => counted(count)?,
         C::Said(fixed) => vec![Part::Sibling(Leaf::Fixed(fixed))],
         C::Hint(keys, hint) | C::Tail(keys, hint) => keyed(keys, hint)?,
@@ -157,20 +153,17 @@ pub(super) fn parts(c: &mut C) -> Result<Vec<Part<'_>>, Unchecked> {
     })
 }
 
-/// The lies of the id and of the count of dependents changed since.
-const CHANGED: [Lie; 2] =
-    [Lie::DependentChangedId, Lie::DependentChangedCount];
-
-/// The lies of the id and of the count of dependents gone.
-const GONE: [Lie; 2] = [Lie::DependentGoneId, Lie::DependentGoneCount];
-
-/// The parts of what a paste says of `n` dependents of `id`.
-fn dependents<'a>(
-    id: &'a mut String,
-    n: &'a mut usize,
-    [of_id, of_count]: [Lie; 2],
-) -> Vec<Part<'a>> {
-    vec![Part::Id(of_id, id), Part::Count(of_count, n)]
+/// The parts of what a paste says of the dependents of one id it did not
+/// give back.
+fn losses(l: &mut Losses) -> Vec<Part<'_>> {
+    let counts = [
+        (Lie::DependentGoneCount, &mut l.gone),
+        (Lie::DependentChangedCount, &mut l.lost),
+    ];
+    let said = counts.into_iter().filter(|said| *said.1 > 0);
+    let counts = said.map(|(lie, n)| Part::Count(lie, n));
+    let id = [Part::Id(Lie::UnrestoredId, &mut l.id)];
+    named(&mut l.changed, id.into_iter().chain(counts))
 }
 
 /// The parts of what a clause says of its task, `of`.

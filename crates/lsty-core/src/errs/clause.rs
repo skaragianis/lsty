@@ -80,16 +80,9 @@ pub enum Clause {
     IdOnLinesOf(String, usize, File),
     /// An id on this many lines, left in the file.
     IdLeftIn(String, usize, File),
-    /// A dependent of this id that a paste did not put back.
-    Unrestored(String),
-    /// Dependents no row shows changed since: the id they waited for, and
-    /// how many.
-    DependentChanged(String, usize),
-    /// Dependents no row shows are gone: the id they waited for, and how
-    /// many.
-    DependentGone(String, usize),
-    /// Tasks changed since they were cut from.
-    ChangedSince(Vec<Name>),
+    /// The dependents a paste did not give their `dep:` back, of all its
+    /// lines, each with some.
+    Unrestored(Vec<Losses>),
     /// A count.
     Count(Count),
     /// Nothing was ready: how many tasks were skipped, and why.
@@ -124,6 +117,19 @@ pub enum Clause {
     /// A write of several files that stopped after some: the files it
     /// wrote and the ones it did not, each without its folder.
     Stopped(Vec<String>, Vec<String>),
+}
+
+/// The dependents of one pasted line that were not given their `dep:` back.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Losses {
+    /// The id they waited for.
+    pub id: String,
+    /// How many are gone.
+    pub gone: usize,
+    /// How many changed since and are on no row known.
+    pub lost: usize,
+    /// Those that changed since on their rows.
+    pub changed: Vec<Name>,
 }
 
 /// What became of a write that stopped between its files.
@@ -190,9 +196,6 @@ impl Clause {
             // Only ever after the clause that says why, whose role is the
             // message's: a seed holds that one.
             | Self::Unrestored(_)
-            | Self::DependentChanged(..)
-            | Self::DependentGone(..)
-            | Self::ChangedSince(_)
             | Self::NothingReady(_)
             | Self::Said(_)
             | Self::Hint(..)

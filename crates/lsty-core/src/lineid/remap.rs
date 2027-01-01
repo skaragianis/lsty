@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::diff::common_pairs;
-use crate::todotxt::Line;
+use crate::todotxt::{FEW, Line};
 
 /// Maps each line of `old` to its place in `new`.
 ///
@@ -15,25 +15,47 @@ where
     A: AsRef<[u8]>,
     B: AsRef<[u8]>,
 {
-    let (mut mapping, taken) = common(old, new);
-    follow_unique(old, new, &mut mapping, &taken);
-    mapping
+    let mut common = common(old, new);
+    follow_unique(old, new, &mut common);
+    common.mapping
 }
 
-/// The lines the two hold in common, in order: each line of `old` to its
-/// place in `new`, and which places of `new` are so taken.
-fn common<A, B>(old: &[A], new: &[B]) -> (Vec<Option<usize>>, Vec<bool>)
+/// The lines two lists hold in common, in order.
+struct Common {
+    /// Each line of the old list to its place in the new one.
+    mapping: Vec<Option<usize>>,
+    /// Which places of the new list are so taken.
+    taken: Vec<bool>,
+    /// Whether a task line without a partner may have its text on another
+    /// in the other list.
+    crossed: bool,
+}
+
+fn common<A, B>(old: &[A], new: &[B]) -> Common
 where
     A: AsRef<[u8]>,
     B: AsRef<[u8]>,
 {
     let mut mapping = vec![None; old.len()];
     let mut taken = vec![false; new.len()];
-    for (i, j) in common_pairs(old, new) {
+    let crossed = common_pairs(old, new, |i, j| {
         mapping[i] = Some(j);
         taken[j] = true;
+    });
+    Common {
+        mapping,
+        taken,
+        crossed,
     }
-    (mapping, taken)
+}
+
+/// The texts of the lines that have no partner, as `paired` tells of each.
+fn alone<A: AsRef<[u8]>>(
+    lines: &[A],
+    paired: impl Iterator<Item = bool> + Clone,
+) -> impl Iterator<Item = &[u8]> + Clone {
+    let lines = lines.iter().zip(paired).filter(|(_, paired)| !paired);
+    lines.map(|(line, _)| line.as_ref())
 }
 
 /// Reports where line `i` of `old` is in `new`.
@@ -50,7 +72,7 @@ where
 
 /// Where the lines of one reading stand in the next, for an action aimed
 /// at them from the first, which takes no line for another.
-#[derive(Debug)]
+#[derive(Debug, PartialEq, Eq)]
 pub struct Kept {
     /// Entry `i` is the place of line `i` of `old`, `None` when it changed
     /// or went, or when the count of its text differs between the two, so
@@ -71,8 +93,33 @@ where
     A: AsRef<[u8]>,
     B: AsRef<[u8]>,
 {
-    let (mapping, taken) = common(old, new);
-    sort(old, new, mapping, &taken).0
+    let Common {
+        mapping,
+        taken,
+        crossed,
+    } = common(old, new);
+    if crossed {
+        return sort(old, new, mapping, &taken).0;
+    }
+    let went = alone(old, mapping.iter().map(Option::is_some));
+    let came = alone(new, taken.iter().copied());
+    let task_came = came.clone().any(|line| !Line::is_blank_text(line));
+    let changed = went.chain(came);
+    let paired = old.iter().zip(&mapping).filter(|(_, m)| m.is_some());
+    // The texts are looked for among the fewer.
+    let few = taken.iter().filter(|t| **t).count() < changed.clone().count();
+    let twins: HashSet<_> = if few {
+        // blank lines often come many in a row
+        let mut last = None;
+        let paired = paired.map(|(l, _)| l.as_ref());
+        let paired = paired.filter(|&l| last.replace(l) != Some(l));
+        let paired: HashSet<_> = paired.collect();
+        let few = paired.len() <= FEW / 2;
+        changed.filter(|line| holds(&paired, line, few)).collect()
+    } else {
+        changed.collect()
+    };
+    keep(old, mapping, &[&twins], task_came).0
 }
 
 /// One diff of a file, read both ways: the [`remap`] of its lines, their
@@ -110,9 +157,9 @@ pub fn read_both<A: AsRef<[u8]>>(
 ) -> [Option<Read<'_>>; 2] {
     let plains = files.map(|file| {
         file.map(|(old, new)| {
-            let (mut plain, taken) = common(old, new);
-            follow_unique(old, new, &mut plain, &taken);
-            (old, new, plain, taken)
+            let mut common = common(old, new);
+            follow_unique(old, new, &mut common);
+            (old, new, common.mapping, common.taken)
         })
     });
     plains.map(|file| {
@@ -169,47 +216,28 @@ pub fn moved(files: [Option<Changed<'_>>; 2]) -> HashSet<&[u8]> {
 fn sort<'a, A, B>(
     old: &'a [A],
     new: &'a [B],
-    mut mapping: Vec<Option<usize>>,
+    mapping: Vec<Option<usize>>,
     taken: &[bool],
 ) -> (Kept, Changed<'a>)
 where
     A: AsRef<[u8]>,
     B: AsRef<[u8]>,
 {
-    let went: HashSet<&[u8]> = old
-        .iter()
-        .zip(&mapping)
-        .filter(|(_, m)| m.is_none())
-        .map(|(line, _)| line.as_ref())
-        .collect();
-    let came: HashSet<&[u8]> = new
-        .iter()
-        .zip(taken)
-        .filter(|(_, t)| !**t)
-        .map(|(line, _)| line.as_ref())
-        .collect();
-    let mut twins = Vec::new();
+    let went: HashSet<_> =
+        alone(old, mapping.iter().map(Option::is_some)).collect();
+    let came: HashSet<_> = alone(new, taken.iter().copied()).collect();
     let reordered = went
         .intersection(&came)
         .any(|line| !Line::is_blank_text(line));
-    let kept = if reordered {
-        Kept {
+    let (kept, twins) = if reordered {
+        let kept = Kept {
             lines: vec![None; old.len()],
             took_only: false,
-        }
+        };
+        (kept, Vec::new())
     } else {
         let task_came = came.iter().any(|line| !Line::is_blank_text(line));
-        let mut stood = false;
-        for (line, slot) in old.iter().zip(&mut mapping) {
-            let text = line.as_ref();
-            if went.contains(text) || came.contains(text) {
-                stood |= unpair(slot, text, &mut twins);
-            }
-        }
-        Kept {
-            lines: mapping,
-            took_only: !task_came && !stood,
-        }
+        keep(old, mapping, &[&went, &came], task_came)
     };
     let changed = Changed {
         went,
@@ -218,6 +246,39 @@ where
         reordered,
     };
     (kept, changed)
+}
+
+/// Whether `text` is among `texts`; where they are `few`, a hash of it costs
+/// more than to compare each.
+fn holds(texts: &HashSet<&[u8]>, text: &[u8], few: bool) -> bool {
+    if few {
+        texts.iter().any(|t| *t == text)
+    } else {
+        texts.contains(text)
+    }
+}
+
+/// The lines of `mapping`, less those whose text is among `changed`, and
+/// the texts of the tasks among those. `task_came`: the change added one.
+fn keep<'a, A: AsRef<[u8]>>(
+    old: &'a [A],
+    mut mapping: Vec<Option<usize>>,
+    changed: &[&HashSet<&[u8]>],
+    task_came: bool,
+) -> (Kept, Vec<&'a [u8]>) {
+    let (mut twins, mut stood) = (Vec::new(), false);
+    let few = changed.iter().all(|texts| texts.len() <= FEW / 2);
+    for (line, slot) in old.iter().zip(&mut mapping) {
+        let text = line.as_ref();
+        if changed.iter().any(|texts| holds(texts, text, few)) {
+            stood |= unpair(slot, text, &mut twins);
+        }
+    }
+    let kept = Kept {
+        lines: mapping,
+        took_only: !task_came && !stood,
+    };
+    (kept, twins)
 }
 
 /// Takes the partner of a line whose text went from a line or came to one,
@@ -238,38 +299,35 @@ fn unpair<'a>(
 }
 
 /// Maps a line the diff left alone when its text is unmapped exactly
-/// once on each side.
-fn follow_unique<A, B>(
-    old: &[A],
-    new: &[B],
-    mapping: &mut [Option<usize>],
-    taken: &[bool],
-) where
+/// once on each side, which a task's is only when they are `crossed`.
+fn follow_unique<A, B>(old: &[A], new: &[B], common: &mut Common)
+where
     A: AsRef<[u8]>,
     B: AsRef<[u8]>,
 {
+    let Common {
+        mapping,
+        taken,
+        crossed,
+    } = common;
+    let both = |line: &[u8]| *crossed || Line::is_blank_text(line);
     let mut old_count: HashMap<&[u8], usize> = HashMap::new();
-    for (line, _) in
-        old.iter().zip(mapping.iter()).filter(|(_, m)| m.is_none())
-    {
-        *old_count.entry(line.as_ref()).or_default() += 1;
+    let left = alone(old, mapping.iter().map(Option::is_some));
+    for line in left.filter(|l| both(l)) {
+        *old_count.entry(line).or_default() += 1;
     }
 
     // First index and count of each unmapped text of `new`.
     let mut new_at: HashMap<&[u8], (usize, usize)> = HashMap::new();
-    for (j, line) in new.iter().enumerate().filter(|(j, _)| !taken[*j]) {
-        new_at.entry(line.as_ref()).or_insert((j, 0)).1 += 1;
+    let left = new.iter().map(AsRef::as_ref).zip(taken.iter()).enumerate();
+    for (j, (line, _)) in left.filter(|(_, (l, taken))| !**taken && both(l)) {
+        new_at.entry(line).or_insert((j, 0)).1 += 1;
     }
 
-    for (line, slot) in old.iter().zip(mapping.iter_mut()) {
-        if slot.is_some() {
-            continue;
-        }
-        let text = line.as_ref();
-        if old_count.get(text) != Some(&1) {
-            continue;
-        }
-        if let Some(&(only, 1)) = new_at.get(text) {
+    let left = old.iter().map(AsRef::as_ref).zip(mapping);
+    for (line, slot) in left.filter(|(_, slot)| slot.is_none()) {
+        let once = old_count.get(line) == Some(&1);
+        if let Some(&(only, 1)) = new_at.get(line).filter(|_| once) {
             *slot = Some(only);
         }
     }

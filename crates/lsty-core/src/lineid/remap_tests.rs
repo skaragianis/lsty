@@ -20,6 +20,10 @@ fn lines(text: &str) -> Vec<&str> {
         .collect()
 }
 
+fn bytes_of(text: &str) -> Vec<&[u8]> {
+    lines(text).into_iter().map(str::as_bytes).collect()
+}
+
 const N: Option<usize> = None;
 
 struct Case {
@@ -77,6 +81,12 @@ const CASES: &[Case] = &[
         old: "a _ b",
         new: "_ b a",
         want: &[Some(2), Some(0), Some(1)],
+    },
+    Case {
+        name: "blank moved",
+        old: "a _",
+        new: "_ a",
+        want: &[Some(1), Some(0)],
     },
     Case {
         name: "identical",
@@ -147,9 +157,16 @@ fn kept_table() {
         ("b c", "b c b", false, &[N, Z]),
     ];
     for (old, new, took, places) in rows {
-        let got = kept(&lines(old), &lines(new));
-        assert_eq!(got.took_only, took, "{old} to {new}");
-        assert_eq!(got.lines, places, "{old} to {new}");
+        // the same where more than a few lines went with it
+        for more in ["", " 1 2 3 4 5 6 7 8 9"] {
+            let old = format!("{old}{more}");
+            let got = kept(&lines(&old), &lines(new));
+            assert_eq!(got.took_only, took, "{old} to {new}");
+            let (of_row, rest) = got.lines.split_at(places.len());
+            assert_eq!(of_row, places, "{old} to {new}");
+            assert!(rest.iter().all(Option::is_none), "{old} to {new}");
+            remap_property(&bytes_of(&old), &bytes_of(new), 0);
+        }
     }
 }
 

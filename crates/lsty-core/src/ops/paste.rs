@@ -1,7 +1,10 @@
 //! `paste`: put lines of the clipboard into the list as one block, as
 //! moves of lines lsty itself yanked or as copies, in one write.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use super::{
     add::{Place, drawn_id, insert_point},
@@ -9,7 +12,7 @@ use super::{
     id::with_drawn_id,
     ids::Taken,
     newline::invalid_text,
-    relink::{Moved, Relink, relink},
+    relink::{Moved, OldCut, Relink, relink},
     result::Outcome,
     run::{Rules, run_with},
     spawn::spawn,
@@ -18,9 +21,9 @@ use super::{
     typed::{Warning, soft_tags},
 };
 use crate::{
-    errs::{Code, Count, Error, FoundId, Msg, Refusal, Result, Source},
+    errs::{Code, Count, Error, FoundId, Msg, Refusal, Result},
     list::Snapshot,
-    todotxt::{Holds, Line, build, one_line, trim, typed_parts},
+    todotxt::{Holds, Line, build, one_line, raw_id, trim, typed_parts},
 };
 
 /// A line to paste. An own line comes from lsty's own yank; the other
@@ -30,9 +33,11 @@ pub enum PasteLine {
     /// A line lsty yanked.
     Own {
         /// The line.
-        raw: Vec<u8>,
+        raw: Arc<[u8]>,
         /// The dependents that a delete of the line unlinked.
         relink: Vec<Relink>,
+        /// Their older cuts, each where the one after it says.
+        older: Vec<OldCut>,
         /// The todo lines that were exactly this line in the reading it was
         /// yanked from, itself included, or 1 when no reading tells; 0 for a
         /// line of the done file. Read only for a line with no id: one with
@@ -76,7 +81,9 @@ struct Holdings<'a> {
 impl<'a> Holdings<'a> {
     fn of(tx: &Tx, lines: &'a [PasteLine]) -> Self {
         let own = lines.iter().filter_map(|line| match line {
-            PasteLine::Own { raw, had, .. } if *had > 0 => Some((raw, *had)),
+            PasteLine::Own { raw, had, .. } if *had > 0 => {
+                Some((&**raw, *had))
+            }
             PasteLine::Own { .. } | PasteLine::Foreign(_) => None,
         });
         let mut left: HashMap<&[u8], (usize, usize)> = HashMap::new();
@@ -91,7 +98,8 @@ impl<'a> Holdings<'a> {
             }
         }
         Self {
-            ids: HashSet::new(),
+            // a set that grows hashes them all again
+            ids: HashSet::with_capacity(lines.len()),
             left,
         }
     }
@@ -151,8 +159,9 @@ struct Pasting<'a> {
     env: &'a Env<'a>,
     after: usize,
     held: Holdings<'a>,
-    /// The ids no new task may get.
-    taken: Taken,
+    lines: &'a [PasteLine],
+    /// The ids no new task may get, once one is drawn.
+    taken: Option<Taken>,
     /// The `dep:` ids the own lines bring, to be found in the list.
     deps: Vec<Vec<u8>>,
     /// The own lines that went in, as moves or as copies.
@@ -174,48 +183,50 @@ fn stage(
         env,
         after: insert_point(tx, place)?,
         held: Holdings::of(tx, lines),
-        taken: Taken::new(own_ids(lines)),
+        lines,
+        taken: None,
         deps: Vec::new(),
         moved: Vec::new(),
         joined: 0,
     };
     let mut typed = Vec::new();
     for line in lines {
-        let (raw, path, foreign) = match line {
+        let (line, path, foreign) = match line {
             PasteLine::Foreign(text) => {
-                let (raw, warning) = p.foreign(tx, text)?;
-                (raw, Path::Text, Some(warning))
+                let (line, warning) = p.foreign(tx, text)?;
+                (line.clone(), Path::Text, Some((line, warning)))
             }
-            PasteLine::Own { raw, relink, had } => {
-                let (raw, path) = p.own(tx, (raw, *had), relink)?;
-                (raw, path, None)
+            PasteLine::Own {
+                raw,
+                relink,
+                older,
+                had,
+            } => {
+                let line = p.own(tx, (raw, *had), (relink, older))?;
+                (line, Path::Action, None)
             }
         };
-        let at = tx.insert(Source::Todo, p.after, raw.clone(), path);
+        let at = tx.insert_line(p.after, line, path);
         tx.push_primary(at);
-        if let Some(warning) = foreign {
-            typed.push((at, raw, warning));
-        }
+        typed.extend(foreign.map(|(line, warning)| (at, line, warning)));
     }
     for dep in &p.deps {
         tx.check_dep_target(dep)?;
     }
     tx.say(p.summary(lines.len()));
-    for (at, raw, warning) in typed {
+    for (at, line, warning) in typed {
         let name = tx.row_name(at);
         tx.say_not_valid(&name, warning);
-        tx.say_repeats(&name, &Line::parse([]), &Line::parse(&raw));
+        tx.say_repeats(&name, &Line::parse([]), &line);
     }
-    relink(tx, &p.moved, env.clock.today_stamp());
+    relink(tx, p.moved, env.clock.today_stamp());
     Ok(())
 }
 
 /// The ids of the own lines, which no new task may take.
 fn own_ids(lines: &[PasteLine]) -> impl Iterator<Item = Vec<u8>> {
     lines.iter().filter_map(|line| match line {
-        PasteLine::Own { raw, .. } => {
-            Line::parse(raw).tags().id.map(<[u8]>::to_vec)
-        }
+        PasteLine::Own { raw, .. } => raw_id(raw).map(<[u8]>::to_vec),
         PasteLine::Foreign(_) => None,
     })
 }
@@ -226,46 +237,56 @@ impl<'a> Pasting<'a> {
     fn own(
         &mut self,
         tx: &Tx,
-        (raw, had): (&'a [u8], usize),
-        relink: &'a [Relink],
-    ) -> Result<(Vec<u8>, Path)> {
-        let parsed = Line::parse(raw);
+        (raw, had): (&'a Arc<[u8]>, usize),
+        (relink, older): (&'a [Relink], &'a [OldCut]),
+    ) -> Result<Line> {
+        let parsed = Line::parse_shared(raw);
         let copy = self.held.has(tx.snapshot(), &parsed, had);
         self.deps.extend(added_deps(tx.snapshot(), &parsed, copy));
         if copy {
             // A copy is lsty's own line: a text that is one stamp-like word
             // gets today's creation date in front and its id.
             let copied = Line::parse(self.copied(&parsed, &parsed).0);
-            let id = self.taken.draw(tx.snapshot(), self.env.ids)?;
+            let ids = self.env.ids;
+            let id = self.taken().draw(tx.snapshot(), ids)?;
             let today = self.env.clock.today_stamp();
             let line = with_drawn_id(&copied, &id, today);
             self.moved.push(Moved {
                 id: parsed.tags().id.unwrap_or_default().to_vec(),
                 copy: Some(FoundId::new(id)),
                 relink,
+                older,
             });
-            return Ok((line.raw().to_vec(), Path::Action));
+            return Ok(line);
         }
         self.held.take(&parsed);
         self.moved.push(Moved {
             id: parsed.tags().id.unwrap_or_default().to_vec(),
             copy: None,
             relink,
+            older,
         });
-        Ok((raw.to_vec(), Path::Action))
+        Ok(parsed)
+    }
+
+    /// The ids no new task may get: most pastes make none.
+    fn taken(&mut self) -> &mut Taken {
+        self.taken
+            .get_or_insert_with(|| Taken::new(own_ids(self.lines)))
     }
 
     /// `raw` with a new id drawn for it.
-    fn drawn(&mut self, tx: &Tx, raw: Vec<u8>) -> Result<Vec<u8>> {
+    fn drawn(&mut self, tx: &Tx, raw: Vec<u8>) -> Result<Line> {
         let line = Line::parse(raw);
-        Ok(drawn_id(tx, self.env, &mut self.taken, &line)?.0.to_vec())
+        let (raw, _) = drawn_id(tx, self.env, self.taken(), &line)?;
+        Ok(Line::parse(raw))
     }
 
     /// The line of foreign text: joined into one line, its stamps read as a
     /// typed text's (`typed_parts`), then made a new open task as `spawn`
     /// makes one (a typed creation date gives way to today's); with a new
     /// id; and the warning about its values.
-    fn foreign(&mut self, tx: &Tx, text: &[u8]) -> Result<(Vec<u8>, Warning)> {
+    fn foreign(&mut self, tx: &Tx, text: &[u8]) -> Result<(Line, Warning)> {
         let (text, lines) = join_foreign(text);
         if lines > 1 {
             self.joined = lines;

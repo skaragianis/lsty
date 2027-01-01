@@ -4,8 +4,9 @@
 
 use std::{
     cell::{LazyCell, OnceCell},
-    collections::{BTreeMap, HashMap, HashSet, VecDeque},
-    iter,
+    collections::{BTreeMap, HashMap, HashSet, hash_map::Entry},
+    iter, mem,
+    ops::Deref,
     sync::Arc,
 };
 
@@ -32,16 +33,22 @@ use crate::{
     track::{Moves, Remap, Stepped, Wrote, same, walked},
 };
 
-mod follow;
+pub(crate) mod follow;
+mod kept;
+mod links;
 pub(crate) mod owed;
+pub(crate) mod texts;
 
 use follow::id_words;
-use owed::{Early, Owed};
+use kept::{Kept, Turn, Turns};
+use links::{Cutting, Hashed, Links, Retaken, find_again};
+use owed::{Cut, Early, Owed, own_words};
+use texts::{FEW, Texts};
 
 /// A line of the last yank.
 #[derive(Clone, Debug)]
 struct YankLine {
-    raw: Box<[u8]>,
+    raw: Arc<[u8]>,
     /// The todo lines that were exactly this one in the reading it was
     /// yanked from, itself included, or 1 for one a dropped step held; 0 for
     /// a line of the done file ([`PasteLine::Own`]).
@@ -56,292 +63,12 @@ struct YankLine {
 pub(crate) struct Given {
     pub(crate) paste: StepId,
     /// The id the line went in with, a copy's its own.
-    pub(crate) id: Vec<u8>,
+    pub(crate) id: Arc<[u8]>,
     /// The cut that left them off; of several, the last, which an undo
     /// turns first.
     cut: StepId,
-    /// The ids the links named before the line went in with `id`.
-    was: Vec<Vec<u8>>,
-}
-
-/// The dependents that deletes of lines of the yank with one id unlinked,
-/// followed through later writes. They go in with the line `line`, the
-/// first of the id a delete took out, so that twins of it hold them once.
-#[derive(Clone, Debug, Default)]
-struct Links {
-    line: usize,
-    /// The other ids the links have named: those before a paste put the
-    /// line in as a copy, and those of its copies.
-    names: Vec<Vec<u8>>,
-    kept: Vec<Kept>,
-}
-
-impl Links {
-    /// Keeps `new`, the dependents a step unlinked. One whose cut nothing
-    /// took yet is the same dependent, cut again: the new cut takes the
-    /// older link, as a paste does, until it is undone.
-    fn cut(&mut self, new: impl ExactSizeIterator<Item = Kept>) {
-        let mut older: HashMap<Nr, &mut Kept> = (self.kept.iter_mut())
-            .filter(|k| k.uncut())
-            .filter_map(|k| Some((k.link.nr?, k)))
-            .collect();
-        let mut kept = Vec::with_capacity(new.len());
-        for new in new {
-            let nr = new.link.nr.filter(|_| new.paste.is_none());
-            if let Some(old) = nr.and_then(|nr| older.remove(&nr)) {
-                // one taken by its own cut would never end `to_paste`
-                debug_assert_ne!(old.cut.step, new.cut.step);
-                old.paste = Some(new.cut);
-            }
-            kept.push(new);
-        }
-        self.kept.reserve_exact(kept.len());
-        self.kept.append(&mut kept);
-    }
-
-    /// Whether the step `step`, which may be the last, cut or took some, or
-    /// gave a link back.
-    fn by(&self, step: StepId) -> bool {
-        self.kept.iter().rev().any(|kept| kept.by(step))
-    }
-
-    /// Keeps `new`, the dependents the undo of the paste of `from` unlinked,
-    /// as those of the cut that paste took them from.
-    fn unpasted(&mut self, new: &[Relink], from: &Given) {
-        self.names.extend(from.was.clone());
-        self.kept.extend(new.iter().cloned().map(|link| Kept {
-            link,
-            cut: Turn {
-                step: from.cut,
-                on: true,
-            },
-            paste: Some(Turn {
-                step: from.paste,
-                on: false,
-            }),
-            back: None,
-            out: None,
-            was: None,
-        }));
-    }
-
-    /// Finds the dependents that the undo or redo `step` took the link `off`
-    /// again, where an outside edit had lost them: the write names their
-    /// lines anew. One surely gone comes last, on a line no other has.
-    fn found_again<'a>(
-        &mut self,
-        id: &[u8],
-        off: impl Fn() -> &'a Unlinked,
-        step: StepId,
-    ) {
-        let ours = self.kept.iter_mut();
-        let ours = ours.filter(|k| k.usable() && k.by(step));
-        let (mut lost, held): (Vec<_>, Vec<_>) =
-            ours.partition(|k| k.link.nr.is_none());
-        // Most writes lose none.
-        if lost.is_empty() {
-            return;
-        }
-        let mut held: HashSet<_> = held.iter().map(|k| k.link.nr).collect();
-        let mut free: HashMap<_, VecDeque<_>> = HashMap::new();
-        let off = off();
-        let names = self.names.iter().map(Vec::as_slice);
-        let took = iter::once(id).chain(names).filter_map(|id| off.get(id));
-        for link in took.flatten().filter(|l| held.insert(l.nr)) {
-            free.entry(&link.after).or_default().push_back(link.nr);
-        }
-        lost.sort_by_key(|k| !k.link.lost);
-        for kept in lost {
-            let on = free.get_mut(&kept.link.after);
-            if let Some(nr) = on.and_then(VecDeque::pop_front) {
-                (kept.link.nr, kept.link.lost) = (nr, false);
-                kept.out = None;
-            }
-        }
-    }
-
-    /// The links a paste is given, each with the older links of its
-    /// dependent that later cuts took, last cut first.
-    fn to_paste(&self) -> impl Iterator<Item = Relink> {
-        let taken: HashMap<(StepId, Nr), &Kept> = (self.kept.iter())
-            .filter_map(|k| Some(((k.paste?.step, k.link.nr?), k)))
-            .collect();
-        let usable = self.kept.iter().filter(|k| k.usable());
-        usable.map(move |kept| {
-            let mut link = kept.to_paste();
-            let (mut at, mut by) = (&mut link, kept);
-            while let Some(&old) =
-                (by.link.nr).and_then(|nr| taken.get(&(by.cut.step, nr)))
-            {
-                at = at.older.insert(Box::new(old.link.clone()));
-                by = old;
-            }
-            link
-        })
-    }
-}
-
-/// A dependent a delete unlinked, as the delete found and left it, with
-/// the writes that touched it, each by its step: an undo or a redo of a
-/// step turns what it did. It is pasted while the cut that unlinked it
-/// stands and no paste that took it does, nor a later cut that did, nor a
-/// step that gave the link back.
-#[derive(Clone, Debug)]
-struct Kept {
-    link: Relink,
-    cut: Turn,
-    /// The paste, or the later cut, that took it.
-    paste: Option<Turn>,
-    /// The other step after the cut that gave the link back.
-    back: Option<Turn>,
-    /// Where it is while a write of the list has its line out.
-    out: Option<Box<Out>>,
-    /// Where it was before an undo or redo that stopped put it back: there
-    /// it is again once that write is given up and undone.
-    was: Option<Box<Out>>,
-}
-
-/// A step and whether what it did stands: each undo or redo of it turns
-/// that.
-#[derive(Clone, Copy, Debug)]
-struct Turn {
-    step: StepId,
-    on: bool,
-}
-
-/// A dependent whose line the step `step` took out. The next undo or redo
-/// of that step puts it back on a line it writes as `text`: the `rank`-th
-/// of the lines it took out with that text. That rewind puts back every
-/// line the step took out, or nothing, since an undo or redo is refused
-/// whole.
-#[derive(Clone, Debug)]
-struct Out {
-    step: StepId,
-    text: Vec<u8>,
-    rank: usize,
-    /// An outside edit came while it was out, which may have put it
-    /// elsewhere.
-    edited: bool,
-    /// The steps whose write, undo or redo may have brought it back, each
-    /// until it is turned again; one the history drops stays.
-    brought: Vec<StepId>,
-}
-
-impl Kept {
-    /// Whether a paste is given it.
-    fn usable(&self) -> bool {
-        self.uncut() && !self.back.is_some_and(|b| b.on)
-    }
-
-    /// Whether the cut stands and nothing took it, whoever has the link now.
-    fn uncut(&self) -> bool {
-        self.cut.on && !self.paste.is_some_and(|p| p.on)
-    }
-
-    /// The link as a paste takes it: while its line is out (on no line),
-    /// gone, or changed since when an outside edit came meanwhile.
-    fn to_paste(&self) -> Relink {
-        let mut link = self.link.clone();
-        if let Some(out) = &self.out {
-            link.lost |= out.edited || !out.brought.is_empty();
-        }
-        link
-    }
-
-    /// Whether the step `step` cut it, took it or gave it back.
-    fn by(&self, step: StepId) -> bool {
-        self.cut_or_took(step) || self.back.is_some_and(|b| b.step == step)
-    }
-
-    /// Whether the step `step` cut it or took it.
-    fn cut_or_took(&self, step: StepId) -> bool {
-        self.cut.step == step || self.paste.is_some_and(|p| p.step == step)
-    }
-
-    /// Turns what the step `step` did, at an undo or a redo of it.
-    fn rewound(&mut self, step: StepId) {
-        for turn in iter::once(&mut self.cut)
-            .chain(&mut self.paste)
-            .chain(&mut self.back)
-        {
-            turn.on ^= turn.step == step;
-        }
-    }
-
-    /// Follows it through what another hand did: `stand` tells where the todo
-    /// line at an index is since, and what one on no line is.
-    fn read(&mut self, stand: impl Fn(Option<usize>) -> Stand) {
-        if let Some(out) = &mut self.out {
-            out.edited |= stand(None) == Stand::Lost;
-            return;
-        }
-        let link = &mut self.link;
-        match stand(link.nr.map(Nr::index)) {
-            Stand::At(index) => link.nr = Nr::from_index(index),
-            s @ (Stand::Gone | Stand::Lost) => {
-                link.lost |= s == Stand::Lost;
-                link.nr = None;
-            }
-        }
-    }
-
-    /// Follows it through `write`, a write of the list, which `remap`
-    /// follows.
-    fn written(&mut self, remap: &Remap, write: &Write<'_>) {
-        // that of an earlier write of the step says nothing of this one
-        self.was.take_if(|out| out.step == write.step.id());
-        if let Some(out) = &mut self.out {
-            if write.step.id() != out.step {
-                out.passed(write);
-            } else if let Some(back) = write.filled(&out.text, out.rank) {
-                self.link.nr = Some(back);
-                self.was = self.out.take().filter(|_| write.stopped);
-            }
-            return;
-        }
-        let Some(nr) = self.link.nr else {
-            return;
-        };
-        let at = crate::track::Place {
-            source: Source::Todo,
-            nr,
-        };
-        self.link.nr = remap.track(at).map(|at| at.nr);
-        if self.link.nr.is_none() {
-            self.out = Out::of(write, nr).map(Box::new);
-        }
-    }
-}
-
-impl Out {
-    /// The dependent `write` took out from the line `nr`, if it did.
-    fn of(write: &Write<'_>, nr: Nr) -> Option<Self> {
-        let (text, rank) = write.taken(nr)?;
-        Some(Self {
-            step: write.step.id(),
-            text: text.to_vec(),
-            rank,
-            edited: false,
-            brought: Vec::new(),
-        })
-    }
-
-    /// Follows it through `write`, a write of the list other than the undo
-    /// or redo that puts it back. What the undo of a later step than the
-    /// one that took it out gives back stood while it was out, so it is not
-    /// this line.
-    fn passed(&mut self, write: &Write<'_>) {
-        let id = write.step.id();
-        let undo = write.step == Stepped::Rewound(id, Way::Undo);
-        let later = undo && id > self.step;
-        if write.step.rewound()
-            && let Some(at) = self.brought.iter().position(|by| *by == id)
-        {
-            self.brought.remove(at);
-        } else if !later && write.brings(&self.text) {
-            self.brought.push(id);
-        }
-    }
+    /// The other ids the links named before the line went in with `id`.
+    was: Vec<Arc<[u8]>>,
 }
 
 /// A write of the list, as the dependents ask it where their lines went.
@@ -363,7 +90,7 @@ struct Write<'a> {
     more: OnceCell<Vec<&'a [u8]>>,
     /// The links it took off: each line that lost one is parsed, and most
     /// writes need none.
-    off: OnceCell<Unlinked>,
+    off: OnceCell<Unlinked<'a>>,
     /// The lines it left that may wait for a task, by their number.
     linked: OnceCell<BTreeMap<Nr, &'a [u8]>>,
     /// The ids those may wait for.
@@ -386,16 +113,16 @@ impl<'a> Write<'a> {
         }
     }
 
-    fn off(&self) -> &Unlinked {
+    fn off(&self) -> &Unlinked<'a> {
         self.off.get_or_init(|| {
             // A new write takes off only links to the lines it takes out: of
             // a few lines, no other link of a long line is looked at.
             let few = 8;
             let ids = LazyCell::new(|| {
                 let out = self.changes.iter().filter(|c| took_out(c));
-                let out: Vec<_> = out.take(few + 1).collect();
-                let ids = out.iter().flat_map(|c| id_words(&c.before));
-                (out.len() <= few).then(|| ids.collect::<Vec<_>>())
+                let all = out.clone().nth(few).is_none();
+                let ids = out.flat_map(|c| id_words(&c.before));
+                all.then(|| ids.collect::<Vec<_>>())
             });
             let all = self.step.rewound();
             let wanted = |id: &[u8]| {
@@ -404,6 +131,12 @@ impl<'a> Write<'a> {
             let off = self.file.map(|file| unlinked_by_id(file, wanted));
             off.unwrap_or_default()
         })
+    }
+
+    /// Whether it cut a task from one that waits for it.
+    fn cuts(&self) -> bool {
+        // A write that takes lines out takes off only links to those.
+        self.changes.iter().any(took_out) && !self.off().is_empty()
     }
 
     /// The lines it left that may wait for a task, by their number.
@@ -514,7 +247,40 @@ fn unlinks(change: &Change) -> bool {
 }
 
 /// For each id, the lines a write took `dep:` of it from.
-type Unlinked = HashMap<Vec<u8>, Vec<Relink>>;
+type Unlinked<'a> = HashMap<&'a [u8], Off>;
+
+/// The links to one task that a write took off: most have one, which needs
+/// no room of its own.
+enum Off {
+    One([Relink; 1]),
+    More(Vec<Relink>),
+}
+
+impl Off {
+    /// Adds `link`, where a task has about `most` of them.
+    fn push(&mut self, link: Relink, most: usize) {
+        match self {
+            Self::One([first]) => {
+                // room at once: one that grows moves each again
+                let mut all = Vec::with_capacity(most.max(2));
+                all.extend([first.clone(), link]);
+                *self = Self::More(all);
+            }
+            Self::More(all) => all.push(link),
+        }
+    }
+}
+
+impl Deref for Off {
+    type Target = [Relink];
+
+    fn deref(&self) -> &[Relink] {
+        match self {
+            Self::One(one) => one,
+            Self::More(all) => all,
+        }
+    }
+}
 
 /// The last yank: the text put on the clipboard and its lines.
 #[derive(Clone, Debug, Default)]
@@ -523,8 +289,13 @@ pub(crate) struct Yank {
     lines: Vec<YankLine>,
     /// The dependents deletes of the lines unlinked, by the id they waited
     /// for.
-    links: HashMap<Vec<u8>, Links>,
+    links: Cut,
+    /// Of one with no lines, which steps took links of it off again.
+    again: Vec<Retaken>,
     owed: Vec<Owed>,
+    /// The steps settled whose cuts a [`follow::Trail`] has, until the yank
+    /// takes those in (`History::give`).
+    takes: Vec<StepId>,
     early: Early,
     /// The step whose delete it was yanked with, when that may have cut a
     /// link and no other line had the id of one of its lines, until it owes
@@ -542,22 +313,25 @@ impl Yank {
             tasks.iter().map(|task| snap.line(task).raw()).collect();
         // The yanked todo lines, by their text, each a count of its twins:
         // a line of the done file is not one of them.
-        let counted = |task: &Task| {
-            (task.source() == Source::Todo).then(|| snap.line(task).raw())
-        };
-        let mut had: HashMap<&[u8], usize> = (tasks.iter())
-            .filter_map(|task| counted(task))
-            .map(|raw| (raw, 0))
-            .collect();
-        for line in &snap.todo().lines {
-            if let Some(n) = had.get_mut(line.raw()) {
-                *n += 1;
-            }
+        let of_todo = |task: &Task| task.source() == Source::Todo;
+        let mut texts = Texts::with_room(tasks.len());
+        let all = tasks.iter().zip(&raws);
+        for (_, raw) in all.filter(|(task, _)| of_todo(task)) {
+            texts.put(raw);
         }
+        let mut had = vec![0; texts.all.len()];
+        let list = snap.todo().lines.iter();
+        for at in list.filter_map(|line| texts.place(line.raw())) {
+            had[at] += 1;
+        }
+        let twins = |task, raw| {
+            let at = texts.place(raw).filter(|_| of_todo(task));
+            at.and_then(|at| had.get(at)).map_or(0, |n| *n)
+        };
         let lines = (tasks.iter().zip(&raws))
             .map(|(task, raw)| YankLine {
-                raw: (*raw).into(),
-                had: counted(task).map_or(0, |raw| had[raw]),
+                raw: snap.line(task).shared(),
+                had: twins(task, raw),
                 lost: false,
             })
             .collect();
@@ -568,18 +342,23 @@ impl Yank {
         }
     }
 
-    /// Lets go of the dependents the step `step` cut or took: they closed
-    /// the loop its undo or redo was refused for.
+    /// Whether it is what a step cut, followed until the step is dropped: it
+    /// has no lines yet.
+    const fn followed(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    /// Lets go of what the step `step` cut or took: it closed the loop its
+    /// undo or redo was refused for. A task that `step` cut last is told by an
+    /// older cut, but no link is written on it.
     pub(crate) fn forget(&mut self, step: StepId) {
         debug_assert!(self.settled(), "a yank follows only once settled");
-        for (_, links) in self.all() {
-            links.kept.retain(|kept| !kept.cut_or_took(step));
-        }
+        self.all().for_each(|(_, links)| links.forget(step));
     }
 
     /// The dependents of each id. Those of the steps owed are none of
     /// them: no write, reading or turn meets a step still owed.
-    fn all(&mut self) -> impl Iterator<Item = (&Vec<u8>, &mut Links)> {
+    fn all(&mut self) -> impl Iterator<Item = (&Arc<[u8]>, &mut Links)> {
         self.links.iter_mut()
     }
 
@@ -587,18 +366,17 @@ impl Yank {
     fn to_paste(&self) -> Vec<PasteLine> {
         let mut lines: Vec<_> = (self.lines.iter())
             .map(|line| PasteLine::Own {
-                raw: line.raw.to_vec(),
+                raw: Arc::clone(&line.raw),
                 relink: Vec::new(),
+                older: Vec::new(),
                 had: line.had,
             })
             .collect();
         for links in self.links.values() {
-            if let Some(PasteLine::Own { relink, .. }) =
+            if let Some(PasteLine::Own { relink, older, .. }) =
                 lines.get_mut(links.line)
             {
-                let free = links.kept.iter().filter(|k| k.usable());
-                relink.reserve_exact(free.count());
-                relink.extend(links.to_paste());
+                (*relink, *older) = links.to_paste();
             }
         }
         lines
@@ -609,74 +387,37 @@ impl Yank {
         self.all().flat_map(|(_, links)| &mut links.kept)
     }
 
-    /// Keeps the dependents that `write` unlinked from an id with lines of
-    /// the yank among those it took out, next to those it holds of other
-    /// steps. An undo or a redo turns what its step did to those it holds of
-    /// it, and keeps none again; a new step did nothing to them yet. What
-    /// the undo of a paste unlinks is off by the cut that the paste took it
-    /// from, as `given` says.
-    fn keep(&mut self, write: &Write<'_>, given: &[Given]) {
+    /// Turns what the step of `write` did to the dependents it holds, and
+    /// notes those that `write` gave their link back.
+    fn follow(&mut self, write: &Write<'_>) {
         debug_assert!(self.settled(), "a yank follows only once settled");
-        let step = write.step.id();
         // A new step has none to turn, and the yank may hold many.
         if write.step.rewound() {
-            self.rewound(step, || write.off());
+            self.rewound(write.step.id(), || write.off());
         }
         self.gave_back(write);
-        // A write that takes lines out takes off only links to those.
-        if write.changes.iter().any(took_out) {
-            self.cut(step, write.off(), given);
-        }
     }
 
     /// Keeps the dependents `off` that the step `step` cut from the ids it
     /// took out, each id's with the first line of the yank that has it,
     /// whatever became of its words since.
-    fn cut(&mut self, step: StepId, off: &Unlinked, given: &[Given]) {
+    fn cut(&mut self, step: StepId, off: &Unlinked<'_>, given: &[Given]) {
         debug_assert!(self.settled(), "a yank follows only once settled");
-        let ours = given.iter().filter(|g| g.paste == step);
-        let given: HashMap<_, _> = ours.map(|g| (&g.id, g)).collect();
-        let mut left = off.len();
+        let mut cutting = Cutting::new(step, off, given);
+        cutting.again(&mut self.links, self.lines.is_empty());
         for (line, yanked) in self.lines.iter().enumerate() {
             // A long yank has many lines past the last one cut.
-            if left == 0 {
+            if cutting.left == 0 {
                 break;
             }
-            let id = wanted_id(&yanked.raw, |id| off.contains_key(id));
-            let Some((id, new)) = id.and_then(|id| off.get_key_value(id))
-            else {
-                continue;
-            };
-            let links =
-                self.links.entry(id.clone()).or_insert_with(|| Links {
-                    line,
-                    names: Vec::new(),
-                    kept: Vec::new(),
-                });
-            // a twin before it may have just taken them
-            if links.by(step) {
-                continue;
-            }
-            left -= 1;
-            if let Some(from) = given.get(id) {
-                links.unpasted(new, from);
-            } else {
-                links.cut(new.iter().cloned().map(|link| Kept {
-                    link,
-                    cut: Turn { step, on: true },
-                    paste: None,
-                    back: None,
-                    out: None,
-                    was: None,
-                }));
-            }
+            cutting.line(&mut self.links, line, &yanked.raw);
         }
     }
 
     /// Turns what `step` did to the dependents it holds.
     pub(crate) fn turn(&mut self, step: StepId) {
         debug_assert!(self.settled(), "a yank follows only once settled");
-        self.kept().for_each(|kept| kept.rewound(step));
+        self.all().for_each(|(_, links)| links.rewound(step));
     }
 
     /// Turns what `step`, undone or redone, did to the dependents it holds,
@@ -684,10 +425,10 @@ impl Yank {
     fn rewound<'a>(
         &mut self,
         step: StepId,
-        off: impl Fn() -> &'a Unlinked + Copy,
+        off: impl Fn() -> &'a Unlinked<'a> + Copy,
     ) {
         for (id, links) in self.all() {
-            links.kept.iter_mut().for_each(|k| k.rewound(step));
+            links.rewound(step);
             links.found_again(id, off, step);
         }
     }
@@ -697,8 +438,14 @@ impl Yank {
     /// again, and the person's to take off.
     fn gave_back(&mut self, write: &Write<'_>) {
         let step = write.step.id();
-        for (id, Links { names, kept, .. }) in self.all() {
-            let mut free = kept.iter_mut().filter(|k| k.usable()).peekable();
+        let back = Some(Turn { step, on: true });
+        for (id, links) in self.all() {
+            let Links {
+                names, kept, older, ..
+            } = links;
+            let free = kept.iter_mut();
+            let free = free.filter(|k| k.all_turns(older).any(Turns::usable));
+            let mut free = free.peekable();
             if free.peek().is_none() {
                 continue;
             }
@@ -708,13 +455,14 @@ impl Yank {
                 continue;
             }
             let named =
-                |dep: &[u8]| id == dep || names.iter().any(|n| n == dep);
+                |dep: &[u8]| **id == *dep || names.iter().any(|n| **n == *dep);
             let gave = |kept: &&mut Kept| {
-                let now = kept.link.nr.and_then(|nr| write.linked().get(&nr));
+                let now = kept.nr().and_then(|nr| write.linked().get(&nr));
                 now.is_some_and(|raw| waits_for(raw, named))
             };
-            for kept in free.filter(gave) {
-                kept.back = Some(Turn { step, on: true });
+            let gave: Vec<_> = free.filter(gave).collect();
+            for kept in gave {
+                kept.each(older, Turns::usable, |turns| turns.back = back);
             }
         }
     }
@@ -725,55 +473,34 @@ impl Yank {
     fn took(&mut self, changes: &[Change], paste: StepId) -> Vec<Given> {
         debug_assert!(self.settled(), "a yank follows only once settled");
         self.lines.iter_mut().for_each(|line| line.lost = false);
-        let mut went = self.went(changes);
+        let went = went(&self.lines, &self.links, changes);
         let mut all = Vec::new();
         for (own, links) in &mut self.links {
-            let ours = |k: &&mut Kept| k.usable() || k.by(paste);
-            let cuts = links.kept.iter_mut().filter(ours).map(|kept| {
-                kept.paste = Some(Turn {
-                    step: paste,
-                    on: true,
-                });
-                kept.cut.step
-            });
-            let Some(cut) = cuts.max() else {
+            let kept = links.kept.iter_mut();
+            let took = kept.filter_map(|k| k.took(&mut links.older, paste));
+            let Some(cut) = took.max() else {
                 continue;
             };
-            all.extend(went.remove(own).map(|id| {
-                let was = iter::once(own).chain(&links.names);
-                let was = was.cloned().collect();
-                links.names.push(id.clone());
-                Given {
-                    paste,
-                    id,
-                    cut,
-                    was,
-                }
-            }));
+            let Some(&id) = went.get(&**own) else {
+                continue;
+            };
+            let mut was = links.names.clone();
+            let id = if *id == **own {
+                Arc::clone(own)
+            } else {
+                was.push(Arc::clone(own));
+                let id = Arc::from(id);
+                links.names.push(Arc::clone(&id));
+                id
+            };
+            all.push(Given {
+                paste,
+                id,
+                cut,
+                was,
+            });
         }
         all
-    }
-
-    /// For each id the yank holds links of, the id its dependents wait for
-    /// once a paste wrote `changes`: its own when a line went in as a move,
-    /// else the last copy's.
-    fn went(&self, changes: &[Change]) -> HashMap<Vec<u8>, Vec<u8>> {
-        let mut went = HashMap::new();
-        if self.links.is_empty() {
-            return went;
-        }
-        let added = changes.iter().filter(|c| c.kind == ChangeKind::Added);
-        for (line, put) in self.lines.iter().zip(added) {
-            let own = wanted_id(&line.raw, |id| self.links.contains_key(id));
-            let own =
-                own.filter(|&own| went.get(own).is_none_or(|id| id != own));
-            if let Some(own) = own
-                && let Some(id) = wanted_id(&put.after, |_| true)
-            {
-                went.insert(own.to_vec(), id.to_vec());
-            }
-        }
-        went
     }
 
     /// Follows them through an outside edit, which `landing` compares. What
@@ -799,6 +526,31 @@ impl Yank {
     }
 }
 
+/// For each id of `cut`, the id its dependents wait for once a paste of
+/// `lines` wrote `changes`: its own when a line went in as a move, else the
+/// last copy's.
+fn went<'a>(
+    lines: &'a [YankLine],
+    cut: &Cut,
+    changes: &'a [Change],
+) -> HashMap<&'a [u8], &'a [u8]> {
+    let mut went = HashMap::with_capacity(cut.len());
+    if cut.is_empty() {
+        return went;
+    }
+    let added = changes.iter().filter(|c| c.kind == ChangeKind::Added);
+    for (line, put) in lines.iter().zip(added) {
+        let own = wanted_id(&line.raw, |id| cut.contains_key(id));
+        let own = own.filter(|&own| went.get(own).is_none_or(|&id| id != own));
+        if let Some(own) = own
+            && let Some(id) = wanted_id(&put.after, |_| true)
+        {
+            went.insert(own, id);
+        }
+    }
+    went
+}
+
 /// The changes `record` made to the todo file.
 fn todo_changes(record: &UndoRecord) -> &[Change] {
     todo_of(record).map_or(&[], |f| &f.changes)
@@ -815,24 +567,65 @@ fn may_wait(raw: &[u8]) -> bool {
     raw.windows(4).any(|w| w == b"dep:")
 }
 
+/// Has each of `yanks` with lines keep the dependents that `write` unlinked
+/// from an id of them it took out, next to those it holds of other steps.
+/// First a new step or a redo gives those it cut again their new name; an
+/// undo cuts none again. What the undo of a paste unlinks is off by the cut
+/// that the paste took it from, as `given` says.
+fn keep<'y>(
+    yanks: impl Iterator<Item = &'y mut Yank>,
+    write: &Write<'_>,
+    given: &[Given],
+) {
+    if write.cuts() {
+        let mut yanks: Vec<_> = yanks.collect();
+        keep_in(&mut yanks, write, given, &mut Vec::new());
+    }
+}
+
+/// Does what [`keep`] says for `yanks`. `read` is what the last cut before
+/// `write` read, and then what this one did.
+fn keep_in(
+    yanks: &mut [&mut Yank],
+    write: &Write<'_>,
+    given: &[Given],
+    read: &mut Vec<Hashed>,
+) {
+    if !write.cuts() {
+        return;
+    }
+    let step = write.step.id();
+    let undo = matches!(write.step, Stepped::Rewound(_, Way::Undo));
+    if !undo {
+        let cutting = Cutting::new(step, write.off(), given);
+        find_again(yanks, &cutting, read);
+    }
+    for yank in yanks.iter_mut().filter(|y| !(undo && y.followed())) {
+        yank.cut(step, write.off(), given);
+    }
+}
+
 /// Whether the line `raw` waits for an id that is `named`.
 fn waits_for(raw: &[u8], named: impl Fn(&[u8]) -> bool + Copy) -> bool {
     raw_deps(raw).any(named)
 }
 
 /// The ids that are `wanted` which `from` waits on and `to` does not.
-pub(crate) fn lost_deps(
-    from: &[u8],
+pub(crate) fn lost_deps<'a>(
+    from: &'a [u8],
     to: &[u8],
     wanted: impl Fn(&[u8]) -> bool,
-) -> Vec<Vec<u8>> {
-    let still = raw_deps(to).filter(|d| wanted(d));
-    let mut still: HashSet<_> = still.collect();
-    raw_deps(from)
-        // asked first: a full set grows before it finds one it has
-        .filter(|d| wanted(d) && !still.contains(d) && still.insert(d))
-        .map(<[u8]>::to_vec)
-        .collect()
+) -> impl Iterator<Item = &'a [u8]> {
+    // Most lines wait for nothing once they lost one.
+    let to = if may_wait(to) { to } else { &[] };
+    let still: HashSet<_> = raw_deps(to).filter(|d| wanted(d)).collect();
+    let lost = raw_deps(from);
+    let mut lost = lost.filter(move |d| wanted(d) && !still.contains(d));
+    // Most lines wait for one.
+    let first = lost.next();
+    let mut had = HashSet::new();
+    let more = lost.filter(move |d| Some(*d) != first && had.insert(*d));
+    first.into_iter().chain(more)
 }
 
 /// For each id that is `wanted`, the lines that the write of `file` took
@@ -840,22 +633,47 @@ pub(crate) fn lost_deps(
 fn unlinked_by_id(
     file: &FileRecord,
     wanted: impl Fn(&[u8]) -> bool,
-) -> Unlinked {
-    let mut by_id: Unlinked = HashMap::new();
+) -> Unlinked<'_> {
+    let mut by_id = Unlinked::new();
+    let out = file.changes.iter().filter(|c| took_out(c)).count();
+    let stay = file.changes.len() - out;
     let lines = file.changes.iter().filter(|c| unlinks(c)).filter_map(|c| {
         let before = file.pre().get(c.nr_before?.index())?;
         let nr = c.nr_after?;
         Some((before, file.post().get(nr.index())?, nr))
     });
+    // many lines in a row are often one text, which is read once
+    let mut read: Option<[&[u8]; 3]> = None;
     for (before, after, nr) in lines {
-        for id in lost_deps(before, after, &wanted) {
-            by_id.entry(id).or_default().push(Relink {
+        let mut put = |id| {
+            if by_id.is_empty() {
+                // room at once: a map that grows hashes each again
+                by_id.reserve(out.min(stay));
+            }
+            let link = Relink {
                 nr: Some(nr),
                 lost: false,
                 before: Arc::clone(before),
                 after: Arc::clone(after),
                 older: None,
-            });
+            };
+            match by_id.entry(id) {
+                Entry::Vacant(of) => drop(of.insert(Off::One([link]))),
+                Entry::Occupied(mut of) => {
+                    of.get_mut().push(link, stay / out.max(1));
+                }
+            }
+        };
+        let same = |[b, a, _]: &[&[u8]; 3]| *b == &**before && *a == &**after;
+        if let Some([.., id]) = read.filter(same) {
+            put(id);
+            continue;
+        }
+        let mut ids = 0;
+        for id in lost_deps(before, after, &wanted) {
+            put(id);
+            ids += 1;
+            read = (ids == 1).then_some([&**before, &**after, id]);
         }
     }
     by_id
@@ -944,13 +762,9 @@ impl Model {
     /// what its step did to those kept.
     pub(crate) fn keep_links(&mut self, wrote: &Wrote<'_>) {
         let by = Write::new(wrote.record, wrote.step);
-        let given = std::mem::take(&mut self.hist.given);
-        if let Some(yank) = &mut self.clip {
-            yank.keep(&by, &given);
-        }
-        for yank in self.hist.kept() {
-            yank.keep(&by, &given);
-        }
+        let given = mem::take(&mut self.hist.given);
+        self.yanks().for_each(|yank| yank.follow(&by));
+        keep(self.yanks(), &by, &given);
         self.hist.given = given;
         if wrote.stands.as_ref().is_some_and(Stands::holds_more) {
             self.yanks().for_each(Yank::unsure);
@@ -958,7 +772,7 @@ impl Model {
     }
 
     /// The last yank, and what the steps cut that is followed as one.
-    fn yanks(&mut self) -> impl Iterator<Item = &mut Yank> {
+    pub(crate) fn yanks(&mut self) -> impl Iterator<Item = &mut Yank> {
         self.clip.iter_mut().chain(self.hist.kept())
     }
 
@@ -982,7 +796,7 @@ impl Model {
     /// Tells which.
     pub(crate) fn finish_links(&mut self, by: Stepped) -> bool {
         // its record is in the history that holds these
-        let taken = self.hist.kept().map(std::mem::take);
+        let taken = self.hist.kept().map(mem::take);
         let mut followed: Vec<_> = taken.collect();
         let (hist, shown) = (&self.hist, &self.snap.todo().lines);
         let over = |r: &&UndoRecord| {
@@ -994,8 +808,10 @@ impl Model {
                 (Remap::written(record), Write::new(record, by));
             for yank in self.clip.iter_mut().chain(&mut followed) {
                 yank.written(&remap, &write);
-                yank.keep(&write, &hist.given);
+                yank.follow(&write);
             }
+            let yanks = self.clip.iter_mut().chain(&mut followed);
+            keep(yanks, &write, &hist.given);
         }
         let whole = record.is_some();
         for (kept, yank) in self.hist.kept().zip(followed) {

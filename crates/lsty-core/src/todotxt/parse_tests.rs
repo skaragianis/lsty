@@ -1,7 +1,7 @@
 use super::{
     Kind,
     Kind::{Context, Project, Tag, Word},
-    Line, Nr, raw_deps, raw_id,
+    Line, Nr, raw_deps, raw_id, wanted_id,
 };
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -504,7 +504,10 @@ fn blank_lines_of_a_file_share_one_allocation() {
 fn quoting(raw: impl AsRef<[u8]>) -> String {
     let line = Line::parse(raw.as_ref());
     // the own id and the links read alone are the line's
-    assert_eq!(raw_id(&line.shared()), line.tags().id, "{:?}", line.raw());
+    let (raw, own) = (line.raw(), line.tags().id);
+    assert_eq!(raw_id(raw), own, "{raw:?}");
+    assert_eq!(wanted_id(raw, |id| Some(id) == own), own, "{raw:?}");
+    assert_eq!(wanted_id(raw, |_| false), None, "{raw:?}");
     assert!(raw_deps(line.raw()).eq(line.deps()), "{:?}", line.raw());
     let words: Vec<String> = line
         .tokens()
@@ -542,6 +545,7 @@ fn backticks_quote_words() {
         ("quoted id", "`a id:a` id:b id:c", "w* w* t t"),
         ("id in the head", "x 2026-01-01 id:z `id:y`", "t w*"),
         ("id of no value", "id: k:v", "w t"),
+        ("id after one of no value", "id: id:b", "w t"),
         ("links", "x dep:a\tdep:b xdep:c", "t t t"),
         ("words like links", "dep: dep:a:b dep://a dep", "w w w w"),
         ("a link in a name", "+a@dep:b @c+dep:d", "p c c p"),

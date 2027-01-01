@@ -8,6 +8,7 @@ use std::{
 mod clause;
 #[cfg(any(test, feature = "fuzzing"))]
 pub mod fuzzing;
+mod name;
 mod quote;
 mod quote_table;
 mod said;
@@ -16,14 +17,15 @@ mod words;
 pub use clause::{
     Accepted, Access, Added, After, Back, Before, Blocker, ById, Call, Clause,
     Count, Did, Fail, Failed, File, Filter, First, Fixed, FoundBy, Given,
-    Hidden, Hint, Invalid, Notice, Of, Op, Operator, Pass, Phrase, Piece,
-    Reach, Refusal, Role, Screen, Section, SetIn, Settle, Shell, Show, Shown,
-    Skip, Status, Sys, TaskWords, Tasks, Token, Tui, Usage, Verb, Waits, Way,
-    Why, Words,
+    Hidden, Hint, Invalid, Losses, Notice, Of, Op, Operator, Pass, Phrase,
+    Piece, Reach, Refusal, Role, Screen, Section, SetIn, Settle, Shell, Show,
+    Shown, Skip, Status, Sys, TaskWords, Tasks, Token, Tui, Usage, Verb,
+    Waits, Way, Why, Words,
 };
+pub(crate) use name::{LineRef, Staged, StagedRow};
+pub use name::{Name, Place};
 pub use quote::{Escapes, Guard, SHELL, quote, shown};
-pub(crate) use said::{LineRef, Staged, StagedRow};
-pub use said::{Lsty, Msg, Name, Place, render_all};
+pub use said::{Lsty, Msg, render_all};
 pub use words::{LIST_CHANGED, counted, pass_words};
 
 pub use crate::todotxt::{FoundId, Id, Nr};
@@ -37,7 +39,7 @@ pub fn lossy_path(path: impl AsRef<Path>) -> String {
 }
 
 /// `bytes` as text, as [`lossy`] reads them, not copied when they are text.
-fn text_of(bytes: Vec<u8>) -> String {
+pub(crate) fn text_of(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|e| lossy(e.as_bytes()))
 }
 

@@ -54,9 +54,19 @@ impl fmt::Display for Id {
 /// The own id of `raw`, read only when a word `id:` of the line is of an id
 /// that is `wanted`; its own may be another.
 pub fn wanted_id(raw: &[u8], wanted: impl Fn(&[u8]) -> bool) -> Option<&[u8]> {
-    let mut words = raw.split(|&b| b == b' ' || b == b'\t');
-    let has = words.any(|w| w.strip_prefix(b"id:").is_some_and(&wanted));
-    has.then(|| raw_id(raw)).flatten()
+    let words = raw.split(|&b| b == b' ' || b == b'\t');
+    let mut ids = words.filter_map(|w| w.strip_prefix(b"id:"));
+    let first = ids.next()?;
+    if !wanted(first) && !ids.any(wanted) {
+        return None;
+    }
+    // the first is surely its own where nothing is quoted: no more is read
+    let plain =
+        !first.is_empty() && first.iter().all(u8::is_ascii_alphanumeric);
+    if plain && !raw.contains(&b'`') {
+        return Some(first);
+    }
+    raw_id(raw)
 }
 
 /// An id that finds its task: lsty may write it and no other line has it

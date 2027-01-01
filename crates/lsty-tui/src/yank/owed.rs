@@ -16,8 +16,10 @@ use lsty_core::{
 };
 
 use super::{
-    Given, Kept, Links, Unlinked, Yank, YankLine, todo_changes, todo_of,
-    took_out, unlinked_by_id, unlinks,
+    Cutting, Kept, Links, Yank, YankLine,
+    follow::{Told, Trail},
+    texts::Texts,
+    todo_changes, todo_of, took_out, unlinked_by_id, unlinks,
 };
 use crate::{
     history::{History, Step, StepId, lost_text},
@@ -25,47 +27,8 @@ use crate::{
     text::{shared, shared_end},
 };
 
-/// Up to this many texts are compared one by one: most differ in length, and
-/// a hash of each line then costs more.
-pub(crate) const FEW: usize = 48;
-
-/// Texts that differ, each with its place.
-#[derive(Default)]
-struct Texts<'a> {
-    all: Vec<&'a [u8]>,
-    /// The places by text, once they are more than [`FEW`].
-    hashed: HashMap<&'a [u8], usize>,
-}
-
-impl<'a> Texts<'a> {
-    fn place(&self, raw: &[u8]) -> Option<usize> {
-        if self.hashed.is_empty() {
-            self.all.iter().position(|text| *text == raw)
-        } else {
-            self.hashed.get(raw).copied()
-        }
-    }
-
-    /// The place of `raw`, which is put in unless it is there.
-    fn put(&mut self, raw: &'a [u8]) -> usize {
-        let next = self.all.len();
-        let at = if self.hashed.is_empty() {
-            self.place(raw).unwrap_or(next)
-        } else {
-            *self.hashed.entry(raw).or_insert(next)
-        };
-        if at == next {
-            self.all.push(raw);
-            if next == FEW {
-                self.hashed = self.all.iter().copied().zip(0..).collect();
-            }
-        }
-        at
-    }
-}
-
 /// The dependents a step cut, by the id they waited for.
-type Cut = HashMap<Vec<u8>, Links>;
+pub(super) type Cut = HashMap<Arc<[u8]>, Links>;
 
 /// The steps an input dropped, of which the yank has not worked out yet
 /// which of the lines they held are lost.
@@ -78,10 +41,12 @@ pub(super) struct Owed {
     /// The input cut the yank: all of its lines stay.
     cut: bool,
     /// The dependents each of the steps cut, by the id they waited for, as
-    /// the list they were dropped on has them, but for the steps held whole
-    /// ([`Held::Linked`]): they go with the first line of the yank that has
-    /// the id, if the steps lost a line.
+    /// the list they were dropped on has them, with those that later cuts
+    /// took, but for the steps held whole ([`Held::Linked`]): they go with
+    /// the first line of the yank that has the id, if the steps lost a line.
     links: Vec<(StepId, Cut)>,
+    /// The steps whose dependents a [`Trail`] has, for the same.
+    followed: Vec<StepId>,
     /// The same of the steps whose dependents the yank had when they were
     /// dropped: none may be news to a yank that takes the lines.
     #[cfg(debug_assertions)]
@@ -98,33 +63,43 @@ impl Owed {
     /// refused.
     fn hold(
         &mut self,
-        mut step: Step,
+        (id, rec): (StepId, UndoRecord),
         yanked: Option<StepId>,
-        #[cfg(debug_assertions)] now: (&Snapshot, &[Given]),
+        now: (&Snapshot, &History),
     ) -> Held {
-        let id = step.id;
-        let kept = step.aside.take().and_then(|aside| aside.kept);
-        if let Some(kept) = kept {
-            self.keep(id, kept.links_by(id));
-        } else if may_cut(&step.rec) {
+        if now.1.trails.iter().any(|trail| trail.has(id)) {
+            self.followed.push(id);
+        } else if may_cut(&rec) {
             if yanked != Some(id) {
-                return Held::Linked(step.rec, id);
+                return Held::Linked(rec, id);
             }
             #[cfg(debug_assertions)]
-            self.had.push((id, Yank::links_owed((id, &step.rec), now)));
+            self.had.push((id, Yank::links_owed((id, &rec), now)));
         }
-        Held::of(step.rec)
+        Held::of(rec)
     }
 
     /// Works out the dependents of the steps held whole for them, on the
-    /// list `now.0`, and holds those steps for their lines as any other.
-    fn link(&mut self, now: (&Snapshot, &[Given])) {
-        let held = mem::take(&mut self.held).into_iter().map(|held| {
+    /// list `now.0`, and holds those steps, and its own of those `refused`,
+    /// for their lines as any other.
+    fn link(
+        &mut self,
+        refused: &mut Vec<(StepId, UndoRecord)>,
+        now: (&Snapshot, &History),
+    ) {
+        let held = mem::take(&mut self.held).into_iter().filter_map(|held| {
+            let held = if let Held::Refused(id, yanked) = held {
+                let step = refused.extract_if(.., |s| s.0 == id).next();
+                debug_assert!(step.is_some(), "the history has the step");
+                self.hold(step?, yanked, now)
+            } else {
+                held
+            };
             let Held::Linked(rec, step) = held else {
-                return held;
+                return Some(held);
             };
             self.keep(step, Yank::links_owed((step, &rec), now));
-            Held::of(rec)
+            Some(Held::of(rec))
         });
         self.held = held.collect();
     }
@@ -183,6 +158,10 @@ enum Held {
     /// A step that took a line out and may have cut a link, whole until
     /// the settle works out of it the dependents it cut ([`Owed::link`]).
     Linked(UndoRecord, StepId),
+    /// A step the history has whole until the settle, to follow through it
+    /// what others cut ([`super::follow::Unfollowed`]); and the cut of the
+    /// yank when the step was dropped.
+    Refused(StepId, Option<StepId>),
 }
 
 /// The lines a step held, each with the line the step wrote in its place, of
@@ -268,7 +247,7 @@ impl Held {
         let stopped = match self {
             Self::Stopped(rec, file) => Some((rec, *file)),
             Self::Half(step, file) => hist.to_undo(*step).zip(Some(*file)),
-            Self::Step(_) | Self::Linked(..) => None,
+            Self::Step(_) | Self::Linked(..) | Self::Refused(..) => None,
         };
         let lost = stopped.map(|(rec, file)| rec.lost(file));
         lost.into_iter().flatten()
@@ -281,7 +260,10 @@ impl Held {
     ) -> impl Iterator<Item = &'a [u8]> {
         let step = match self {
             Self::Step(lines) => &lines.all[..],
-            Self::Stopped(..) | Self::Half(..) | Self::Linked(..) => &[],
+            Self::Stopped(..)
+            | Self::Half(..)
+            | Self::Linked(..)
+            | Self::Refused(..) => &[],
         };
         let lost = self.lost(hist).map(|(_, had)| had);
         lost.chain(step.iter().map(|l| &l.had[..]))
@@ -366,9 +348,9 @@ impl Lines {
         let wrote = LazyCell::new(|| {
             let (words, ends) = &*text;
             let starts = iter::once(0).chain(ends.iter().copied());
-            let lines = starts.zip(ends);
-            let lines = lines.filter_map(|(from, to)| words.get(from..*to));
-            lines.collect::<HashSet<_>>()
+            let line = |(from, to): (_, &usize)| words.get(from..*to);
+            let lines = starts.zip(ends).map(line);
+            lines.map(Option::unwrap_or_default).collect::<HashSet<_>>()
         });
         let mut words = Vec::new();
         let lost = |l: &Lens| {
@@ -429,6 +411,16 @@ impl Yank {
         self.owed.iter().all(Owed::half)
     }
 
+    /// Whether it owes what the refused step `step` cut: it is not its own
+    /// cut, which it has the links of.
+    pub(super) fn owes_links(&self, step: StepId) -> bool {
+        let mut held = self.owed.iter().flat_map(|owed| &owed.held);
+        held.any(|held| {
+            matches!(held, Held::Refused(id, cut)
+                if *id == step && *cut != Some(step))
+        })
+    }
+
     /// Whether a paste may still give the text of a dropped step: also of an
     /// earlier one, settled since.
     const fn has_dropped(&self) -> bool {
@@ -469,14 +461,19 @@ impl Yank {
 
     /// Keeps what may be asked of the list `old`, the one a step was dropped
     /// on, once it is no longer shown, and works out the dependents that
-    /// the steps owed cut.
-    fn owes_of(&mut self, old: &Snapshot, hist: &History) {
+    /// the steps owed cut, `refused` those the history had.
+    fn owes_of(
+        &mut self,
+        old: &Snapshot,
+        hist: &History,
+        mut refused: Vec<(StepId, UndoRecord)>,
+    ) {
         let Some(first) = self.owed.iter().position(|o| o.near.is_none())
         else {
             return;
         };
         for owed in &mut self.owed[first..] {
-            owed.link((old, &hist.given));
+            owed.link(&mut refused, (old, hist));
         }
         // a step owed before may give the yank lines too
         let held = self.owed.iter().flat_map(|owed| owed.texts(hist));
@@ -541,8 +538,10 @@ impl Yank {
         ours: Option<bool>,
         hist: &History,
     ) -> (bool, bool, Option<Box<Self>>) {
-        let here = owed.near.iter().flatten().map(|raw| &raw[..]);
-        let here: HashSet<&[u8]> = here.collect();
+        let near = owed.near.as_deref().unwrap_or_default();
+        // sized at once: a set that grows hashes them all again
+        let mut here: HashSet<&[u8]> = HashSet::with_capacity(near.len());
+        here.extend(near.iter().map(|raw| &raw[..]));
         let (had, mut any) = (self.lines.len(), false);
         for held in owed.held {
             any |= if let Held::Step(lines) = held {
@@ -562,7 +561,8 @@ impl Yank {
         let grew = self.lines.len() != had
             || ours.map_or_else(
                 || {
-                    other = self.if_not_ours(&owed.links, &here);
+                    other =
+                        self.if_not_ours(&owed.links, &owed.followed, &here);
                     false
                 },
                 |ours| !ours,
@@ -574,6 +574,7 @@ impl Yank {
             self.lines.extend(new);
         }
         self.keep_dropped(owed.links);
+        self.takes.extend(owed.followed);
         #[cfg(debug_assertions)]
         debug_assert!(
             iter::once(&*self)
@@ -601,10 +602,12 @@ impl Yank {
 
     /// The yank as it is if the clipboard holds another text, when that is
     /// not as it stands: of its lines that are lost only, with the
-    /// dependents `links` of the steps that lost them.
+    /// dependents `links` of the steps that lost them, and those followed of
+    /// the steps `takes`.
     fn if_not_ours(
         &self,
         links: &[(StepId, Cut)],
+        takes: &[StepId],
         here: &HashSet<&[u8]>,
     ) -> Option<Box<Self>> {
         if self.lines.iter().all(|l| lost(l, here)) {
@@ -614,6 +617,7 @@ impl Yank {
         new.owed.clear();
         new.keep_lost(here);
         new.keep_dropped(links.to_vec());
+        new.takes.extend(takes);
         Some(new)
     }
 
@@ -624,19 +628,54 @@ impl Yank {
         if dropped.is_empty() {
             return;
         }
-        // where each id stands first
-        sought(self.lines.len());
-        let yanked = self.lines.iter().enumerate().rev();
-        let yanked = yanked.filter_map(|(at, line)| {
-            Some((wanted_id(&line.raw, |_| true)?, at))
-        });
-        // room for them at once: a map that grows hashes each again
         let ids: usize = dropped.iter().map(|(_, cut)| cut.len()).sum();
-        let mut first: HashMap<&[u8], usize> =
-            HashMap::with_capacity(ids.min(self.lines.len()));
-        first.extend(yanked);
+        let first = first_of(&self.lines, ids);
         for (step, cut) in dropped {
             keep_cut(&mut self.links, &first, (step, cut));
+        }
+    }
+
+    /// Puts the dependents that the steps `taken` cut and `trail` follows with
+    /// the lines, as [`Self::keep_dropped`] does. They are moved out of the
+    /// trail if it is the `last` time that it is asked.
+    pub(super) fn take_trail(
+        &mut self,
+        trail: &mut Trail,
+        taken: &[StepId],
+        last: bool,
+    ) {
+        if !taken.iter().any(|step| trail.has(*step)) {
+            return;
+        }
+        let all = if last {
+            mem::take(&mut trail.yank.links)
+        } else {
+            trail.yank.links.clone()
+        };
+        let told = Told::new(trail, taken);
+        let first = first_of(&self.lines, all.len());
+        self.links
+            .reserve(all.len().saturating_sub(self.links.len()));
+        for (id, mut new) in all {
+            let Some(line) = first.get(&id[..]) else {
+                continue;
+            };
+            let told = told.of(new.line);
+            new.line = *line;
+            let to = match self.links.entry(id) {
+                Entry::Vacant(to)
+                    if new.turns().all(|t| told.has(t.owner())) =>
+                {
+                    to.insert(new);
+                    continue;
+                }
+                Entry::Vacant(to) => to.insert(Links {
+                    line: *line,
+                    ..Links::default()
+                }),
+                Entry::Occupied(to) => to.into_mut(),
+            };
+            to.join(new, |step| told.has(step));
         }
     }
 
@@ -644,7 +683,7 @@ impl Yank {
     /// ([`Lines::lost`]). Tells whether there are any.
     fn take_in<T>(&mut self, only: Vec<(Source, T)>) -> bool
     where
-        T: AsRef<[u8]> + Into<Box<[u8]>>,
+        T: AsRef<[u8]> + Into<Arc<[u8]>>,
     {
         if only.is_empty() {
             return false;
@@ -725,6 +764,18 @@ impl Yank {
     }
 }
 
+/// Where each id of `lines` stands first, where about `ids` are asked for.
+fn first_of(lines: &[YankLine], ids: usize) -> HashMap<&[u8], usize> {
+    sought(lines.len());
+    let yanked = lines.iter().enumerate().rev();
+    let yanked = yanked
+        .filter_map(|(at, line)| Some((wanted_id(&line.raw, |_| true)?, at)));
+    // room for them at once: a map that grows hashes each again
+    let mut first = HashMap::with_capacity(ids.min(lines.len()));
+    first.extend(yanked);
+    first
+}
+
 /// Puts `cut`, the dependents the dropped step `step` cut, with `links`,
 /// those of a yank: each id's at the line `first` gives the id.
 fn keep_cut(
@@ -739,13 +790,11 @@ fn keep_cut(
         };
         new.line = *line;
         match links.entry(id) {
-            // the usual: nothing to weigh them against, and no copy
+            // the usual: the yank has none of the id
             Entry::Vacant(to) => drop(to.insert(new)),
             Entry::Occupied(to) if to.get().by(step) => {}
             Entry::Occupied(to) => {
-                let to = to.into_mut();
-                to.names.extend(new.names);
-                to.cut(new.kept.into_iter());
+                to.into_mut().join(new, |_| true);
             }
         }
     }
@@ -757,54 +806,40 @@ fn lost(line: &YankLine, here: &HashSet<&[u8]>) -> bool {
 }
 
 impl Yank {
-    /// The dependents that the step `step` cut or took, of those followed.
-    fn links_by(mut self, step: StepId) -> Cut {
-        for links in self.links.values_mut() {
-            links.kept.retain(|k| k.cut_or_took(step));
-        }
-        self.links
-    }
-
     /// The dependents the dropped step `step` of `rec` cut, as they stand
     /// in `list`.
     fn links_owed(
         (step, rec): (StepId, &UndoRecord),
-        (list, given): (&Snapshot, &[Given]),
+        (list, hist): (&Snapshot, &History),
     ) -> Cut {
         let Some(file) = wrote_todo(rec) else {
             return HashMap::new();
         };
         let off = unlinked_by_id(file, |_| true);
-        let mut cut = Self::cut_of(step, &file.changes, &off, given);
+        // as a yank of the lines it took out has them
+        let mut cut = Self::default();
+        cut.cut_from(&file.changes, Cutting::new(step, &off, &hist.given));
         if !cut.links.is_empty() {
             cut.read(&Landing::since(rec, list));
         }
         cut.links
     }
 
-    /// The dependents `off` that the step `step` cut by `changes`, as a yank
-    /// of the lines it took out.
-    pub(super) fn cut_of(
-        step: StepId,
+    /// Keeps the dependents that the step of `cutting` cut by `changes`, with
+    /// no lines, as nobody asks them.
+    pub(super) fn cut_from(
+        &mut self,
         changes: &[Change],
-        off: &Unlinked,
-        given: &[Given],
-    ) -> Self {
-        let has = |c: &&Change| {
-            took_out(c)
-                && wanted_id(&c.before, |id| off.contains_key(id)).is_some()
-        };
-        let lines = changes.iter().filter(has).map(|c| YankLine {
-            raw: c.before.as_slice().into(),
-            had: 0,
-            lost: false,
-        });
-        let mut yank = Self {
-            lines: lines.collect(),
-            ..Self::default()
-        };
-        yank.cut(step, off, given);
-        yank
+        mut cutting: Cutting<'_>,
+    ) {
+        cutting.again(&mut self.links, false);
+        for c in changes.iter().filter(|c| took_out(c)) {
+            if cutting.left == 0 {
+                break;
+            }
+            let had = self.links.len();
+            cutting.line(&mut self.links, had, &c.before);
+        }
     }
 }
 
@@ -820,17 +855,23 @@ fn may_cut(rec: &UndoRecord) -> bool {
     wrote_todo(rec).is_some() && any(took_out) && any(unlinks)
 }
 
-/// Adds the person's own text of the line `raw` to `words`, a space after each
-/// word: all but the tags that lsty writes or acts on. A `file:` is the
-/// person's.
-fn words_into(words: &mut Vec<u8>, raw: &[u8]) {
+/// Adds the [`own_words`] of the line `raw` to `words`, a space after each.
+pub(super) fn words_into(words: &mut Vec<u8>, raw: &[u8]) {
+    for word in own_words(raw) {
+        words.extend_from_slice(word);
+        words.push(b' ');
+    }
+}
+
+/// The person's own text of the line `raw`: all but the tags that lsty writes
+/// or acts on. A `file:` is the person's.
+pub(super) fn own_words(raw: &[u8]) -> impl Iterator<Item = &[u8]> {
     let own = |key: &[u8]| {
         key == b"file" || key != b"wontdo" && !is_structural(key, true)
     };
-    for t in raw_tokens(raw).filter(|t| t.kind != Kind::Tag || own(t.key)) {
-        words.extend_from_slice(t.text);
-        words.push(b' ');
-    }
+    let all = raw_tokens(raw);
+    all.filter(move |t| t.kind != Kind::Tag || own(t.key))
+        .map(|t| t.text)
 }
 
 impl Model {
@@ -846,8 +887,11 @@ impl Model {
         if dropped.is_empty() && left.is_empty() {
             return;
         }
-        dropped.retain(|step| Held::any(&step.rec));
-        let yank = if dropped.is_empty() && left.is_empty() {
+        let any = |step: &Step| Held::any(&step.rec);
+        let whole = self.hist.keep_refused(&mut dropped, any);
+        dropped.retain(any);
+        let steps = dropped.len() + whole.len();
+        let yank = if steps == 0 && left.is_empty() {
             self.clip.as_mut()
         } else {
             Some(self.clip.get_or_insert_default())
@@ -856,20 +900,20 @@ impl Model {
             return;
         };
         let yanked = yank.cut.take();
-        if !dropped.is_empty() {
+        if steps > 0 {
             let mut owed = Owed {
                 cut,
                 ..Owed::default()
             };
-            let held = dropped.into_iter().map(|step| {
-                owed.hold(
-                    step,
-                    yanked,
-                    #[cfg(debug_assertions)]
-                    (&self.snap, &self.hist.given),
-                )
-            });
-            owed.held = held.collect();
+            // no more than they need: many inputs may drop one each
+            let mut all = Vec::with_capacity(steps);
+            all.extend(dropped.into_iter().map(|step| {
+                let now = (&self.snap, &self.hist);
+                owed.hold((step.id, step.rec), yanked, now)
+            }));
+            let whole = whole.into_iter();
+            all.extend(whole.map(|id| Held::Refused(id, yanked)));
+            owed.held = all;
             yank.owed.reserve_exact(1);
             yank.owed.push(owed);
         }
@@ -894,11 +938,17 @@ impl Model {
     /// that none of those meets a line still owed. What the clipboard holds
     /// is the paste's to ask.
     pub(crate) fn settle_owed(&mut self) {
+        self.settle_dropped();
+        self.hist.end_trails();
+    }
+
+    fn settle_dropped(&mut self) {
+        let refused = self.follow_refused();
         let Some(yank) = self.clip.as_mut().filter(|y| !y.owed.is_empty())
         else {
             return;
         };
-        yank.owes_of(&self.snap, &self.hist);
+        yank.owes_of(&self.snap, &self.hist, refused);
         if yank.owed.iter().all(Owed::half) {
             return;
         }
@@ -911,6 +961,7 @@ impl Model {
         let mut other = self.hist.either.take();
         let (lost, changed) =
             yank.settle((ours, false), &self.hist, &mut other);
+        self.hist.give(yank, other.as_deref_mut());
         unsent |= changed;
         yank.early = match other {
             Some(_) => Early::Either { unsent },
@@ -924,15 +975,17 @@ impl Model {
     /// what the clipboard holds. Tells whether the paste is to put the yank
     /// in whatever that is, and to copy it out.
     pub(super) fn settle_yank(&mut self, read: Option<&[u8]>) -> bool {
+        let refused = self.follow_refused();
         let Some(yank) = self.clip.as_mut() else {
             return false;
         };
         let ours = read.is_none_or(|text| text == yank.text);
         let (had, mut own) = yank.end_early(ours, &mut self.hist.either);
         if !yank.owed.is_empty() {
-            yank.owes_of(&self.snap, &self.hist);
+            yank.owes_of(&self.snap, &self.hist, refused);
             let ours = (Some(ours || had), true);
             own |= yank.settle(ours, &self.hist, &mut None).1;
+            self.hist.give(yank, None);
         }
         if own {
             // only now: no key before the paste reads the text
@@ -941,6 +994,7 @@ impl Model {
         if yank.lines.is_empty() {
             self.clip = None;
         }
+        self.hist.end_trails();
         own
     }
 }

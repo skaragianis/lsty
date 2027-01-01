@@ -308,11 +308,8 @@ type Gone<'a> = (&'a Clip, [&'a str; 2], &'a str, &'a [C], bool);
 /// only after such a write, unless it surely kept the dependent where it
 /// stands as the cut left it, or blank.
 pub(super) fn pastes_say_gone(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
-    let gone: &[C] = &[C::DependentGone("b".into(), 1)];
-    let changed = &[
-        C::DependentChanged("b".into(), 1),
-        C::Unrestored("b".into()),
-    ];
+    let gone: &[C] = &[says::gone("b", 1)];
+    let changed = &[lost("b", 1)];
     let blanked = blanked(cut, files);
     // a write behind the list put two lines in done.txt
     let mut done_two = cut.clone();
@@ -330,7 +327,7 @@ pub(super) fn pastes_say_gone(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
     let back =
         given_back(&blanked, files, (b" \nZ", b"H\nZ"), &[Some(0), Some(1)]);
     let [reopened, undone, first, both] = reopened(&blanked, files);
-    let rows: [Gone<'_>; 29] = [
+    let rows: [Gone<'_>; 28] = [
         (cut, [" ", ""], " ", gone, true),
         (cut, [" ", ""], " ", changed, false),
         (cut, [" ", ""], "Z", &[], true),
@@ -345,7 +342,6 @@ pub(super) fn pastes_say_gone(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
         (&twice, ["H\nH\nZ", ""], "H\nH\nZ", changed, true),
         (&blanked, [" \n\n", ""], " \n\n", changed, false),
         (&blanked, [" \n\n", ""], " \n\n", gone, true),
-        (&blanked, [" \n\n", ""], " \n\n", &changed[1..], false),
         (&blanked, [" \nZ", ""], " \nZ", changed, true),
         (&blanked, [" \nZ", ""], " \nZ", gone, false),
         (&blanked, [" \n\n", ""], " \n\n", &[], false),
@@ -449,11 +445,9 @@ type Counted = (&'static str, [&'static str; 3], Vec<C>, &'static str);
 
 /// The pastes [`pastes_count`] judges.
 fn counted() -> [Counted; 26] {
-    let gone = |id: &str, n| vec![C::DependentGone(id.into(), n)];
-    let not = |id: &str| C::Unrestored(id.into());
-    let lost = |id: &str, n| vec![C::DependentChanged(id.into(), n), not(id)];
-    let since =
-        |n: usize| vec![C::ChangedSince((1..=n).map(row).collect()), not("b")];
+    let gone = |id: &str, n| vec![says::gone(id, n)];
+    let lost = |id: &str, n| vec![lost(id, n)];
+    let since = |n| vec![since("b", &[1, 2][..n])];
     let (one, twins, two) = ("B id:b", "B id:b\nC id:b", "B id:b\nC id:c");
     let both = "H dep:b\nK dep:b\nB id:b";
     let (own, own_put) = ("H +r\nK", "H +r\nK dep:b\nB id:b");
@@ -642,9 +636,8 @@ type Cuts = (
 
 /// The pastes [`cuts_count`] judges.
 fn cuts() -> Vec<Cuts> {
-    let gone = |n| vec![C::DependentGone("b".into(), n)];
-    let not = || C::Unrestored("b".into());
-    let lost = |n| vec![C::DependentChanged("b".into(), n), not()];
+    let gone = |n| vec![says::gone("b", n)];
+    let lost = |n| vec![lost("b", n)];
     let (all, all_put) = ((Other, "H +x\nK +x"), "H +x\nK +x\nB id:b");
     let (none, none_put) = ((Other, " "), " \nB id:b");
     let (first, first_put) = ((Key, "H\nK"), "H dep:b\nK\nB id:b");
