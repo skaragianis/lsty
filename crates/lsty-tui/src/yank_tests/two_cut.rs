@@ -1,9 +1,10 @@
 //! Pastes of two cut lines, which one dependent may wait for.
 
 use super::{model_with, type_keys};
-use crate::test_util::{Board, press, todo_of, workdir};
+use crate::test_util::{Board, instant, press, todo_of, workdir};
 
 /// The dependents of `A id:a` and `B id:b`, the keys after the cut of both,
+/// where a `|` ends the day,
 /// and the todo file and the message at the end.
 const TWO_CUT: &[[&str; 4]] = &[
     [
@@ -199,7 +200,8 @@ const TWO_CUT: &[[&str; 4]] = &[
         "C dep:a dep:b\n",
         "ugg2yy:del 1<CR>:del 1<CR>ggA z<CR>Gp",
         "\n\nC z\nD\nA id:a\nB id:b\n",
-        "moved 2 tasks; 1 changed since; dep:a not restored; 1 changed since; dep:b not restored",
+        "moved 2 tasks; 1 changed since; dep:a not restored; \
+         1 changed since; dep:b not restored",
     ],
     // links the person took off and put on again keep their new order
     [
@@ -258,13 +260,14 @@ const TWO_CUT: &[[&str; 4]] = &[
         "\nB id:b\ndep:a C dep:b\nD\nA id:a\n\n",
         "moved 1 task; relinked 2",
     ],
-    // a date a later cut put in front, with a link given since; and one
-    // the person put, where no cut would, or of a day that is not the cut's
+    // a date in front that no cut of the paste put there stays, also where
+    // another cut may have: the person's, where no cut would put one, or of
+    // a day that is not the cut's
     [
         "dep:b dep:a 2026-01-01 Foo\n",
         "uggjyy:del 2<CR>:del 1<CR>GoN id:n<CR><Esc>gggtdep:n<CR>Gp",
-        "\n\n2026-09-29 2026-01-01 Foo dep:n dep:b\nD\n2026-09-29 N id:n\nB id:b\n",
-        "moved 1 task; relinked 1",
+        "\n\n2026-09-29 2026-01-01 Foo dep:n\nD\n2026-09-29 N id:n\nB id:b\n",
+        "moved 1 task; 1 changed since; dep:b not restored",
     ],
     [
         "dep:a dep:zz dep:b 2026-01-01 Foo\n",
@@ -278,12 +281,103 @@ const TWO_CUT: &[[&str; 4]] = &[
         "\nB id:b\n2020-05-05 2026-01-01 Foo\nX id:x\nD\nA id:a\n",
         "moved 1 task; 2 changed since; dep:a not restored",
     ],
+    // that date is of the day of its cut, whatever the day of the paste, also
+    // where a later cut found it there; another the person put is not
+    [
+        "dep:a dep:b 2026-01-01 Foo\n",
+        "ugg2yy:del 1<CR>:del 1<CR>|Gp",
+        "\n\ndep:a dep:b 2026-01-01 Foo\nD\nA id:a\nB id:b\n",
+        "moved 2 tasks; relinked 1",
+    ],
+    [
+        "X id:x\ndep:a dep:b 2026-01-01 Foo\n",
+        "ugg2yy:del 1<CR>:del 1<CR>GoB id:b<CR><Esc>:tag 2 dep:b dep:x<CR>\
+         :del 4<CR>|Gp",
+        "\n\nX id:x\n2026-09-29 2026-01-01 Foo dep:b dep:x dep:a\nD\n\
+         A id:a\nB id:b\n\n",
+        "moved 2 tasks; relinked 2",
+    ],
+    [
+        "X id:x\ndep:a dep:b 2026-01-01 Foo dep:x\n",
+        "ugg3yy:del 1<CR>:del 1<CR>|:del 1<CR>|Gp",
+        "\n\n\ndep:a dep:b 2026-01-01 Foo dep:x\nD\n\
+         A id:a\nB id:b\nX id:x\n",
+        "moved 3 tasks; relinked 1",
+    ],
+    [
+        "dep:a dep:b 2026-01-01 Foo\n",
+        "ugg2yy:del 1<CR>:del 1<CR>|ggI<Home><Del><Del><Del><Del><Del>\
+         <Del><Del><Del><Del><Del>2026-09-30<CR>Gp",
+        "\n\n2026-09-30 2026-01-01 Foo\nD\nA id:a\nB id:b\n",
+        "moved 2 tasks; 1 changed since; dep:a not restored; \
+         1 changed since; dep:b not restored",
+    ],
+    [
+        "dep:a dep:b 2026-01-01 Foo\n",
+        "ugg2yy:del 1<CR>ggjI<Home>2026-09-15 <CR>:del 1<CR>Gp",
+        "\n\n2026-09-15 dep:b 2026-01-01 Foo\nD\nA id:a\nB id:b\n",
+        "moved 2 tasks; relinked 1; 1 changed since; dep:a not restored",
+    ],
+    [
+        "dep:a dep:b 2026-01-01 Foo dep:c\n",
+        "ugg2yy:del 1<CR>ggjI<Home>2026-09-29 <CR>:del 1<CR>Gp",
+        "\n\n2026-09-29 dep:b 2026-01-01 Foo dep:c\nD\nA id:a\nB id:b\n",
+        "moved 2 tasks; relinked 1; 1 changed since; dep:a not restored",
+    ],
+    [
+        "dep:a dep:b dep:x 2026-01-01 Foo\nX id:x\n",
+        "ugg2yy:del 1<CR>:del 3<CR>ggjI<Home>2026-09-29 <CR>:del 1<CR>Gp",
+        "\n\n2026-09-29 dep:b 2026-01-01 Foo\n\nD\nA id:a\nB id:b\n",
+        "moved 2 tasks; relinked 1; 1 changed since; dep:a not restored",
+    ],
+    [
+        "dep:a dep:x 2026-01-01 Foo\nX id:x\n",
+        "uggyy:del 1<CR>ggjI<Home>2026-09-29 <CR>:del 3<CR>Gp",
+        "\nB id:b\n2026-09-29 2026-01-01 Foo\n\nD\nA id:a\n",
+        "moved 1 task; 2 changed since; dep:a not restored",
+    ],
+    [
+        "X id:x\ndep:a dep:x 2026-01-01 Foo dep:b\n",
+        "ugg2yy:del 1<CR>:del 1<CR>:del 1<CR>Gp",
+        "\n\n\n2026-09-29 2026-01-01 Foo\nD\nA id:a\nB id:b\n",
+        "moved 2 tasks; 1 changed since; dep:a not restored; \
+         1 changed since; dep:b not restored",
+    ],
+    // of more cuts, the day is that of any of them
+    [
+        "X id:x\ndep:a dep:b dep:x 2026-01-01 Foo\n",
+        "ugg3yy:del 1<CR>:del 1<CR>:del 1<CR>Gp",
+        "\n\n\ndep:a dep:b dep:x 2026-01-01 Foo\nD\n\
+         A id:a\nB id:b\nX id:x\n",
+        "moved 3 tasks; relinked 1",
+    ],
+    // a link right before a tab is one all the same
+    [
+        "C dep:a dep:a\tdep:b Foo dep:a\n",
+        "ugg2yy:del 1<CR>:del 1<CR>Gp",
+        "\n\nC dep:a dep:a\tdep:b Foo dep:a\nD\nA id:a\nB id:b\n",
+        "moved 2 tasks; relinked 1",
+    ],
     // a link in front of such a text changed for another: no cut of either
     // can be made, and the words say that they are one
     [
         "dep:x dep:a 2026-01-01 Foo\nX id:x\nZ id:z\n",
         "uggyy:del 1<CR>GkkkI<Home><Del><Del><Del><Del><Del><Del>dep:z <End><CR>Gp",
         "\nB id:b\ndep:z 2026-01-01 Foo dep:a\nX id:x\nZ id:z\nD\nA id:a\n",
+        "moved 1 task; relinked 2",
+    ],
+    // neither a blank that goes with the link cut nor one moved from one side
+    // of a link to the other makes it another line
+    [
+        "dep:b dep:a \nCc id:c\n",
+        "uggdd:replace 2 dep:b dep:c<CR>Gp",
+        "\nB id:b\ndep:b dep:c dep:a\nCc id:c\nD\nA id:a\n",
+        "moved 1 task; relinked 2",
+    ],
+    [
+        "dep:a    dep:b\nCc id:c\n",
+        "uggddjI<Home><Del><Del><Del><End>    dep:c<CR>Gp",
+        "\nB id:b\ndep:b    dep:c dep:a\nCc id:c\nD\nA id:a\n",
         "moved 1 task; relinked 2",
     ],
     // a quoted `dep:` is text: it is no link, and changed it stays so
@@ -344,7 +438,12 @@ fn a_dependent_of_two_cut_lines_waits_for_both_as_pasted() {
         let board = Board::default();
         let mut model = model_with(dir.path(), &board);
         board.take(&press(&mut model, "2dd"));
-        type_keys(&mut model, &board, typed);
+        let days = ["2026-09-29", "2026-09-30", "2026-10-01"];
+        for (typed, day) in typed.split('|').zip(days) {
+            let then = instant(&format!("{day}T09:00:00Z"));
+            model.deps.now = Box::new(move || then);
+            type_keys(&mut model, &board, typed);
+        }
         assert_eq!(todo_of(dir.path()), *file, "{waits:?} {typed}");
         assert_eq!(model.message.text(), Some(*said), "{waits:?} {typed}");
     }

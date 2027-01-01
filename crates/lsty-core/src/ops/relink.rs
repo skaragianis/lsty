@@ -98,20 +98,18 @@ impl Losses {
     }
 }
 
-/// Restores the dependents of the pasted lines, on the day `today`, and
-/// says so. Loose links are left off where they would be on a loop: with one,
-/// `named` has the tasks, by index, that the lines pasted wait for.
+/// Restores the dependents of the pasted lines and says so. Loose links are
+/// left off where they would be on a loop: with one, `named` has the tasks, by
+/// index, that the lines pasted wait for.
 pub(super) fn relink(
     tx: &mut Tx,
     mut moved: Vec<Moved<'_>>,
     named: Option<Vec<usize>>,
-    today: Stamp,
 ) {
     let copies = copies_of(&moved);
     let mut paste = Pasted {
         copies: &copies,
         moved: &moved,
-        today,
         off: None,
         by_id: OnceCell::new(),
     };
@@ -179,9 +177,6 @@ fn copies_of(moved: &[Moved<'_>]) -> HashMap<Vec<u8>, FoundId> {
 struct Pasted<'a> {
     copies: &'a HashMap<Vec<u8>, FoundId>,
     moved: &'a [Moved<'a>],
-    /// The day of the paste: the creation date a cut of lsty's may have put
-    /// in front of a dependent since.
-    today: Stamp,
     /// The links it leaves off, if it may leave off any.
     off: Option<Off<'a>>,
     /// The lines that carry dependents, by id, once one is asked for.
@@ -196,38 +191,32 @@ struct Giver<'a> {
     sorted: OnceCell<Vec<&'a Relink>>,
 }
 
-/// The line before the cut of `relink`, or one of its `older` ones, whose
-/// links a paste gives back: the one that left the dependent as `orig`, the
-/// line as read, or else as `orig` but for links other writes took or gave
-/// since, the last of them `today`.
-fn cut_of<'r>(
+/// The line before and after the cut of `relink` and each of its `older`
+/// ones, the last first.
+fn cuts<'r>(
     relink: &'r Relink,
     older: &'r [OldCut],
-    orig: &[u8],
-    today: Stamp,
-) -> Option<&'r Arc<[u8]>> {
-    if relink.lost {
-        return None;
-    }
+) -> impl Iterator<Item = [&'r Arc<[u8]>; 2]> {
     let at = |at: Option<u32>| older.get(at? as usize);
-    let cuts = || {
-        let olds = iter::successors(at(relink.older), move |c| at(c.older));
-        let olds = olds.map(|c| (&c.before, &c.after));
-        iter::once((&relink.before, &relink.after)).chain(olds)
-    };
-    cuts()
-        .find(|(_, after)| *orig == ***after)
-        .or_else(|| cuts().find(|(_, a)| same_but_links(a, orig, today)))
-        .map(|(before, _)| before)
+    let olds = iter::successors(at(relink.older), move |c| at(c.older));
+    let olds = olds.map(|c| [&c.before, &c.after]);
+    iter::once([&relink.before, &relink.after]).chain(olds)
 }
 
 /// Whether the line `left`, as a cut left it, and `orig` are one but for
 /// `dep:` links, and for the creation date that a later cut put in front of
-/// a text which would else read as a stamp: `today`, the day it was made.
+/// a text which would else read as a stamp: the `day` it was made, asked of
+/// each id whose link it cut, where it may have put one.
 /// Their words say it without a parse, where none is quoted, each `dep:` is
 /// surely a link and the stamps of both are as long: a link put in front of
-/// one makes it text.
-fn same_but_links(left: &[u8], orig: &[u8], today: Stamp) -> bool {
+/// one makes it text. They say that it is not where none left is empty, for
+/// a cut may take a blank with the link, or holds a `dep:`, as a link beside
+/// a tab does.
+fn same_but_links(
+    left: &[u8],
+    orig: &[u8],
+    day: impl Fn(&[u8]) -> Option<Stamp>,
+) -> bool {
     let link = |w: &[u8]| {
         let id = w.strip_prefix(b"dep:").filter(|id| !id.is_empty());
         id.is_some_and(|id| id.iter().all(u8::is_ascii_alphanumeric))
@@ -236,16 +225,30 @@ fn same_but_links(left: &[u8], orig: &[u8], today: Stamp) -> bool {
         let words = <[u8]>::split(raw, |b| *b == b' ');
         words.filter(|w| !link(w))
     };
+    let plain =
+        |w: &[u8]| !w.is_empty() && !w.windows(4).any(|w| w == b"dep:");
     let quotes = [left, orig].iter().any(|raw| raw.contains(&b'`'));
-    let stamps = || head_len(left) == head_len(orig);
-    !quotes && words(left).eq(words(orig)) && stamps()
-        || cut_alike(left, orig, today)
+    if !quotes && head_len(left) == head_len(orig) {
+        if words(left).eq(words(orig)) {
+            return true;
+        }
+        if words(left).chain(words(orig)).all(plain) {
+            debug_assert!(!cut_alike(left, orig, day), "the words tell");
+            return false;
+        }
+    }
+    cut_alike(left, orig, day)
 }
 
-/// Whether a cut of the links that only `left` has, made `today`, writes
-/// `orig`, less those only it has; or else a cut of every link writes one
-/// line of both, as where a link both have stands elsewhere.
-fn cut_alike(left: &[u8], orig: &[u8], today: Stamp) -> bool {
+/// Whether a cut of the links that only `left` has, made on the `day` of one
+/// of them where it puts a date, writes `orig`, less those only it has; or
+/// else a cut of every link writes one line of both, as where a link both
+/// have stands elsewhere.
+fn cut_alike(
+    left: &[u8],
+    orig: &[u8],
+    day: impl Fn(&[u8]) -> Option<Stamp>,
+) -> bool {
     let (left, orig) = (Line::parse(left), Line::parse(orig));
     let link = |t: &TokenView<'_>| t.is_tag(b"dep");
     let had: HashSet<&[u8]> = left.deps().collect();
@@ -253,11 +256,19 @@ fn cut_alike(left: &[u8], orig: &[u8], today: Stamp) -> bool {
     let gone = |t: &TokenView<'_>| link(t) && !has.contains(t.value);
     let new = |t: &TokenView<'_>| link(t) && !had.contains(t.value);
     let bare = |line: &Line| line.cut_checked(link).ok();
-    let one = |a: Option<Line>, b: Option<Line>| {
+    let one = |a: Option<Line>, b: Option<&Line>| {
         a.zip(b).is_some_and(|(a, b)| a.raw() == b.raw())
     };
-    one(anchored_cut(&left, today, gone), orig.cut_checked(new).ok())
-        || one(bare(&left), bare(&orig))
+    let old = orig.cut_checked(new).ok();
+    let cut = left.cut_checked(gone).map_or_else(
+        |_| {
+            let ids = left.deps().filter(|id| !has.contains(id));
+            let mut lines = ids.map(|id| anchored_cut(&left, day(id)?, gone));
+            lines.any(|line| one(line, old.as_ref()))
+        },
+        |line| one(Some(line), old.as_ref()),
+    );
+    cut || one(bare(&left), bare(&orig).as_ref())
 }
 
 impl Pasted<'_> {
@@ -268,6 +279,50 @@ impl Pasted<'_> {
         if self.off.as_ref().is_some_and(|o| o.of(nr, id).is_some()) {
             return false;
         }
+        let giver = self.giver(id, nr);
+        giver.is_some_and(|(relink, older)| {
+            self.cut_of(relink, older, orig).is_some()
+        })
+    }
+
+    /// The date that a cut of the line with the id `id` put in front of the
+    /// dependent on line `nr`. Only a cut that the paste holds shows one: any
+    /// other date may be the person's.
+    fn dated(&self, id: &[u8], nr: Option<Nr>) -> Option<Stamp> {
+        let (relink, older) = self.giver(id, nr)?;
+        let [_, after] = cuts(relink, older)
+            .find(|[before, after]| head_len(*before) < head_len(*after))?;
+        Line::parse(after).created_stamp()
+    }
+
+    /// The line before the cut of `relink`, or one of its `older` ones, whose
+    /// links a paste gives back: the one that left the dependent as `orig`,
+    /// the line as read, or else as `orig` but for links other writes took or
+    /// gave since.
+    fn cut_of<'r>(
+        &self,
+        relink: &'r Relink,
+        older: &'r [OldCut],
+        orig: &[u8],
+    ) -> Option<&'r Arc<[u8]>> {
+        if relink.lost {
+            return None;
+        }
+        let day = |id: &[u8]| self.dated(id, relink.nr);
+        let alike = |a: &[u8]| same_but_links(a, orig, day);
+        cuts(relink, older)
+            .find(|[_, after]| *orig == ***after)
+            .or_else(|| cuts(relink, older).find(|[_, after]| alike(after)))
+            .map(|[before, _]| before)
+    }
+
+    /// The dependent on line `nr` of the pasted line with the id `id`, with
+    /// the older cuts of that line.
+    fn giver(
+        &self,
+        id: &[u8],
+        nr: Option<Nr>,
+    ) -> Option<(&Relink, &[OldCut])> {
         let by_id = self.by_id.get_or_init(|| {
             let carry = self.moved.iter().filter(|m| !m.relink.is_empty());
             let givers = carry.map(|m| {
@@ -280,18 +335,14 @@ impl Pasted<'_> {
             });
             givers.collect()
         });
-        let Some(giver) = by_id.get(id) else {
-            return false;
-        };
+        let giver = by_id.get(id)?;
         let sorted = giver.sorted.get_or_init(|| {
             let mut all: Vec<_> = giver.relink.iter().collect();
             all.sort_unstable_by_key(|r| r.nr);
             all
         });
-        let at = sorted.binary_search_by_key(&nr, |r| r.nr);
-        at.is_ok_and(|at| {
-            cut_of(sorted[at], giver.older, orig, self.today).is_some()
-        })
+        let at = sorted.binary_search_by_key(&nr, |r| r.nr).ok()?;
+        Some((sorted.get(at)?, giver.older))
     }
 
     /// The line that a cut left as `row` was read, as it found it: less each
@@ -355,7 +406,7 @@ impl Tx {
         if let Some(path) = off.and_then(|o| o.of(relink.nr, &line.id)) {
             return Err(Loss::Loop(Box::new(name), path.take()));
         }
-        let cut = cut_of(relink, line.older, &row.orig, paste.today);
+        let cut = paste.cut_of(relink, line.older, &row.orig);
         let back = cut.and_then(|cut| {
             let whole = paste
                 .before_cut(cut, relink.nr, row)

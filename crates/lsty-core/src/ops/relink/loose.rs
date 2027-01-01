@@ -6,7 +6,7 @@ use std::{
     collections::HashMap,
 };
 
-use super::{Moved, Pasted, Relink, cut_of};
+use super::{Moved, Pasted, Relink};
 use crate::{
     errs::{FoundId, Name, Nr},
     list::{Graph, Rounds, Task},
@@ -264,7 +264,7 @@ impl Tx {
         let (line, relink) = (given.line, given.relink);
         self.todo.rows().get(given.row).is_some_and(|row| {
             raw_deps(&row.orig).all(|id| *id != *line.id)
-                && cut_of(relink, line.older, &row.orig, paste.today).is_some()
+                && paste.cut_of(relink, line.older, &row.orig).is_some()
         })
     }
 }
