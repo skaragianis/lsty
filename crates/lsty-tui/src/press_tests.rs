@@ -785,6 +785,8 @@ fn a_message_names_tasks_by_their_place() {
             ":set hidden_tasks=done<CR>x<Del>",
             "2 deleted; unblocked 2",
         ),
+        // a last line without a line end, whose text is a carriage return
+        ("A\nB\n\r", "", "GKu", "undid: 3 moved back from 2"),
         // a write that blocks a started task stops it, and says so
         (
             "A id:a\nB started:2026-09-29T0800Z\n",
@@ -816,8 +818,7 @@ fn a_message_names_tasks_by_their_place() {
             "A id:a\nB started:2026-09-29T0800Z owner:agent2\n",
             "",
             ":dep 2 on 1<CR>",
-            "2 now waits for 1; 2 stopped: waits for 1 \
-             (was claimed by agent2)",
+            "2 now waits for 1; 2 stopped: waits for 1 (was claimed by agent2)",
         ),
         // a cycle typed is refused, and stops no task
         (

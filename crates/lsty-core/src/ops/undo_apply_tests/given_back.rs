@@ -140,6 +140,8 @@ fn a_record_is_given_back_as_it_was() {
         // nothing, a blank line less, none left
         ("A\nB\n", None, two, "", "\n"),
         ("A\nB\n", None, two, "\n", ""),
+        // blank lines with other line ends, none that a text would take
+        ("A\r\r\nB\n", None, two, "\n\n", "\r\n\n"),
         ("A\nB\nC\n", None, two, "C\n", ""),
         // a last line without a line end, which the write blanked, and which
         // its redo takes out
@@ -198,6 +200,12 @@ fn a_record_is_given_back_as_it_was() {
 #[test]
 fn an_undo_gives_back_both_files_byte_for_byte() {
     let all: Run = |env| archive(env).expect("archive");
+    let first: Run =
+        |env| finish(env, &target("1"), DoOpts::default()).expect("do");
+    let higher: Run = |env| {
+        let to = crate::ops::Placement::Position(2);
+        crate::ops::reorder(env, &target("3"), &to).expect("reorder")
+    };
     let old = "x 2026-09-01 Z";
     for (todo, done, run, wrote) in [
         (
@@ -226,6 +234,22 @@ fn an_undo_gives_back_both_files_byte_for_byte() {
             ["A\r\n", "x 2026-09-28 B\n"],
         ),
         ("A\n", "x 2026-09-01 Z\r\n", BACK, ["A\nZ\n", "\r\n"]),
+        // a text that ends with a carriage return
+        (
+            "x 2026-09-28 B\r\r\nA\n",
+            "",
+            all,
+            ["A\n", "x 2026-09-28 B\r\r\n"],
+        ),
+        (
+            "A\nx 2026-09-28 B\r",
+            old,
+            all,
+            ["A\n", "x 2026-09-01 Z\nx 2026-09-28 B\r\r\n"],
+        ),
+        ("B\r\r\nA\n", "", first, ["\r\nA\n", "x 2026-09-29 B\r\r\n"]),
+        // the last line without a line end moved up, one a carriage return
+        ("A\nB\n\r", "", higher, ["A\n\r\r\nB\n", ""]),
     ] {
         let mut dir = folder(todo, Some(done));
         dir.config.auto_archive = true;
