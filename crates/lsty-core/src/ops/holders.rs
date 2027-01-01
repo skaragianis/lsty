@@ -223,13 +223,19 @@ impl Tx {
     /// How many lines of each file will be written with `id`, the todo
     /// file's first.
     pub(super) fn held_count(&self, id: &[u8]) -> [usize; 2] {
-        let Some(n) = self.with_holders(|held| self.count_held(held, id))
+        self.held_run(id).0
+    }
+
+    /// `held_count`, and the first task read with `id`, by index, when the
+    /// count came by it.
+    pub(super) fn held_run(&self, id: &[u8]) -> ([usize; 2], Option<usize>) {
+        let Some(run) = self.with_holders(|held| self.count_held(held, id))
         else {
-            return self.walk_count(id);
+            return (self.walk_count(id), None);
         };
         #[cfg(test)]
-        assert_eq!(n, uncounted(|| self.walk_count(id)), "a built count");
-        n
+        assert_eq!(run.0, uncounted(|| self.walk_count(id)), "a built count");
+        run
     }
 
     /// `held_count` by a walk of both files.
@@ -241,14 +247,19 @@ impl Tx {
 
     /// `held_count` from the holders: the lines read with `id`, less those
     /// that changed, and the edited ones that have it.
-    fn count_held(&self, held: &mut Holders, id: &[u8]) -> [usize; 2] {
+    fn count_held(
+        &self,
+        held: &mut Holders,
+        id: &[u8],
+    ) -> ([usize; 2], Option<usize>) {
         let run = self.snap.id_run(id);
         let gone = run.and_then(|(first, _)| held.gone.get(&first).copied());
         let gone = gone.unwrap_or_default();
         let mut edited = [0, 0];
         self.filed_with(held, id, |at| edited[slot(at.source)] += 1);
         let n = run.map_or([0, 0], |(_, n)| n);
-        [0, 1].map(|f| n[f] - gone[f] as usize + edited[f])
+        let n = [0, 1].map(|f| n[f] - gone[f] as usize + edited[f]);
+        (n, run.map(|(first, _)| first))
     }
 
     /// How many lines besides `own` each file will write with `id`, of the

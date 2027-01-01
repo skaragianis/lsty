@@ -439,7 +439,12 @@ pub(super) const ROWS: &[StoppedCut] = &[
                 (0, 0),
             ),
             Copied("Alpha id:a"),
-            Keys("p", "pasted 3 tasks (2 tasks moved)", (1, 0)),
+            Keys(
+                "p",
+                "pasted 3 tasks (2 tasks moved); 1 → 2 → 1 would be a \
+                 dependency cycle; dep:b not restored",
+                (1, 0),
+            ),
             Copied("Beta id:b dep:a\nC\nx 2026-09-01 pri:B"),
         ],
         [

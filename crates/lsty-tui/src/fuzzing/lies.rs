@@ -939,7 +939,7 @@ fn unrestored_sibling(all: &[Losses]) -> Option<(Lie, Vec<Losses>)> {
         id: first.id.clone(),
         gone,
         lost,
-        changed: Vec::new(),
+        ..Losses::default()
     };
     Some((lie, [&[first], rest].concat()))
 }

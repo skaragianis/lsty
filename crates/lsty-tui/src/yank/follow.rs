@@ -12,7 +12,7 @@ use lsty_core::{
 };
 
 use super::{
-    Cutting, Given, Retaken, Write, Yank, keep_in, owed::wrote_todo,
+    Cutting, Past, Retaken, Write, Yank, keep_in, owed::wrote_todo,
     todo_changes, took_out, unlinks,
 };
 use crate::{
@@ -33,14 +33,6 @@ pub(crate) struct Trail {
 }
 
 impl Trail {
-    /// The trail of a step refused for a loop, whose cuts no paste gives back.
-    pub(crate) fn nothing(step: StepId) -> Self {
-        Self {
-            steps: vec![step],
-            yank: Yank::default(),
-        }
-    }
-
     /// Whether it is kept for the step `step`.
     pub(crate) fn has(&self, step: StepId) -> bool {
         self.steps.contains(&step)
@@ -250,7 +242,7 @@ fn follow<'a>(
     steps: impl Iterator<Item = Did<'a>>,
     cuts: Vec<usize>,
     now: &Snapshot,
-    given: &[Given],
+    past: &Past,
 ) -> Trail {
     let mut trail = Trail {
         steps: Vec::with_capacity(cuts.len()),
@@ -270,11 +262,11 @@ fn follow<'a>(
             yank.read(&landing);
             yank.written(&Remap::written(rec), &write);
             yank.follow(&write);
-            keep_in(&mut [&mut *yank], &write, given, &mut read);
+            keep_in(&mut [&mut *yank], &write, past, &mut read);
         }
         let ours = cuts.next_if_eq(&at).is_some();
         if ours {
-            let cutting = Cutting::new(step, write.off(), given);
+            let cutting = Cutting::new(step, write.off(), past);
             yank.cut_from(todo_changes(rec), cutting);
             trail.steps.push(step);
         }
@@ -316,7 +308,7 @@ impl Model {
             undo,
             redo,
             dropped,
-            given,
+            past,
             trails,
             ..
         } = &mut self.hist;
@@ -331,7 +323,7 @@ impl Model {
             let cuts: Vec<_> = cuts.map(|(at, _)| at).collect();
             if !cuts.is_empty() {
                 let steps = steps.iter().map(Step::did);
-                new.push(follow(steps, cuts, from, given));
+                new.push(follow(steps, cuts, from, past));
             }
         }
         trails.append(&mut new);
@@ -401,7 +393,7 @@ impl Model {
             |s: StepId| cuts.binary_search(&s).is_ok() || last == Some(s);
         let at = steps.clone().enumerate().filter(|(_, (s, _))| noted(*s));
         let at = at.map(|(at, _)| at).collect();
-        let trail = follow(steps, at, &self.snap, &hist.given);
+        let trail = follow(steps, at, &self.snap, &hist.past);
         self.hist.trails.push(trail);
         refused
     }

@@ -551,6 +551,10 @@ pub(super) enum Kind {
     /// `dep:b not restored`: a dependent a paste did not put back, by the
     /// id it waited for.
     Unrestored(String),
+    /// `1 → 2 → 1 would be a dependency cycle` before it: a link of its first
+    /// task to one with that id, left off as it would be on that loop; or
+    /// `1 would be on one too`, the task alone.
+    LeftOff(Vec<Name>, String),
     /// `2 dependents of b are gone`: so many it did not put back as another
     /// program took them out.
     Gone(String, usize),
@@ -672,6 +676,7 @@ impl Kind {
             | Self::InBoth => By::Twins,
             Self::Count(..) => By::Count,
             Self::Unrestored(_)
+            | Self::LeftOff(..)
             | Self::Gone(..)
             | Self::ChangedSince(..)
             | Self::Owes => By::Clip,
@@ -765,6 +770,7 @@ impl Kind {
             | Self::Unselectable(_)
             | Self::Emptied
             | Self::Unrestored(_)
+            | Self::LeftOff(..)
             | Self::Gone(..)
             | Self::ChangedSince(..)
             | Self::Owes
@@ -877,6 +883,7 @@ impl Kind {
             | Self::Count(..)
             | Self::Closed(..)
             | Self::Unrestored(_)
+            | Self::LeftOff(..)
             | Self::Gone(..)
             | Self::ChangedSince(..)
             | Self::Series(..)

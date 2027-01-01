@@ -283,8 +283,8 @@ pub(super) const AGAIN_EDITS: &[Counted] = &[
                     ("\nZ w id:z\nB id:b dep:z\n", None),
                 ],
                 "\nZ w id:z\nB id:b dep:z\nA id:a dep:b\n",
-                "moved 1 task; a dependent of a changed since; dep:a not \
-                 restored",
+                "moved 1 task; 1 → 3 → 2 → 1 would be a dependency cycle; \
+                 dep:a not restored",
             ),
         )],
     ),
@@ -299,9 +299,9 @@ pub(super) const AGAIN_EDITS: &[Counted] = &[
                     ("A id:a dep:b\nZ w id:z dep:a\nB id:b\nY dep:a\n", None),
                     ("\nZ w id:z\nB id:b dep:z\nY\n", None),
                 ],
-                "\nZ w id:z\nB id:b dep:z\nY\nA id:a dep:b\n",
-                "moved 1 task; 2 dependents of a changed since; dep:a not \
-                 restored",
+                "\nZ w id:z\nB id:b dep:z\nY dep:a\nA id:a dep:b\n",
+                "moved 1 task; relinked 3; 1 → 4 → 2 → 1 would be a \
+                 dependency cycle; dep:a not restored",
             ),
         )],
     ),
@@ -457,9 +457,8 @@ pub(super) const AGAIN_EDITS: &[Counted] = &[
                     ("\nZ w id:z\nB id:b dep:z\n\n", None),
                     ("\nZ w id:z\nB id:b\nA id:a dep:b\n", None),
                 ],
-                "\nZ w id:z\nB id:b\nA id:a dep:b\n",
-                "moved 1 task; a dependent of a changed since; dep:a not \
-                 restored",
+                "\nZ w id:z dep:a\nB id:b\nA id:a dep:b\n",
+                "moved 1 task; relinked 1",
             ),
         )],
     ),
@@ -925,8 +924,8 @@ pub(super) const AGAIN_EDITS: &[Counted] = &[
             ),
         )],
     ),
-    // the undo of the last cut refused for a loop: the one before tells what
-    // both took, and writes no link that would close the loop
+    // the undo of the last cut refused for a loop: its links follow it, past
+    // a cut before it that reads none of its dependents
     (
         "A id:a dep:b\nZ id:z dep:a\nY dep:a\nB id:b\n",
         ":del 1<CR>",
@@ -941,9 +940,9 @@ pub(super) const AGAIN_EDITS: &[Counted] = &[
                     ),
                     ("\nY\nZ id:z\nB id:b dep:z\n", None),
                 ],
-                "\nY\nZ id:z\nB id:b dep:z\nA id:a dep:b\n",
-                "moved 1 task; 2 dependents of a changed since; dep:a not \
-                 restored",
+                "\nY dep:a\nZ id:z\nB id:b dep:z\nA id:a dep:b\n",
+                "moved 1 task; relinked 1; 2 → 4 → 3 → 2 would be a \
+                 dependency cycle; dep:a not restored",
             ),
         )],
     ),
@@ -965,7 +964,7 @@ pub(super) const AGAIN_EDITS: &[Counted] = &[
             ),
         )],
     ),
-    // and one undone before that cut does not keep the first from telling it
+    // and one undone before that cut does not keep the last from telling it
     (
         "A id:a dep:b\nZ id:z dep:a\nB id:b\n",
         "dd",
@@ -978,8 +977,8 @@ pub(super) const AGAIN_EDITS: &[Counted] = &[
                     ("\nZ id:z\nB id:b dep:z\n", None),
                 ],
                 "\nZ id:z\nB id:b dep:z\nA id:a dep:b\n",
-                "moved 1 task; a dependent of a changed since; dep:a not \
-                 restored",
+                "moved 1 task; 1 → 3 → 2 → 1 would be a dependency cycle; \
+                 dep:a not restored",
             ),
         )],
     ),

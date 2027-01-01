@@ -130,6 +130,11 @@ pub struct Losses {
     pub lost: usize,
     /// Those that changed since on their rows.
     pub changed: Vec<Name>,
+    /// The loop that the link of one more would be on, its first task again at
+    /// the end: only the first loop a message says is named.
+    pub path: Vec<Name>,
+    /// The others whose links would be on a loop.
+    pub looped: Vec<Name>,
 }
 
 /// What became of a write that stopped between its files.

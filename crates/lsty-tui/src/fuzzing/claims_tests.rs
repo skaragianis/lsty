@@ -1215,7 +1215,8 @@ fn pastes_relink(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
         let [before, wrote] = [before, wrote].map(files);
         let moved = gone::recorded(&before, &wrote);
         let said = [&[C::Count(Count::Pasted(1, 1, 0))], said].concat();
-        let short = unrelinked(cut, &read(said), (&before, &wrote), &moved);
+        let short =
+            unrelinked(cut, (&read(said), &[]), (&before, &wrote), &moved);
         let short = short.iter().map(|id| String::from_utf8_lossy(id));
         short.collect::<Vec<_>>().join(" ")
     };

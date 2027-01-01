@@ -163,7 +163,10 @@ fn losses(l: &mut Losses) -> Vec<Part<'_>> {
     let said = counts.into_iter().filter(|said| *said.1 > 0);
     let counts = said.map(|(lie, n)| Part::Count(lie, n));
     let id = [Part::Id(Lie::UnrestoredId, &mut l.id)];
-    named(&mut l.changed, id.into_iter().chain(counts))
+    let names = [&mut l.changed, &mut l.path, &mut l.looped];
+    let names = names.into_iter().flatten();
+    let names = names.map(|name| Part::Name(Slot::One(name)));
+    names.chain(id).chain(counts).collect()
 }
 
 /// The parts of what a clause says of its task, `of`.

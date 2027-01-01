@@ -489,9 +489,11 @@ impl Clause {
             | Self::Followed(names, _)
             | Self::Twins(_, _, names) => each(Names::Set(names)),
             Self::Unrestored(all) => {
-                let changed = all.iter_mut().map(|l| &mut l.changed[..]);
-                let changed = changed.filter(|names| !names.is_empty());
-                changed.map(Names::Set).for_each(each);
+                for l in all {
+                    each(Names::Set(&mut l.changed));
+                    each(Names::Path(&mut l.path));
+                    each(Names::Set(&mut l.looped));
+                }
             }
             Self::Cycle(names, _) => each(Names::Path(names)),
             Self::Blocked(name, blockers, _) => {

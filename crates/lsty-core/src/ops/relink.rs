@@ -1,5 +1,7 @@
 //! Giving the dependents of a moved task their `dep:` back.
 
+mod loose;
+
 use std::{
     cell::OnceCell,
     cmp::Reverse,
@@ -8,6 +10,9 @@ use std::{
     sync::Arc,
 };
 
+pub(super) use loose::has_loose;
+
+use self::loose::Off;
 use super::{cascade::follow, landing::Stand, staged::Row, tx::Tx};
 use crate::{
     errs::{Clause, FoundId, Losses, Name, Nr, text_of},
@@ -24,6 +29,10 @@ pub struct Relink {
     /// An outside edit moved the line or made it a twin: it is not to be
     /// written on, whatever it reads.
     pub lost: bool,
+    /// An undo or redo of the step that cut or took it was refused for a
+    /// loop: where its link would be on one, the paste leaves it off and says
+    /// so.
+    pub loose: bool,
     /// The line before the delete took `dep:` from it.
     pub before: Arc<[u8]>,
     /// The line as the delete left it.
@@ -64,6 +73,8 @@ enum Loss {
     Lost,
     /// Its row, which changed since.
     Changed(Box<Name>),
+    /// Its link would be on a loop: its row, and the loop where that is named.
+    Loop(Box<Name>, Vec<Name>),
 }
 
 impl Losses {
@@ -79,20 +90,32 @@ impl Losses {
                 }
                 self.changed.push(*name);
             }
+            Loss::Loop(name, path) if path.is_empty() => {
+                self.looped.push(*name);
+            }
+            Loss::Loop(_, path) => self.path = path,
         }
     }
 }
 
 /// Restores the dependents of the pasted lines, on the day `today`, and
-/// says so.
-pub(super) fn relink(tx: &mut Tx, mut moved: Vec<Moved<'_>>, today: Stamp) {
+/// says so. Loose links are left off where they would be on a loop: with one,
+/// `named` has the tasks, by index, that the lines pasted wait for.
+pub(super) fn relink(
+    tx: &mut Tx,
+    mut moved: Vec<Moved<'_>>,
+    named: Option<Vec<usize>>,
+    today: Stamp,
+) {
     let copies = copies_of(&moved);
-    let paste = Pasted {
+    let mut paste = Pasted {
         copies: &copies,
         moved: &moved,
         today,
+        off: None,
         by_id: OnceCell::new(),
     };
+    paste.off = named.and_then(|named| tx.on_loops(&paste, &named));
     let mut nrs = Vec::new();
     let mut back = HashSet::new();
     let mut unrestored = Vec::new();
@@ -107,6 +130,7 @@ pub(super) fn relink(tx: &mut Tx, mut moved: Vec<Moved<'_>>, today: Stamp) {
         }
         if losses != Losses::default() {
             losses.changed.sort_by_key(|n| n.place);
+            losses.looped.sort_by_key(|n| n.place);
             unrestored.push((at, losses));
         }
     }
@@ -158,6 +182,8 @@ struct Pasted<'a> {
     /// The day of the paste: the creation date a cut of lsty's may have put
     /// in front of a dependent since.
     today: Stamp,
+    /// The links it leaves off, if it may leave off any.
+    off: Option<Off<'a>>,
     /// The lines that carry dependents, by id, once one is asked for.
     by_id: OnceCell<HashMap<&'a [u8], Giver<'a>>>,
 }
@@ -239,6 +265,9 @@ impl Pasted<'_> {
     /// `nr`, which reads `orig`, its link back, as [`Tx::restore`] does for
     /// that line.
     fn gives(&self, id: &[u8], nr: Option<Nr>, orig: &[u8]) -> bool {
+        if self.off.as_ref().is_some_and(|o| o.of(nr, id).is_some()) {
+            return false;
+        }
         let by_id = self.by_id.get_or_init(|| {
             let carry = self.moved.iter().filter(|m| !m.relink.is_empty());
             let givers = carry.map(|m| {
@@ -321,6 +350,10 @@ impl Tx {
         let id = copy.map_or(&line.id[..], FoundId::bytes);
         if waits(&row.raw, id) {
             return Ok(Some(name));
+        }
+        let off = paste.off.as_ref();
+        if let Some(path) = off.and_then(|o| o.of(relink.nr, &line.id)) {
+            return Err(Loss::Loop(Box::new(name), path.take()));
         }
         let cut = cut_of(relink, line.older, &row.orig, paste.today);
         let back = cut.and_then(|cut| {

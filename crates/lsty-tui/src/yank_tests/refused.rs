@@ -1,12 +1,24 @@
 //! The dependents of cuts whose undo is refused, and of those made while the
 //! last yank owes the text of a refused step.
 
-use super::{Counted, THREE};
+use super::{Counted, OutsideEdit, THREE};
 
 const THREE_MOVED: &str = "\nH dep:a\nI dep:a\nJ dep:a\nD\nA id:a\n";
+/// A task on a loop with its dependent, beside one on none.
+const LOOSE: &str = "A id:a dep:b\nB id:b dep:a\nC dep:a\nD\n";
 /// An edit that puts back what another changed.
 const WORDED: (&str, Option<&str>) =
     ("A w id:a\nH dep:a\nI dep:a\nJ dep:a\nD\n", None);
+/// A link that is loose, which the last of two writes closes a loop through.
+const LEFT_OFF: OutsideEdit = (
+    &[
+        ("\nB id:b dep:d\nC id:c\nD id:d\nE\n", None),
+        ("\nB id:b dep:c\nC id:c\nD id:d\nE\n", None),
+    ],
+    "\nB id:b dep:c\nC id:c\nD id:d\nE\nA id:a dep:b\n",
+    "moved 1 task; 2 → 5 → 1 → 2 would be a dependency cycle; \
+     dep:a not restored",
+);
 
 /// Rows as in [`super::COUNTED_EDITS`].
 pub(super) const REFUSED_EDITS: &[Counted] = &[
@@ -259,6 +271,778 @@ pub(super) const REFUSED_EDITS: &[Counted] = &[
             ),
         )],
     ),
+    // the links of a cut whose undo a loop refuses: the paste leaves off those
+    // that would be on a loop, each said with it, and gives the others
+    (
+        LOOSE,
+        "dd",
+        &[
+            (
+                "",
+                "uGp",
+                (
+                    &[],
+                    "\nB id:b\nC dep:a\nD\nA id:a dep:b\n",
+                    "moved 1 task; relinked 2; 1 → 4 → 1 would be a \
+                     dependency cycle; dep:a not restored",
+                ),
+            ),
+            (
+                "",
+                "u<Esc>P",
+                (
+                    &[],
+                    "\nA id:a dep:b\nB id:b\nC dep:a\nD\n",
+                    "moved 1 task; relinked 3; 2 → 1 → 2 would be a \
+                     dependency cycle; dep:a not restored",
+                ),
+            ),
+            // past a write of one's own
+            (
+                "",
+                "u:append 3 w<CR>Gp",
+                (
+                    &[],
+                    "\nB id:b\nC dep:a\nD w\nA id:a dep:b\n",
+                    "moved 1 task; relinked 2; 1 → 4 → 1 would be a \
+                     dependency cycle; dep:a not restored",
+                ),
+            ),
+            // which the history and the next paste take along
+            (
+                "",
+                "uGpu<C-r>",
+                (
+                    &[],
+                    "\nB id:b\nC dep:a\nD\nA id:a dep:b\n",
+                    "redid: moved 1 task; relinked 2",
+                ),
+            ),
+            (
+                "",
+                "uGpuGp",
+                (
+                    &[],
+                    "\nB id:b\nC dep:a\nD\nA id:a dep:b\n",
+                    "moved 1 task; relinked 2; 1 → 4 → 1 would be a \
+                     dependency cycle; dep:a not restored",
+                ),
+            ),
+            // and the paste after it has none
+            (
+                "",
+                "uGpp",
+                (
+                    &[],
+                    "\nB id:b\nC dep:a\nD\nA id:a dep:b\n\
+                     2026-09-29 A dep:b id:t001\n",
+                    "pasted 1 task",
+                ),
+            ),
+        ],
+    ),
+    (
+        LOOSE,
+        "ggyy",
+        &[
+            // cut after the yank that is pasted
+            (
+                "",
+                "dduGp",
+                (
+                    &[],
+                    "\nB id:b\nC dep:a\nD\nA id:a dep:b\n",
+                    "moved 1 task; relinked 2; 1 → 4 → 1 would be a \
+                     dependency cycle; dep:a not restored",
+                ),
+            ),
+        ],
+    ),
+    (
+        "A id:a dep:b dep:e\nB id:b dep:a\nC dep:a\nE id:e dep:a\n",
+        "dd",
+        &[
+            // one loop named, the other by its row
+            (
+                "",
+                "uGp",
+                (
+                    &[],
+                    "\nB id:b\nC dep:a\nE id:e\nA id:a dep:b dep:e\n",
+                    "moved 1 task; relinked 2; 1 → 4 → 1 would be a \
+                     dependency cycle; 3 would be on one too; dep:a not \
+                     restored",
+                ),
+            ),
+        ],
+    ),
+    (
+        "A id:a dep:q\nB id:b dep:a\nC dep:a\n",
+        "dd",
+        &[
+            // through the done file
+            (
+                "",
+                "uGp",
+                (
+                    &[("\nB id:b\nC\n", Some("x 2026-09-01 Q id:q dep:b\n"))],
+                    "\nB id:b\nC dep:a\nA id:a dep:q\n",
+                    "moved 1 task; relinked 2; 1 → 3 → 4 → 1 would be a \
+                     dependency cycle; dep:a not restored",
+                ),
+            ),
+        ],
+    ),
+    (
+        "A id:a dep:b\nB id:b\nH id:h dep:a\nD\n",
+        "dd",
+        &[
+            // of a loop broken since
+            (
+                "",
+                "u:undep 1 on 2<CR>Gp",
+                (
+                    &[("\nB id:b dep:h\nH id:h\nD\n", None)],
+                    "\nB id:b\nH id:h dep:a\nD\nA id:a dep:b\n",
+                    "moved 1 task; relinked 2",
+                ),
+            ),
+            // of a paste whose redo a loop refuses
+            (
+                "Gpu",
+                "<C-r>Gp",
+                (
+                    &[("\nB id:b dep:h\nH id:h\nD\n", None)],
+                    "\nB id:b dep:h\nH id:h\nD\nA id:a dep:b\n",
+                    "moved 1 task; 2 → 4 → 1 → 2 would be a dependency \
+                     cycle; dep:a not restored",
+                ),
+            ),
+            // and of each paste after that, until one puts it back
+            (
+                "Gpu",
+                "<C-r>GpuGp",
+                (
+                    &[("\nB id:b dep:h\nH id:h\nD\n", None)],
+                    "\nB id:b dep:h\nH id:h\nD\nA id:a dep:b\n",
+                    "moved 1 task; 2 → 4 → 1 → 2 would be a dependency \
+                     cycle; dep:a not restored",
+                ),
+            ),
+            (
+                "Gpu",
+                "<C-r>GpuGpuGp",
+                (
+                    &[("\nB id:b dep:h\nH id:h\nD\n", None)],
+                    "\nB id:b dep:h\nH id:h\nD\nA id:a dep:b\n",
+                    "moved 1 task; 2 → 4 → 1 → 2 would be a dependency \
+                     cycle; dep:a not restored",
+                ),
+            ),
+            (
+                "Gpu",
+                "<C-r>Gpu<C-r>uGp",
+                (
+                    &[("\nB id:b dep:h\nH id:h\nD\n", None)],
+                    "\nB id:b dep:h\nH id:h\nD\nA id:a dep:b\n",
+                    "moved 1 task; 2 → 4 → 1 → 2 would be a dependency \
+                     cycle; dep:a not restored",
+                ),
+            ),
+            (
+                "Gpu",
+                "<C-r>Gpu:del 3<CR>Gp",
+                (
+                    &[("\nB id:b dep:h\nH id:h\nD\n", None)],
+                    "\nB id:b dep:h\nH id:h\n\nA id:a dep:b\n",
+                    "moved 1 task; 2 → 3 → 1 → 2 would be a dependency \
+                     cycle; dep:a not restored",
+                ),
+            ),
+            (
+                "Gpu",
+                "<C-r>Gpu:undep 1 on 2<CR>GpuuGp",
+                (
+                    &[("\nB id:b dep:h\nH id:h\nD\n", None)],
+                    "\nB id:b dep:h\nH id:h\nD\nA id:a dep:b\n",
+                    "moved 1 task; 2 → 4 → 1 → 2 would be a dependency \
+                     cycle; dep:a not restored",
+                ),
+            ),
+            (
+                "u:replace 1 N<CR>uggyy:del 1<CR>Gpu",
+                "<C-r>GpuGp",
+                (
+                    &[("\nB id:b dep:h\nH id:h\nD\n", None)],
+                    "\nB id:b dep:h\nH id:h\nD\nA id:a dep:b\n",
+                    "moved 1 task; 2 → 4 → 1 → 2 would be a dependency \
+                     cycle; dep:a not restored",
+                ),
+            ),
+        ],
+    ),
+    // a yank taken before the paste is undone has the link as loose
+    (
+        "A id:a dep:b\nB id:b\nC id:c dep:a\nD id:d dep:a\nE\n",
+        "ggdd",
+        &[
+            ("Gpu\n<C-r>Gpyyu", "Gp", LEFT_OFF),
+            ("Gpu\n<C-r>GpVyu", "Gp", LEFT_OFF),
+            ("Gpu\n<C-r>Gpyyu<C-r>u", "Gp", LEFT_OFF),
+            ("Gpu\n<C-r>Gpyy:del 5<CR>uu", "Gp", LEFT_OFF),
+            ("Gpu\n<C-r>GpyyuGpyyu", "Gp", LEFT_OFF),
+            // the cut itself is refused, and has the link the paste left off
+            (
+                "Gpu\n<C-r>Gpkdduu",
+                "uGp",
+                (
+                    LEFT_OFF.0,
+                    "\nB id:b dep:c\nC id:c\nD id:d dep:a\nE\nA id:a dep:b\n",
+                    "moved 1 task; relinked 3; 2 → 5 → 1 → 2 would be a \
+                     dependency cycle; dep:a not restored",
+                ),
+            ),
+        ],
+    ),
+    (
+        "A id:a dep:b\nB id:b\nH id:h dep:a\nJ id:j\nD\n",
+        "ggdd",
+        &[
+            // an undone cut of it later than the refused paste
+            (
+                "Gpu",
+                "<C-r>GoX id:a<CR><Esc>:tag 2 dep:a<CR>:del 5<CR>uuuGp",
+                (
+                    &[("\nB id:b dep:h\nH id:h\nJ id:j\nD\n", None)],
+                    "\nB id:b dep:h\nH id:h\nJ id:j\nD\nA id:a dep:b\n",
+                    "moved 1 task; 2 → 5 → 1 → 2 would be a dependency cycle; \
+                     dep:a not restored",
+                ),
+            ),
+            // a line given one that is loose and one that is not
+            (
+                "Gpu\n<C-r>\nGoX id:a<CR><Esc>:tag 3 dep:a<CR>:del 5<CR>Gpyyu",
+                "Gp",
+                (
+                    &[
+                        ("\nB id:b dep:h\nH id:h\nJ id:j\nD\n", None),
+                        ("\nB id:b\nH id:h\nJ id:j\nD\n", None),
+                        ("\nB id:b dep:h\nH id:h\nJ id:j\nD\n\n", None),
+                    ],
+                    "\nB id:b dep:h\nH id:h\nJ dep:a id:j\nD\n\nA id:a dep:b\n",
+                    "moved 1 task; relinked 3; 2 → 5 → 1 → 2 would be a \
+                     dependency cycle; dep:a not restored",
+                ),
+            ),
+            (
+                "Gpu\n<C-r>\nGoX id:a<CR><Esc>:tag 3 dep:a<CR>:del 5<CR>Gpyyu",
+                "Gp",
+                (
+                    &[
+                        ("\nB id:b dep:h\nH id:h\nJ id:j\nD\n", None),
+                        ("\nB id:b\nH id:h\nJ id:j\nD\n", None),
+                        ("\nB id:b dep:j\nH id:h\nJ id:j\nD\n\n", None),
+                    ],
+                    "\nB id:b dep:j\nH id:h\nJ id:j\nD\n\n",
+                    "3 → A → 1 → 3 would be a dependency cycle — \
+                     use :undep 1 on 3 first",
+                ),
+            ),
+            (
+                "GoX id:a<CR><Esc>:tag 3 dep:a<CR>:del 5<CR>Gpyyuuuu\nu\n\
+                 <C-r><C-r><C-r>",
+                "Gp",
+                (
+                    &[
+                        ("\nB id:b dep:h\nH id:h\nJ id:j\nD\n", None),
+                        ("\nB id:b\nH id:h\nJ id:j\nD\n", None),
+                        ("\nB id:b dep:h\nH id:h\nJ id:j\nD\n\n", None),
+                    ],
+                    "\nB id:b dep:h\nH id:h\nJ dep:a id:j\nD\n\nA id:a dep:b\n",
+                    "moved 1 task; relinked 3; 2 → 5 → 1 → 2 would be a \
+                     dependency cycle; dep:a not restored",
+                ),
+            ),
+            // one that is loose, put on again and cut anew
+            (
+                "Gpu\n<C-r>\nGoX id:a<CR><Esc>:tag 2 dep:a<CR>:del 5<CR>Gpyyu",
+                "Gp",
+                (
+                    &[
+                        ("\nB id:b dep:h\nH id:h\nJ id:j\nD\n", None),
+                        ("\nB id:b\nH id:h\nJ id:j\nD\n", None),
+                        ("\nB id:b dep:h\nH id:h\nJ id:j\nD\n\n", None),
+                    ],
+                    "\nB id:b dep:h\nH id:h\nJ id:j\nD\n\n",
+                    "2 → A → 1 → 2 would be a dependency cycle — \
+                     use :undep 1 on 2 first",
+                ),
+            ),
+            // loose by the first of two cuts, refused with the paste undone
+            (
+                "GoX id:a<CR><Esc>:tag 3 dep:a<CR>:del 5<CR>Gpuuuu\nu\n\
+                 <C-r><C-r><C-r><C-r>Gkyyu",
+                "Gp",
+                (
+                    &[
+                        ("\nB id:b dep:h\nH id:h\nJ id:j\nD\n", None),
+                        ("\nB id:b\nH id:h\nJ id:j\nD\n", None),
+                        ("\nB id:b dep:h\nH id:h\nJ id:j\nD\n\n", None),
+                    ],
+                    "\nB id:b dep:h\nH id:h\nJ dep:a id:j\nD\n\nA id:a dep:b\n",
+                    "moved 1 task; relinked 3; 2 → 5 → 1 → 2 would be a \
+                     dependency cycle; dep:a not restored",
+                ),
+            ),
+        ],
+    ),
+    // its line changed since its cut, or since an earlier paste
+    (
+        "A id:a dep:b\nB id:b\nC id:c dep:a\nD id:d\nE id:e\nF id:f\n",
+        "ggdd",
+        &[
+            (
+                "Gpu\n<C-r>\n:tag 2 dep:e<CR>Gpyyu:tag 2 dep:f<CR>Gpyyu",
+                "Gp",
+                (
+                    &[
+                        (
+                            "\nB id:b dep:c\nC id:c\nD id:d\nE id:e\nF id:f\n",
+                            None,
+                        ),
+                        ("\nB id:b\nC id:c\nD id:d\nE id:e\nF id:f\n", None),
+                        (
+                            "\nB id:b dep:c\nC dep:e dep:f id:c\nD id:d\n\
+                             E id:e\nF id:f\n",
+                            None,
+                        ),
+                    ],
+                    "\nB id:b dep:c\nC dep:e dep:f id:c\nD id:d\nE id:e\n\
+                     F id:f\nA id:a dep:b\n",
+                    "moved 1 task; 2 → 6 → 1 → 2 would be a dependency cycle; \
+                     dep:a not restored",
+                ),
+            ),
+            // the loop is through one of another cut, which is not loose
+            (
+                "Gpu\n<C-r>\nGoX id:a<CR><Esc>:tag 3 dep:a<CR>:del 6<CR>\
+                 :tag 2,3 dep:e<CR>ggPyyu",
+                "Gp",
+                (
+                    &[
+                        (
+                            "\nB id:b dep:c\nC id:c\nD id:d\nE id:e\nF id:f\n",
+                            None,
+                        ),
+                        ("\nB id:b\nC id:c\nD id:d\nE id:e\nF id:f\n", None),
+                        (
+                            "\nB id:b dep:d\nC dep:e id:c\nD dep:e id:d\n\
+                             E id:e\nF id:f\n\n",
+                            None,
+                        ),
+                    ],
+                    "\nB id:b dep:d\nC dep:e id:c\nD dep:e id:d\nE id:e\n\
+                     F id:f\n\n",
+                    "3 → A → 1 → 3 would be a dependency cycle — \
+                     use :undep 1 on 3 first",
+                ),
+            ),
+            // the last cut is refused its undo after the paste of both
+            (
+                "GoX id:a dep:b<CR><Esc>:tag 3 dep:a<CR>:del 6<CR>Gpu\nu\n\
+                 <C-r>yyu\n",
+                "Gp",
+                (
+                    &[
+                        (
+                            "\nB id:b dep:d\nC id:c\nD id:d\nE id:e\nF id:f\n\n",
+                            None,
+                        ),
+                        ("\nB id:b\nC id:c\nD id:d\nE id:e\nF id:f\n\n", None),
+                        (
+                            "\nB id:b dep:d\nC id:c\nD id:d\nE id:e\nF id:f\n\n",
+                            None,
+                        ),
+                    ],
+                    "\nB id:b dep:d\nC id:c dep:a\nD id:d\nE id:e\nF id:f\n\
+                     \nA id:a dep:b\n",
+                    "moved 1 task; relinked 2; 3 → 6 → 1 → 3 would be a \
+                     dependency cycle; dep:a not restored",
+                ),
+            ),
+        ],
+    ),
+    // two with one text and id, each with its own mark
+    (
+        "A id:a dep:b\nB id:b\nC id:c dep:a\nD id:d\nC id:c dep:a\n",
+        "ggdd",
+        &[
+            (
+                "Gpu\n<C-r>\nGoZ id:a<CR><Esc>:tag 2 dep:a<CR>:del 5<CR>\
+                 Gpyyu",
+                "Gp",
+                (
+                    &[
+                        ("\nB id:b dep:c\nC id:c\nD id:d\nC id:c\n", None),
+                        ("\nB id:b\nC id:c\nD id:d\nC id:c\n", None),
+                        ("\nB id:b dep:c\nC id:c\nD id:d\nC id:c\n\n", None),
+                    ],
+                    "\nB id:b dep:c\nC id:c\nD id:d\nC id:c\n\n",
+                    "2 → A → 1 → 2 would be a dependency cycle — \
+                 :id 2 gives one a new id",
+                ),
+            ),
+            (
+                "Gpu\n<C-r>\nGoZ id:a<CR><Esc>:tag 4 dep:a<CR>:del 5<CR>\
+                 ggPyyu",
+                "Gp",
+                (
+                    &[
+                        ("\nB id:b dep:c\nC id:c\nD id:d\nC id:c\n", None),
+                        ("\nB id:b\nC id:c\nD id:d\nC id:c\n", None),
+                        ("\nB id:b dep:c\nC id:c\nD id:d\nC id:c\n\n", None),
+                    ],
+                    "\nB id:b dep:c\nC id:c\nD id:d\nC dep:a id:c\n\n\
+                     A id:a dep:b\n",
+                    "moved 1 task; relinked 4; 2 → 5 → 1 → 2 would be a \
+                     dependency cycle; dep:a not restored; \
+                     id:c is on 2 lines of todo.txt",
+                ),
+            ),
+            // the one cut first is moved below the other
+            (
+                "Gpu\n<C-r>\nGoZ id:a<CR><Esc>:tag 4 dep:a<CR>ggjJJ\
+                 :del 5<CR>Gpyyu",
+                "Gp",
+                (
+                    &[
+                        ("\nB id:b dep:c\nC id:c\nD id:d\nC id:c\n", None),
+                        ("\nB id:b\nC id:c\nD id:d\nC id:c\n", None),
+                        ("\nB id:b dep:c\nD id:d\nC id:c\nC id:c\n\n", None),
+                    ],
+                    "\nB id:b dep:c\nD id:d\nC id:c\nC id:c\n\n",
+                    "3 → A → 1 → 3 would be a dependency cycle — \
+                     :id 3 gives one a new id",
+                ),
+            ),
+            // the first of them is gone, and the other is on the loop
+            (
+                "Gpu\n<C-r>\nGoZ id:a<CR><Esc>:tag 2 dep:a<CR>:del 5<CR>\
+                 Gpyyu:del 2<CR>",
+                "Gp",
+                (
+                    &[
+                        ("\nB id:b dep:c\nC id:c\nD id:d\nC id:c\n", None),
+                        ("\nB id:b\nC id:c\nD id:d\nC id:c\n", None),
+                        ("\nB id:b dep:c\n\nD id:d\nC id:c\n\n", None),
+                    ],
+                    "\nB id:b dep:c\n\nD id:d\nC id:c\n\nA id:a dep:b\n",
+                    "moved 1 task; a dependent of a changed since; \
+                     3 → 4 → 1 → 3 would be a dependency cycle; \
+                     dep:a not restored",
+                ),
+            ),
+            // the first of them has another id
+            (
+                "Gpu\n<C-r>\nGoZ id:a<CR><Esc>:tag 4 dep:a<CR>:del 5<CR>\
+                 Gpyyu:id 2 zz<CR>",
+                "Gp",
+                (
+                    &[
+                        ("\nB id:b dep:c\nC id:c\nD id:d\nC id:c\n", None),
+                        ("\nB id:b\nC id:c\nD id:d\nC id:c\n", None),
+                        ("\nB id:b dep:c\nC id:zz\nD id:d\nC id:c\n\n", None),
+                    ],
+                    "\nB id:b dep:c\nC id:zz\nD id:d\nC id:c\n\n",
+                    "4 → A → 1 → 4 would be a dependency cycle — \
+                     use :undep 1 on 4 first",
+                ),
+            ),
+        ],
+    ),
+    // the paste that has the two marks gave the line a new id
+    (
+        "A id:a dep:b\nB id:b\nD id:d dep:a\nC id:c dep:a\nE id:e\n",
+        "ggdd",
+        &[(
+            "Gpu\n<C-r>\nGoZ id:a<CR><Esc>:tag 2,4 dep:a<CR>gg1jJ\
+             :del 5<CR>\nGpyyu",
+            "Gp",
+            (
+                &[
+                    ("\nB id:b dep:c\nD id:d\nC id:c\nE id:e\n", None),
+                    ("\nB id:b\nD id:d\nC id:c\nE id:e\n", None),
+                    ("\nB id:b\nC id:c\nD id:d\nE id:e\n\nZ id:a\n", None),
+                    ("\nB id:b dep:c\nC id:c\nD id:d\nE id:e\n\n", None),
+                ],
+                "\nB id:b dep:c\nC id:c\nD dep:t001 id:d\nE dep:t001 id:e\n\n\
+                 2026-09-29 A dep:b id:t001\n",
+                "moved 1 task; relinked 3, 4; 2 → 5 → 1 → 2 would be a \
+                 dependency cycle; dep:t001 not restored",
+            ),
+        )],
+    ),
+    // the twins wait for two lines cut, and a paste gave the first one link
+    (
+        "A id:a dep:b\nX id:x\nB id:b\nC id:c dep:a dep:x\nD id:d\n\
+         C id:c dep:a dep:x\nE id:e\nF id:f\n",
+        "ggVjd",
+        &[(
+            "Gpu\n<C-r>\nGoZ id:a<CR><Esc>:tag 4,5,6 dep:a<CR>:del 7<CR>\
+                 GpVjyu",
+            "GpVjyu:del 2<CR>Gp",
+            (
+                &[
+                    (
+                        "\n\nB id:b dep:c\nC id:c\nD id:d\n\
+                             C id:c\nE id:e\nF id:f\n",
+                        None,
+                    ),
+                    (
+                        "\n\nB id:b\nC id:c\nD id:d\nC id:c\n\
+                             E id:e\nF id:f\n",
+                        None,
+                    ),
+                    (
+                        "\n\nB id:b dep:c\nC id:c\nD id:d\n\
+                             C id:c\nE id:e\nF id:f\n\n",
+                        None,
+                    ),
+                ],
+                "\n\nB id:b dep:c\n\nD id:d\nC id:c\n\
+                             E id:e\nF id:f\n\n",
+                "3 → A → 1 → 3 would be a dependency cycle — \
+                     use :undep 1 on 3 first",
+            ),
+        )],
+    ),
+    // two that are loose, where the first is moved below the second
+    (
+        "A id:a dep:b\nB id:b\nC id:c dep:a\nD id:d dep:a\nE id:e\n\
+         F id:f\nG id:g\n",
+        "ggdd",
+        &[(
+            "Gpu\n<C-r>\nGoZ id:a<CR><Esc>:tag 4,5,6 dep:a<CR>ggjJ\
+                 :del 7<CR>Gpyyu",
+            "Gp",
+            (
+                &[
+                    (
+                        "\nB id:b dep:c\nC id:c\nD id:d\n\
+                             E id:e\nF id:f\nG id:g\n",
+                        None,
+                    ),
+                    (
+                        "\nB id:b\nC id:c\nD id:d\nE id:e\n\
+                             F id:f\nG id:g\n",
+                        None,
+                    ),
+                    (
+                        "\nB id:b dep:d\nD id:d\nC id:c\n\
+                             E id:e\nF id:f\nG id:g\n\n",
+                        None,
+                    ),
+                ],
+                "\nB id:b dep:d\nD id:d\nC id:c dep:a\nE dep:a id:e\n\
+                     F dep:a id:f\nG dep:a id:g\n\nA id:a dep:b\n",
+                "moved 1 task; relinked 3, 4, 5, 6; 2 → 7 → 1 → 2 would \
+                     be a dependency cycle; dep:a not restored",
+            ),
+        )],
+    ),
+    // the same after an outside edit: loose only if all with one text are
+    (
+        "A id:a dep:b\nB id:b\nD id:d\nC id:c dep:a\nC id:c dep:a\nE id:e\n\
+         F id:f\n",
+        "ggdd",
+        &[
+            // every one of them is loose, with the lines one lower at the undo
+            (
+                "Gpu\n<C-r>\nGoZ id:a<CR><Esc>:tag 2,5,6 dep:a<CR>:del 7<CR>\
+                 Gpyy\nu\n",
+                "Gp",
+                (
+                    &[
+                        (
+                            "\nB id:b dep:c\nD id:d\nC id:c\nC id:c\n\
+                             E id:e\nF id:f\n",
+                            None,
+                        ),
+                        (
+                            "\nB id:b\nD id:d\nC id:c\nC id:c\nE id:e\n\
+                             F id:f\n",
+                            None,
+                        ),
+                        (
+                            "W\n\nB id:b\nD dep:a id:d\nC id:c dep:a\n\
+                             C id:c dep:a\nE dep:a id:e\nF dep:a id:f\n\n\
+                             A id:a dep:b\n",
+                            None,
+                        ),
+                        (
+                            "W\n\nB id:b dep:c\nD id:d\nC id:c\nC id:c\n\
+                             E id:e\nF id:f\n\n",
+                            None,
+                        ),
+                    ],
+                    "W\n\nB id:b dep:c\nD dep:a id:d\nC id:c\nC id:c dep:a\n\
+                     E dep:a id:e\nF dep:a id:f\n\nA id:a dep:b\n",
+                    "moved 1 task; relinked 3, 5, 6, 7; 4 → 8 → 2 → 4 would \
+                     be a dependency cycle; dep:a not restored; id:c is on \
+                     2 lines of todo.txt",
+                ),
+            ),
+            // a paste left the first off for a loop, and then it is gone
+            (
+                "Gpu\n<C-r>\nGoZ id:a<CR><Esc>:tag 4,5,6 dep:a<CR>:del 7<CR>\
+                 Gpyyu",
+                "Gpyyu:del 3<CR>Gp",
+                (
+                    &[
+                        (
+                            "\nB id:b dep:c\nD id:d\nC id:c\n\
+                             C id:c\nE id:e\nF id:f\n",
+                            None,
+                        ),
+                        (
+                            "\nB id:b\nD id:d\nC id:c\nC id:c\n\
+                             E id:e\nF id:f\n",
+                            None,
+                        ),
+                        (
+                            "\nB id:b dep:c\nD id:d\nC id:c\n\
+                             C id:c\nE id:e\nF id:f\n\n",
+                            None,
+                        ),
+                    ],
+                    "\nB id:b dep:c\nD id:d\n\nC id:c\n\
+                             E id:e\nF id:f\n\n",
+                    "3 → A → 1 → 3 would be a dependency cycle — \
+                     use :undep 1 on 3 first",
+                ),
+            ),
+            // two cuts, and one of the twins is loose: which, no line tells
+            (
+                "Gpu\n<C-r>\nGoZ id:a<CR><Esc>:tag 3 dep:a<CR>:del 7<CR>\
+                 GoZ id:a<CR><Esc>:tag 2,5,6 dep:a<CR>:del 7<CR>Gpyy\nu\n",
+                "Gp",
+                (
+                    &[
+                        (
+                            "\nB id:b dep:c\nD id:d\nC id:c\nC id:c\n\
+                             E id:e\nF id:f\n",
+                            None,
+                        ),
+                        (
+                            "\nB id:b\nD id:d\nC id:c\nC id:c\nE id:e\n\
+                             F id:f\n",
+                            None,
+                        ),
+                        (
+                            "W\n\nB id:b\nD dep:a id:d\nC dep:a id:c\n\
+                             C id:c dep:a\nE dep:a id:e\nF dep:a id:f\n\n\n\
+                             A id:a dep:b\n",
+                            None,
+                        ),
+                        (
+                            "W\n\nB id:b dep:c\nD id:d\nC id:c\nC id:c\n\
+                             E id:e\nF id:f\n\n\n",
+                            None,
+                        ),
+                    ],
+                    "W\n\nB id:b dep:c\nD id:d\nC id:c\nC id:c\nE id:e\n\
+                     F id:f\n\n\n",
+                    "4 → A → 2 → 4 would be a dependency cycle — :id 4 \
+                     gives one a new id",
+                ),
+            ),
+            // the same, the other way round
+            (
+                "Gpu\n<C-r>\nGoZ id:a<CR><Esc>:tag 4 dep:a<CR>:del 7<CR>\
+                 GoZ id:a<CR><Esc>:tag 2,5,6 dep:a<CR>:del 7<CR>Gpyy\nu\n",
+                "Gp",
+                (
+                    &[
+                        (
+                            "\nB id:b dep:c\nD id:d\nC id:c\nC id:c\n\
+                             E id:e\nF id:f\n",
+                            None,
+                        ),
+                        (
+                            "\nB id:b\nD id:d\nC id:c\nC id:c\nE id:e\n\
+                             F id:f\n",
+                            None,
+                        ),
+                        (
+                            "W\n\nB id:b\nD dep:a id:d\nC id:c dep:a\n\
+                             C dep:a id:c\nE dep:a id:e\nF dep:a id:f\n\n\n\
+                             A id:a dep:b\n",
+                            None,
+                        ),
+                        (
+                            "W\n\nB id:b dep:c\nD id:d\nC id:c\nC id:c\n\
+                             E id:e\nF id:f\n\n\n",
+                            None,
+                        ),
+                    ],
+                    "W\n\nB id:b dep:c\nD id:d\nC id:c\nC id:c\nE id:e\n\
+                     F id:f\n\n\n",
+                    "4 → A → 2 → 4 would be a dependency cycle — :id 4 \
+                     gives one a new id",
+                ),
+            ),
+            // the cut of one of them was refused, after the paste took both
+            (
+                "GoZ id:a<CR><Esc>:tag 4,5,6 dep:a<CR>:del 7<CR>\
+                 Gpuuuu\nu\n<C-r><C-r><C-r><C-r>Gkyy\nu\n",
+                "Gp",
+                (
+                    &[
+                        (
+                            "\nB id:b dep:c\nD id:d\nC id:c\nC id:c\n\
+                             E id:e\nF id:f\n",
+                            None,
+                        ),
+                        (
+                            "\nB id:b\nD id:d\nC id:c\nC id:c\nE id:e\n\
+                             F id:f\n",
+                            None,
+                        ),
+                        (
+                            "W\n\nB id:b\nD id:d\nC id:c dep:a\n\
+                             C dep:a id:c\nE dep:a id:e\nF dep:a id:f\n\n\
+                             A id:a dep:b\n",
+                            None,
+                        ),
+                        (
+                            "W\n\nB id:b dep:c\nD id:d\nC id:c\nC id:c\n\
+                             E id:e\nF id:f\n\n",
+                            None,
+                        ),
+                    ],
+                    "W\n\nB id:b dep:c\nD id:d\nC id:c\nC id:c\nE id:e\n\
+                     F id:f\n\n",
+                    "4 → A → 2 → 4 would be a dependency cycle — :id 4 \
+                     gives one a new id",
+                ),
+            ),
+        ],
+    ),
+    // told by the first of two cuts, as the undo of the last stands
+    (
+        "A id:a dep:z\nZ id:z\nX id:x dep:a\nP dep:a\n",
+        "ggdd",
+        &[(
+            "Gpdduu",
+            "uGp",
+            (
+                &[("\nZ id:z dep:x\nX id:x\nP\n", None)],
+                "\nZ id:z dep:x\nX id:x\nP dep:a\nA id:a dep:z\n",
+                "moved 1 task; relinked 3; 2 → 4 → 1 → 2 would be a \
+                 dependency cycle; dep:a not restored",
+            ),
+        )],
+    ),
     // the redo of a cut whose undo a loop refuses
     (
         "A id:a dep:b\nB id:b dep:a\nC dep:a\nD\n",
@@ -278,8 +1062,9 @@ pub(super) const REFUSED_EDITS: &[Counted] = &[
                 "u:del 1<CR>uGp",
                 (
                     &[("A id:a dep:b\nB id:b dep:a\nC dep:a w q\nD\n", None)],
-                    "\nB id:b\nC w q\nD\nC dep:a\nA id:a dep:b\n",
-                    "moved 2 tasks",
+                    "\nB id:b\nC dep:a w q\nD\nC dep:a\nA id:a dep:b\n",
+                    "moved 2 tasks; relinked 2; 1 → 5 → 1 would be a \
+                     dependency cycle; dep:a not restored",
                 ),
             ),
         ],

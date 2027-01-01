@@ -302,9 +302,10 @@ impl Tx {
 
     /// Refuses an id that no line to be written carries, as `no_task`,
     /// and one that several lines of the file a `dep:` on it names carry
-    /// (todo.txt's, else done.txt's), as `ambiguous`.
-    pub(super) fn check_dep_target(&self, id: &[u8]) -> Result<()> {
-        let mut n = self.held_count(id);
+    /// (todo.txt's, else done.txt's), as `ambiguous`. The first task read
+    /// with it, by index, when that was met.
+    pub(super) fn check_dep_target(&self, id: &[u8]) -> Result<Option<usize>> {
+        let (mut n, first_read) = self.held_run(id);
         let first = match n {
             [0, 0] => return Err(no_task(id)),
             [0, _] => Source::Done,
@@ -312,7 +313,7 @@ impl Tx {
         };
         n[slot(first)] -= 1;
         if finds_among(first, n) {
-            return Ok(());
+            return Ok(first_read);
         }
         let mut here = self.holders(id);
         here.retain(|at| at.source == first);

@@ -127,7 +127,7 @@ fn distance(
     files: &Files,
     from: Spot,
     to: Spot,
-    links: Links,
+    links: impl Fn(&Files, Spot) -> Vec<Spot>,
 ) -> Option<usize> {
     let (mut seen, mut ring) = (vec![from], vec![from]);
     for steps in 0.. {
@@ -546,6 +546,78 @@ pub(super) fn cycle_in(
     assert!(held, "{path:?} is not in the files: {key}");
     let size = distance(before, at[1], at[0], prereqs).map(|d| d + 2);
     assert_eq!(Some(at.len()), size, "{path:?} is not shortest: {key}");
+}
+
+/// A link by its line and the id it is on.
+pub(super) type IdOn<'p> = (Spot, &'p str);
+
+/// A link a paste says it left off.
+struct LeftOff<'p> {
+    /// The loop said of it; or, where that is not named, its line and the one
+    /// it leads to, unless that is a copy, whose id no clause says.
+    at: Vec<Spot>,
+    named: bool,
+    id: &'p str,
+}
+
+/// The links a paste says it left off, each by its line and the id of the
+/// line yanked. The files it wrote have none of them, and the `dep:` on its id
+/// is said not restored. One is said with its loop, which starts with it and
+/// is a shortest one of these files with them all; each other is on one too.
+/// A link to a copy leaves the loops unchecked.
+pub(super) fn left_off<'p>(press: &'p Press<'_>, now: &Rows) -> Vec<IdOn<'p>> {
+    let key = press.name;
+    let put_in = |id: &str| {
+        let [had, has] = press.files.map(|f| linked(f, id.as_bytes()));
+        has.filter(|_| had.is_none())
+    };
+    let clauses = &press.said.clauses;
+    let links = clauses.iter().filter_map(|c| {
+        let Kind::LeftOff(path, id) = &c.kind else {
+            return None;
+        };
+        let at = path.iter().map(|n| press.spot(n, At::After, now).1);
+        let named = path.len() > 1;
+        let to = put_in(id).filter(|_| !named);
+        let at = at.chain(to).collect();
+        Some(LeftOff { at, named, id })
+    });
+    let links: Vec<_> = links.collect();
+    let named = links.iter().filter(|l| l.named).count();
+    assert_eq!(named, links.len().min(1), "loops named: {key}");
+    for LeftOff { at, id, .. } in &links {
+        let told =
+            |c: &Clause| matches!(&c.kind, Kind::Unrestored(i) if i == id);
+        let told = clauses.iter().any(told);
+        assert!(told, "{id} is not said unrestored: {key}");
+        let wrote = prereqs(press.files[1], at[0]);
+        let wrote = at.get(1).is_some_and(|to| wrote.contains(to));
+        assert!(!wrote, "{at:?} is not left off: {key}");
+    }
+    if links.iter().all(|l| l.at.len() > 1) {
+        for l in &links {
+            on_loop(press, l, &links);
+        }
+    }
+    links.iter().map(|l| (l.at[0], l.id)).collect()
+}
+
+/// Checks the loop of the link `l`, one of `all` those left off.
+fn on_loop(press: &Press<'_>, l: &LeftOff<'_>, all: &[LeftOff<'_>]) {
+    let (files, key, at) = (press.files[1], press.name, &l.at);
+    let links = |files: &Files, from| -> Vec<Spot> {
+        let more = all.iter().filter(|l| l.at[0] == from).map(|l| l.at[1]);
+        prereqs(files, from).into_iter().chain(more).collect()
+    };
+    let size = distance(files, at[1], at[0], links).map(|d| d + 2);
+    if !l.named {
+        assert!(size.is_some(), "{at:?} would be on no loop: {key}");
+        return;
+    }
+    assert_eq!(at.first(), at.last(), "{at:?} is no loop: {key}");
+    let held = at.windows(2).all(|l| links(files, l[0]).contains(&l[1]));
+    assert!(held, "{at:?} would be no loop: {key}");
+    assert_eq!(Some(at.len()), size, "{at:?} is not shortest: {key}");
 }
 
 /// What a refusal says of the loop `said` past its path: that it is there
