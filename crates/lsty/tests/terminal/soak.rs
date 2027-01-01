@@ -441,6 +441,7 @@ fn run(seed: u64) -> Check {
             soak.press(&mut screen).map_err(at)?;
         }
     }
-    screen.type_keys(b"q")?;
+    // An Esc typed last and read with the next key is Alt with that key.
+    screen.type_keys(b"kq")?;
     screen.ends_with(&mut child, 0)
 }
