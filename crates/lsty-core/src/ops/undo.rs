@@ -87,7 +87,8 @@ impl UndoRecord {
     }
 
     /// What to hold of `was`, the record of the write that this one turned
-    /// back, so that [`Self::turned_back`] can give it again.
+    /// back, so that [`Self::turned_back`] can give it again. It is for an
+    /// undo or redo that stopped between the two files.
     #[must_use]
     pub fn keep_back(&self, was: Self) -> Back {
         let laid = |w: &FileRecord| self.file(w.source)?.laid(w);
@@ -100,7 +101,8 @@ impl UndoRecord {
     /// The record of the write that this one turned back, from what
     /// [`Self::keep_back`] held of it. The lines it read are those this one
     /// left. The lines it left are laid out from them, never taken from
-    /// what this one found: another program may have written since.
+    /// what this one found: another program may have written since. It is
+    /// for an undo or redo that stopped between the two files.
     #[must_use]
     pub fn turned_back(mut self, back: Back) -> Self {
         let told = match back {

@@ -57,7 +57,7 @@ impl Holds {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Eol {
     /// The last line of a file that does not end with a newline, or a line
-    /// not written yet, which takes the line end of its file.
+    /// not written yet. A write that has to end it chooses its line end.
     None,
     /// `\n`.
     Lf,
