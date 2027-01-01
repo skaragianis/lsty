@@ -388,10 +388,9 @@ pub(super) const REFUSED_EDITS: &[Counted] = &[
                         ("\nH dep:a\nI\nJ\nD\n2026-09-29 A w q id:a\n", None),
                         ("\nH dep:a\nI\nJ\nD\n\n", None),
                     ],
-                    "\nH\nI dep:a\nJ dep:a\nD\n\n2026-09-29 A id:a\n\
+                    "\nH dep:a\nI dep:a\nJ dep:a\nD\n\n2026-09-29 A id:a\n\
                      2026-09-29 A w q id:t001\n",
-                    "pasted 2 tasks (1 task moved); relinked 2, 3; a \
-                     dependent of a changed since; dep:a not restored",
+                    "pasted 2 tasks (1 task moved); relinked 1, 2, 3",
                 ),
             ),
         ],

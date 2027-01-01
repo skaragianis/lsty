@@ -276,25 +276,39 @@ impl<'a> Retelling<'a> {
 /// the clauses of one task together.
 #[derive(Default)]
 pub(crate) struct Missing {
-    ids: HashSet<Box<[u8]>, BuildHasherDefault<Fnv>>,
+    ids: HashSet<Box<[u8]>, BuildHasherDefault<Quick>>,
     said: Vec<Msg>,
     line: Option<Place>,
 }
 
-/// FNV-1a, for the few bytes of an id: the standard hash would cost a redo
-/// of a `dep:` on thousands of missing ids more than the rest of what it
-/// says of them.
+/// Hashes a text by one multiplication for each eight bytes: the standard
+/// hash would cost a redo of a `dep:` on thousands of missing ids more than
+/// the rest of what it says of them, and a yank more than all else it does.
 #[derive(Default)]
-struct Fnv(u64);
+pub(crate) struct Quick(u64);
 
-impl Hasher for Fnv {
+impl Quick {
+    const fn mix(&mut self, word: u64) {
+        let mixed = self.0.rotate_left(5) ^ word;
+        self.0 = mixed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
+
+impl Hasher for Quick {
+    /// A map takes the place from the low bits, which the last words
+    /// reach only from the high ones.
     fn finish(&self) -> u64 {
-        self.0
+        self.0.rotate_left(26)
     }
 
     fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
+        let (words, rest) = bytes.as_chunks();
+        for word in words {
+            self.mix(u64::from_le_bytes(*word));
+        }
+        if !rest.is_empty() {
+            let word = rest.iter().fold(0, |w, &b| w << 8 | u64::from(b));
+            self.mix(word);
         }
     }
 }

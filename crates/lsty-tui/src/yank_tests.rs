@@ -13,9 +13,11 @@ use crate::{
     yank::Given,
 };
 
+mod again;
 mod refused;
 mod two_cut;
 
+use again::AGAIN_EDITS;
 use refused::REFUSED_EDITS;
 
 fn model_with(dir: &Path, board: &Board) -> Model {
@@ -94,14 +96,18 @@ fn a_yank_writes_nothing_and_is_not_an_undo_step() {
 
 /// A yanked archive row pastes a copy, whatever todo lines share its
 /// text: here a twin that an outside write removes before the paste. Its
-/// twin in the todo file, yanked, is no move while it is still there.
+/// twin in the todo file, yanked, is no move while it is still there; of
+/// both yanked, only that one is a move.
 #[test]
 fn an_archive_row_can_be_yanked() {
     let twin = "A\nx 2026-09-01 Old\n";
-    for (todo, yank, now) in [
-        ("A\n", "jyy", "A\n"),
-        (twin, "Gyy", "A\n"),
-        (twin, "jyy", twin),
+    let copied_one = "2026-09-29 Old id:t001\n";
+    let both = "x 2026-09-01 Old\n2026-09-29 Old id:t001\n";
+    for (todo, yank, now, put, said) in [
+        ("A\n", "jyy", "A\n", copied_one, "pasted 1 task"),
+        (twin, "Gyy", "A\n", copied_one, "pasted 1 task"),
+        (twin, "jyy", twin, copied_one, "pasted 1 task"),
+        (twin, "j2yy", "A\n", both, "pasted 2 tasks (1 task moved)"),
     ] {
         let dir = workdir(todo);
         let done = dir.path().join("done.txt");
@@ -110,17 +116,18 @@ fn an_archive_row_can_be_yanked() {
         let board = Board::default();
         let mut model = model_with_archive(dir.path(), &board);
         let copied = press(&mut model, yank);
-        assert_eq!(copied, copy("x 2026-09-01 Old"), "{todo:?} {yank}");
+        let old = vec!["x 2026-09-01 Old"; put.lines().count()].join("\n");
+        assert_eq!(copied, copy(&old), "{todo:?} {yank}");
         board.take(&copied);
         fs::write(dir.path().join("todo.txt"), now)
             .unwrap_or_else(|e| panic!("{e}"));
         reload(&mut model);
         keys(&mut model, "ggp");
-        let pasted = now.replacen('\n', "\n2026-09-29 Old id:t001\n", 1);
+        let pasted = now.replacen('\n', &format!("\n{put}"), 1);
         assert_eq!(todo_of(dir.path()), pasted, "{todo:?} {yank}");
         let archive = fs::read_to_string(&done).unwrap_or_default();
         assert_eq!(archive, "x 2026-09-01 Old\n", "{todo:?} {yank}");
-        assert_eq!(model.message.text(), Some("pasted 1 task"), "{yank}");
+        assert_eq!(model.message.text(), Some(said), "{yank}");
     }
 }
 
@@ -193,14 +200,16 @@ fn an_unreadable_clipboard_pastes_the_last_yank() {
 /// asked for is not.
 #[test]
 fn a_dep_named_twice_among_many_is_lost_once() {
-    let many = "B dep:b dep:c dep:d dep:e dep:f dep:g dep:h dep:i dep:a dep:a";
+    let many = "B dep:b dep:c dep:c dep:d dep:e dep:f dep:g dep:h dep:i dep:a \
+                dep:a";
+    let lost = crate::yank::lost_deps(many.as_bytes(), b"B dep:b", |_| true);
     assert_eq!(
-        crate::yank::lost_deps(many.as_bytes(), b"B dep:b", |_| true),
-        [b"c", b"d", b"e", b"f", b"g", b"h", b"i", b"a"].map(|d| d.to_vec())
+        lost.collect::<Vec<_>>(),
+        [b"c", b"d", b"e", b"f", b"g", b"h", b"i", b"a"]
     );
     let not_c = |dep: &[u8]| dep != b"c";
     let lost = crate::yank::lost_deps(b"B dep:c dep:a", b"B", not_c);
-    assert_eq!(lost, [b"a"]);
+    assert_eq!(lost.collect::<Vec<_>>(), [b"a"]);
 }
 
 /// The writes of another program, each to the todo file and the done
@@ -1576,7 +1585,7 @@ fn a_kept_dependent_through_an_outside_change() {
     let blanked = BLANKED_EDITS.iter().map(|&(b, a, (writes, want, said))| {
         one(b, format!("{a}Gp"), (writes, want, said.to_owned()))
     });
-    let counted = COUNTED_EDITS.iter().chain(REFUSED_EDITS);
+    let counted = COUNTED_EDITS.iter().chain(REFUSED_EDITS).chain(AGAIN_EDITS);
     let counted = counted.flat_map(|&(list, cut, rows)| {
         rows.iter().map(move |&(b, a, (writes, want, said))| {
             let edit = (writes, want, said.to_owned());
@@ -1618,6 +1627,7 @@ fn a_kept_dependent_through_an_outside_change() {
                 reload(&mut model);
             }
         }
+        assert_eq!(before.next().unwrap_or_default(), "", "{name}: not typed");
         type_after(&mut model, &board, &after);
         assert_eq!(todo_of(dir.path()), want, "{name}");
         assert_eq!(model.message.text(), Some(said.as_str()), "{name}");

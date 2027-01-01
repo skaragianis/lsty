@@ -145,9 +145,8 @@ fn to(n: usize) -> C {
 /// back are no step's.
 fn retold_pastes() -> Vec<Retold> {
     let moved = C::Count(Count::Pasted(1, 1, 0));
-    let changed = C::ChangedSince(vec![row(1)]);
-    let unrestored = C::Unrestored("b".into());
-    let key = vec![moved.clone(), relinked(&[2]), changed.clone(), unrestored];
+    let changed = since("b", &[1]);
+    let key = vec![moved.clone(), relinked(&[2]), changed.clone()];
     vec![
         (
             key.clone(),

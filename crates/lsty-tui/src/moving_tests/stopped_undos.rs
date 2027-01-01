@@ -909,6 +909,55 @@ pub(super) const ROWS: &[StoppedCut] = &[
 /// Writes that stopped before the todo file while the last yank holds a cut
 /// with its links.
 pub(super) const LINKED: &[Stops] = &[
+    // What a refused step stood on is followed before an undo given up puts
+    // its own back.
+    (
+        "Old\nA id:a\nZ dep:a\nY dep:a\nE\nD\n",
+        &[
+            Keys("2Gdd", "2 deleted; unblocked 2, 3", (1, 0)),
+            Write("Old\nA id:a\nZ\nY dep:a\nE\nD\n"),
+            Read,
+            Keys(":append 3,4,5 w<CR>", "3 Z w; 4 Y dep:a w; 5 E w", (2, 0)),
+            Keys(
+                ":done 6<CR>",
+                "6 done: D; archived to done.txt; hides at the next key or in \
+                 2 seconds",
+                (3, 0),
+            ),
+            Keys("ggyy", "yanked 1 task", (3, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("u", UNDO_HELD, (2, 1)),
+            Hold(None),
+            Write("Old\n\nZ w\nY dep:a w\nE more\nD\n"),
+            Read,
+            Keys(
+                "u",
+                "can't undo: the list changed — look again; p pastes the lost \
+                 text, if any; did not finish the write that stopped: \
+                 todo.txt changed since",
+                (1, 1),
+            ),
+            Write("Old\n\nZ w\nY dep:a w\nE more\n\n"),
+            Read,
+            Keys("u", "undid: 5 done: D", (1, 1)),
+            Keys(
+                "u",
+                "can't undo: the list changed — look again; p pastes the lost \
+                 text, if any",
+                (0, 1),
+            ),
+            Keys(
+                "Gp",
+                "moved 4 tasks; a dependent of a changed since; 2 changed \
+                 since; dep:a not restored",
+                (1, 0),
+            ),
+        ],
+        [
+            "Old\n\nZ w\nY dep:a w\nE more\nD\nZ\nY dep:a\nE\nA id:a\n",
+            "",
+        ],
+    ),
     // One that passed over a task done already says only why it stopped.
     (
         "A\nB\n",

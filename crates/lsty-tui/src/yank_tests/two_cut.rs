@@ -55,6 +55,13 @@ const TWO_CUT: &[[&str; 4]] = &[
         "\n\nC dep:b dep:a\nD\nA id:a\nB id:b\n",
         "moved 2 tasks; relinked 1",
     ],
+    // two lines of one text, each with both links
+    [
+        "C dep:a dep:b\nC dep:a dep:b\n",
+        "Gp",
+        "\n\nC dep:a dep:b\nC dep:a dep:b\nD\nA id:a\nB id:b\n",
+        "moved 2 tasks; relinked 1, 2",
+    ],
     // both cuts undone, and one of the links taken off
     [
         "C dep:a dep:b\n",

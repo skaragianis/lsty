@@ -2,10 +2,12 @@
 
 use std::collections::HashSet;
 
-use crate::todotxt::Line;
+use crate::todotxt::{FEW, Line};
 
-/// The lines of `a` and `b` a shortest edit script keeps, as
-/// `(index in a, index in b)` in increasing order.
+/// Tells `keep` the lines of `a` and `b` a shortest edit script keeps, as
+/// their indexes in the two, in increasing order. Gives whether it may have
+/// left a task line on each side with one text: it left some on each that
+/// the other list holds too.
 ///
 /// A blank line is no task, so the pairs are made task lines first: the
 /// common start and end are kept at once, and the search runs over the
@@ -13,80 +15,74 @@ use crate::todotxt::Line;
 /// that, only within a gap between two task pairs (or an end), so that a
 /// blank line never costs a task line its partner. Which of several equal
 /// lines pairs can differ from a search over every line.
-pub(super) fn common_pairs<A, B>(a: &[A], b: &[B]) -> Vec<(usize, usize)>
+pub(super) fn common_pairs<A, B>(
+    a: &[A],
+    b: &[B],
+    mut keep: impl FnMut(usize, usize),
+) -> bool
 where
     A: AsRef<[u8]>,
     B: AsRef<[u8]>,
 {
-    let a: Vec<&[u8]> = a.iter().map(AsRef::as_ref).collect();
-    let b: Vec<&[u8]> = b.iter().map(AsRef::as_ref).collect();
-    let (prefix, suffix) = common_affixes(&a, &b);
-    let mut pairs = Vec::with_capacity(a.len().min(b.len()));
-    pairs.extend((0..prefix).map(|i| (i, i)));
+    let (prefix, suffix) = common_affixes(a, b);
+    (0..prefix).for_each(|i| keep(i, i));
 
     let (end_a, end_b) = (a.len() - suffix, b.len() - suffix);
-    let old = shared(&a[prefix..end_a], &b[prefix..end_b], prefix);
-    let new = shared(&b[prefix..end_b], &a[prefix..end_a], prefix);
-    let mut differ = Differ::new(old.lines.len(), new.lines.len());
-    differ.solve(&old.lines, &new.lines, (0, 0));
+    let (old, new) = shared(&a[prefix..end_a], &b[prefix..end_b], prefix);
+    let pairs = Differ::pairs(&old.lines, &new.lines);
 
     let mut at = (prefix, prefix);
-    for &(i, j) in &differ.pairs {
+    for &(i, j) in &pairs {
         let (i, j) = (old.index[i], new.index[j]);
-        pair_blanks(&a[at.0..i], &b[at.1..j], at, &mut pairs);
-        pairs.push((i, j));
+        pair_blanks(&a[at.0..i], &b[at.1..j], at, &mut keep);
+        keep(i, j);
         at = (i + 1, j + 1);
     }
-    pair_blanks(&a[at.0..end_a], &b[at.1..end_b], at, &mut pairs);
+    pair_blanks(&a[at.0..end_a], &b[at.1..end_b], at, &mut keep);
 
-    pairs.extend((0..suffix).map(|i| (end_a + i, end_b + i)));
-    pairs
+    (0..suffix).for_each(|i| keep(end_a + i, end_b + i));
+    old.lines.len() > pairs.len() && new.lines.len() > pairs.len()
 }
 
 /// Pairs the blank lines of one gap, which starts at `at` in the two
 /// lists, as a longest common subsequence of them.
-fn pair_blanks(
-    gap_a: Lines<'_>,
-    gap_b: Lines<'_>,
+fn pair_blanks<A: AsRef<[u8]>, B: AsRef<[u8]>>(
+    gap_a: &[A],
+    gap_b: &[B],
     at: (usize, usize),
-    pairs: &mut Vec<(usize, usize)>,
+    keep: &mut impl FnMut(usize, usize),
 ) {
     if gap_a.is_empty() || gap_b.is_empty() {
         return;
     }
     // Blank lines of one text pair in order, which needs no search.
     let first = blank_lines(gap_a, at.0).next().map(|(_, l)| l);
-    let same =
-        |gap, from| blank_lines(gap, from).all(|(_, l)| Some(l) == first);
-    if same(gap_a, at.0) && same(gap_b, at.1) {
+    let one = blank_lines(gap_a, at.0).all(|(_, l)| Some(l) == first)
+        && blank_lines(gap_b, at.1).all(|(_, l)| Some(l) == first);
+    if one {
         let pair = blank_lines(gap_a, at.0).zip(blank_lines(gap_b, at.1));
-        pairs.extend(pair.map(|((i, _), (j, _))| (i, j)));
+        pair.for_each(|((i, _), (j, _))| keep(i, j));
         return;
     }
     let (old, new) = (blanks(gap_a, at.0), blanks(gap_b, at.1));
-    let mut differ = Differ::new(old.lines.len(), new.lines.len());
-    differ.solve(&old.lines, &new.lines, (0, 0));
-    pairs.extend(
-        differ
-            .pairs
-            .iter()
-            .map(|&(i, j)| (old.index[i], new.index[j])),
-    );
+    for (i, j) in Differ::pairs(&old.lines, &new.lines) {
+        keep(old.index[i], new.index[j]);
+    }
 }
 
 /// The blank lines of `gap` with their indexes shifted by `from`.
-fn blank_lines(
-    gap: Lines<'_>,
+fn blank_lines<L: AsRef<[u8]>>(
+    gap: &[L],
     from: usize,
 ) -> impl Iterator<Item = (usize, &[u8])> {
-    let blank = |(_, line): &(usize, &&[u8])| Line::is_blank_text(line);
-    (gap.iter().enumerate())
-        .filter(blank)
-        .map(move |(i, line)| (from + i, *line))
+    let lines = gap.iter().map(AsRef::as_ref).enumerate();
+    lines
+        .filter(|(_, line)| Line::is_blank_text(line))
+        .map(move |(i, line)| (from + i, line))
 }
 
 /// The blank lines of `gap` as lines kept for the search.
-fn blanks(gap: Lines<'_>, from: usize) -> Kept<'_> {
+fn blanks<L: AsRef<[u8]>>(gap: &[L], from: usize) -> Kept<'_> {
     let (index, lines) = blank_lines(gap, from).unzip();
     Kept { index, lines }
 }
@@ -97,15 +93,46 @@ struct Kept<'a> {
     lines: Vec<&'a [u8]>,
 }
 
-/// The task lines of `lines` that `other` also holds, with their indexes
-/// shifted by `from`.
-fn shared<'a>(lines: Lines<'a>, other: Lines<'_>, from: usize) -> Kept<'a> {
-    let held: HashSet<&[u8]> = other.iter().copied().collect();
+/// The task lines of `a` and those of `b` whose text both hold, with their
+/// indexes shifted by `from`.
+fn shared<'a, A: AsRef<[u8]>, B: AsRef<[u8]>>(
+    a: &'a [A],
+    b: &'a [B],
+    from: usize,
+) -> (Kept<'a>, Kept<'a>) {
+    let tasks = a.iter().map(AsRef::as_ref);
+    let tasks = tasks.filter(|l| !Line::is_blank_text(l));
+    let new = held_in(b, (a.len(), tasks), from);
+    let kept = new.lines.iter().copied();
+    let old = held_in(a, (kept.len(), kept), from);
+    (old, new)
+}
+
+/// The lines of `lines` that are among `texts`, of which there are at most
+/// `room`, with their indexes shifted by `from`.
+fn held_in<'a, L: AsRef<[u8]>>(
+    lines: &'a [L],
+    (room, texts): (usize, impl Iterator<Item = &'a [u8]> + Clone),
+    from: usize,
+) -> Kept<'a> {
+    // Most edits change a few lines: a hash costs more than to compare each.
+    let few = room <= FEW;
+    let mut held = HashSet::new();
+    if !few {
+        held.reserve(room);
+        held.extend(texts.clone());
+    }
+    let is_held = |line: &[u8]| {
+        if few {
+            texts.clone().any(|text| text == line)
+        } else {
+            held.contains(line)
+        }
+    };
+    let lines = lines.iter().map(AsRef::as_ref).enumerate();
     let (index, lines) = lines
-        .iter()
-        .enumerate()
-        .filter(|(_, line)| held.contains(*line) && !Line::is_blank_text(line))
-        .map(|(i, line)| (from + i, *line))
+        .filter(|(_, l)| !l.is_empty() && is_held(l))
+        .map(|(i, line)| (from + i, line))
         .unzip();
     Kept { index, lines }
 }
@@ -129,16 +156,15 @@ struct Differ {
 }
 
 /// The lengths of the common start and end of two line lists.
-fn common_affixes(old: Lines<'_>, new: Lines<'_>) -> (usize, usize) {
-    let prefix = old.iter().zip(new).take_while(|(p, q)| p == q).count();
-    let (rest_old, rest_new) = (&old[prefix..], &new[prefix..]);
-    let suffix = rest_old
-        .iter()
-        .rev()
-        .zip(rest_new.iter().rev())
-        .take_while(|(p, q)| p == q)
-        .count();
-    (prefix, suffix)
+fn common_affixes<A: AsRef<[u8]>, B: AsRef<[u8]>>(
+    old: &[A],
+    new: &[B],
+) -> (usize, usize) {
+    let same = |(p, q): &(&A, &B)| p.as_ref() == q.as_ref();
+    let prefix = old.iter().zip(new).take_while(same).count();
+    let (old, new) = (&old[prefix..], &new[prefix..]);
+    let ends = old.iter().rev().zip(new.iter().rev());
+    (prefix, ends.take_while(same).count())
 }
 
 fn len(lines: Lines<'_>) -> isize {
@@ -159,6 +185,17 @@ fn index(value: isize) -> usize {
 }
 
 impl Differ {
+    /// The lines of `old` and `new` a shortest edit script keeps. Most edits
+    /// leave the two sides no text in common, and that takes no search.
+    fn pairs(old: Lines<'_>, new: Lines<'_>) -> Vec<(usize, usize)> {
+        if old.is_empty() || new.is_empty() {
+            return Vec::new();
+        }
+        let mut differ = Self::new(old.len(), new.len());
+        differ.solve(old, new, (0, 0));
+        differ.pairs
+    }
+
     /// A differ for lists of `old` and `new` lines.
     fn new(old: usize, new: usize) -> Self {
         let total = old + new;

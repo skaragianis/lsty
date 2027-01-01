@@ -26,8 +26,9 @@ use crate::{
         said::{
             Blocked, Count as Counted, Cycle, Then, tag,
             typed::{
-                archived_to, claim, done, file, first, fixed, id, line, of,
-                pri, read, row, task_words, tasks, token,
+                self as says, archived_to, claim, done, file, first, fixed,
+                id, line, lost, of, pri, read, row, since, task_words, tasks,
+                token,
             },
         },
         same::all_hold,
@@ -652,7 +653,7 @@ fn places_hold_of_their_rows() {
     let by_line =
         || vec![C::Of(line(1, false), O::Pass(Pass::AlreadyDone, None))];
     let deleted = || vec![fixed(1, Fixed::Deleted)];
-    let since = C::ChangedSince(vec![row(1)]);
+    let since = since("b", &[1]);
     let rows: [Seen; 15] = [
         (already(), second, &[(0, 1)], false),
         (already(), second, &[(0, 0)], true),
@@ -660,12 +661,7 @@ fn places_hold_of_their_rows() {
         (edit(), first, &[], true),
         (deleted(), same, &[], false),
         (vec![since.clone()], same, &[(0, 1)], false),
-        (
-            vec![since, C::Unrestored("b".into())],
-            second,
-            &[(0, 1)],
-            true,
-        ),
+        (vec![since], second, &[(0, 1)], true),
         (deleted(), gone, &[(0, 1)], false),
         (deleted(), gone, &[(0, 0)], true),
         (deleted(), first, &[(0, 0)], false),
@@ -1042,13 +1038,10 @@ fn a_clipboard_line_keeps_what_its_unlink_left() {
             .collect();
         assert_eq!(said, want);
     };
-    let since = |n| C::ChangedSince(vec![row(n)]);
     let both = vec![
         C::Count(Count::Pasted(2, 2, 0)),
-        since(1),
-        C::Unrestored("b".into()),
-        since(2),
-        C::Unrestored("p".into()),
+        since("b", &[1]),
+        since("p", &[2]),
     ];
     let (changed, left) = ((Said::Changed, None), Said::Left);
     let (b, p) = ((left, Some("b")), (left, Some("p")));
@@ -1193,17 +1186,17 @@ fn pastes_say_unrestored(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
         let said = [&[moved], said].concat();
         unrestored(cut, &read(said), &files(before)).len()
     };
-    let told = [C::ChangedSince(vec![row(1)]), C::Unrestored("b".into())];
+    let told = [since("b", &[1])];
     assert_eq!(missing(&[], b"H"), 0);
     assert_eq!(missing(&[], b"H +r"), 1);
     // an id the clipboard holds no dependent of is a lie
-    let p = [C::Unrestored("p".into())];
+    let p = [lost("p", 1)];
     assert!(catch_unwind(AssertUnwindSafe(|| missing(&p, b"H +r"))).is_err());
     assert_eq!(missing(&told, b"H +r"), 0);
-    assert_eq!(missing(&[C::DependentGone("b".into(), 1)], b"A"), 0);
+    assert_eq!(missing(&[says::gone("b", 1)], b"A"), 0);
     // gone, it is said; waiting for the id again, it is not
     assert_eq!(missing(&[], b" "), 1);
-    assert_eq!(missing(&[C::DependentGone("b".into(), 1)], b" "), 0);
+    assert_eq!(missing(&[says::gone("b", 1)], b" "), 0);
     assert_eq!(missing(&[], b"H +r dep:b"), 0);
     gone::pastes_say_gone(cut, files);
     gone::pastes_count(files);
@@ -1227,7 +1220,7 @@ fn pastes_relink(cut: &Clip, files: &impl Fn(&[u8]) -> Files) {
         short.collect::<Vec<_>>().join(" ")
     };
     let copied: &[u8] = b"H\nB id:b";
-    let told = [C::Unrestored("b".into())];
+    let told = [lost("b", 1)];
     // a write behind the list twinned the dependent, then took the twin
     let mut twinned = cut.clone();
     for write in [&b"H\nH"[..], b"H"] {

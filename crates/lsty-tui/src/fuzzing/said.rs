@@ -13,6 +13,7 @@ use lsty_core::{
 
 use crate::press::Command::{Due, Start, Stop};
 
+mod losses;
 #[cfg(test)]
 pub(super) mod typed;
 mod words;
@@ -1278,8 +1279,7 @@ fn read((c, role): (&C, Role), selected: bool, out: &mut Vec<Clause>) {
         ),
         C::IdInBoth(i, todo, done) => (id(i), in_both(todo, done)),
         C::IdTaken(i, by) => taken(i, by),
-        C::Unrestored(i) => (None, unrestored(i, out)),
-        C::DependentGone(i, n) => (None, Kind::Gone(i.clone(), *n)),
+        C::Unrestored(all) => return losses::unrestored(all, role, out),
         C::Count(count) => (None, Count::of(count)),
         C::TakesNoTasks(cmd) => (None, Kind::Unselectable(cmd.clone())),
         C::Screen(screen) => match on_screen(screen, out) {
@@ -1289,8 +1289,6 @@ fn read((c, role): (&C, Role), selected: bool, out: &mut Vec<Clause>) {
         C::Tail(_, hint) => return tail((hint, role), out, selected),
         C::Hint(_, hint) => return hinted(hint, out, selected),
         C::Way(_, true) => return,
-        C::DependentChanged(i, n) => (None, Kind::ChangedSince(i.clone(), *n)),
-        C::ChangedSince(names) => return left(names, role, out),
         C::IdLeftIn(..) | C::NothingReady(_) => (None, Kind::Unmade),
         C::Said(fixed) => (None, fixed_kind(*fixed)),
         C::Way(_, false) | C::Fail(_) | C::Logged(_) | C::Command(_) => {
@@ -1305,20 +1303,6 @@ fn read((c, role): (&C, Role), selected: bool, out: &mut Vec<Clause>) {
         }
     };
     out.push(Clause::new(name, kind, role));
-}
-
-/// The tasks `names` changed since, each a clause of its own.
-fn left(names: &[errs::Name], role: Role, out: &mut Vec<Clause>) {
-    let left = Name::list(names).into_iter();
-    out.extend(left.map(|n| Clause::new(Some(n), Kind::Left, role)));
-}
-
-/// A dependent `i` not restored, said of each `changed since` before it.
-fn unrestored(i: &str, out: &mut [Clause]) -> Kind {
-    for left in out.iter_mut().rev().take_while(|c| c.kind == Kind::Left) {
-        left.of = Some(i.to_owned());
-    }
-    Kind::Unrestored(i.to_owned())
 }
 
 /// The file `f` names, which is the file `at` of the list, by the name it

@@ -13,8 +13,8 @@ use jiff::civil::Date;
 use lsty_core::{
     errs::{
         self, Added, After, Back, Before, Clause as C, Count, Did, Fixed,
-        Lsty, Notice, Of as O, Pass, Phrase, Reach, Screen, Show, Shown,
-        Source, TaskWords, Tasks, Verb, Waits, Way, Words, render_all,
+        Losses, Lsty, Notice, Of as O, Pass, Phrase, Reach, Screen, Show,
+        Shown, Source, TaskWords, Tasks, Verb, Waits, Way, Words, render_all,
     },
     priority::Priority,
     todotxt::{Holder, Line, Nr, Tags, TokenView},
@@ -155,10 +155,8 @@ pub(crate) enum Lie {
     IdTakenId,
     UnrestoredId,
     UnrestoredAsDependentGone,
-    DependentChangedId,
     DependentChangedAsGone,
     DependentGoneAsChanged,
-    DependentGoneId,
     DependentChangedCount,
     DependentGoneCount,
     TasksCount,
@@ -929,6 +927,23 @@ fn some(notice: Notice, press: &Press<'_>) -> Option<(Lie, Notice)> {
     })
 }
 
+/// The dependents of the first id said gone for changed, or the other way.
+fn unrestored_sibling(all: &[Losses]) -> Option<(Lie, Vec<Losses>)> {
+    let (first, rest) = all.split_first()?;
+    let (lie, [gone, lost]) = match (first.gone, first.lost) {
+        (0, 0) => (Lie::UnrestoredAsDependentGone, [1, 0]),
+        (0, lost) => (Lie::DependentChangedAsGone, [lost, 0]),
+        (gone, lost) => (Lie::DependentGoneAsChanged, [0, gone + lost]),
+    };
+    let first = Losses {
+        id: first.id.clone(),
+        gone,
+        lost,
+        changed: Vec::new(),
+    };
+    Some((lie, [&[first], rest].concat()))
+}
+
 /// The lie of the clause `c` said at `press` as another form, with its
 /// fields, that the product's own branch for it excludes.
 fn siblings(c: &C, press: &Press<'_>) -> Option<(Lie, C)> {
@@ -946,18 +961,10 @@ fn siblings(c: &C, press: &Press<'_>) -> Option<(Lie, C)> {
             Some((Lie::UnblockedAsRelinked, C::Relinked(n.clone())))
         }
         C::Cycle(p, there) => Some((Lie::CycleCut, C::Cycle(cut(p), *there))),
-        C::Unrestored(id) => Some((
-            Lie::UnrestoredAsDependentGone,
-            C::DependentGone(id.clone(), 1),
-        )),
-        C::DependentGone(id, n) => Some((
-            Lie::DependentGoneAsChanged,
-            C::DependentChanged(id.clone(), *n),
-        )),
-        C::DependentChanged(id, n) => Some((
-            Lie::DependentChangedAsGone,
-            C::DependentGone(id.clone(), *n),
-        )),
+        C::Unrestored(all) => {
+            let (lie, all) = unrestored_sibling(all)?;
+            Some((lie, C::Unrestored(all)))
+        }
         // changed when a line is not as read, else moved (`prompt.rs`
         // `counted`)
         C::Count(Count::Tasks(n, Tasks::Moved)) => Some((
@@ -972,7 +979,6 @@ fn siblings(c: &C, press: &Press<'_>) -> Option<(Lie, C)> {
         | C::Archived(..)
         | C::FinishedMove(..)
         | C::Followed(..)
-        | C::ChangedSince(_)
         | C::Blocked(..)
         | C::Mismatch(..)
         | C::Twins(..)

@@ -54,7 +54,6 @@ impl Holders {
 
 /// The edited rows that have an id: what one walk of both files finds,
 /// for a batch of questions with nothing staged between them.
-#[derive(Default)]
 pub(super) struct Carried<'a> {
     /// How many of each file have each id, the todo file's first.
     counts: HashMap<&'a [u8], [usize; 2]>,
@@ -110,14 +109,16 @@ fn uncounted<R>(f: impl FnOnce() -> R) -> R {
 impl Tx {
     /// The edited rows that have an id: a walk of both files.
     pub(super) fn carried(&self) -> Carried<'_> {
-        let mut carried = Carried::default();
-        for (at, row) in self.edited_rows() {
-            if let Some(id) = raw_id(&row.raw) {
-                carried.counts.entry(id).or_default()[slot(at.source)] += 1;
-                carried.rows.push((id, at));
-            }
+        let rows: Vec<_> = (self.edited_rows())
+            .filter_map(|(at, row)| Some((raw_id(&row.raw)?, at)))
+            .collect();
+        // sized at once: a map that grows hashes them all again
+        let mut counts = HashMap::with_capacity(rows.len());
+        for (id, at) in &rows {
+            let n: &mut [usize; 2] = counts.entry(*id).or_default();
+            n[slot(at.source)] += 1;
         }
-        carried
+        Carried { counts, rows }
     }
 
     /// How many lines of each file will be written with `id`, the edited

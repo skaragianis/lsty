@@ -127,8 +127,7 @@ impl Tx {
         let human = env.actor.is_human();
         let task = self.task_after(&after);
         let name = |at: &LineRef| {
-            let nr = self.row_nr(*at).map(|nr| at.source.numbered(nr));
-            let name = self.row_name(*at).typed(nr.unwrap_or_default());
+            let name = self.row_name(*at).typed("");
             match task(*at) {
                 Some(task) => for_actor(&after, task, name, human),
                 None => name,

@@ -11,8 +11,9 @@ fn own(raw: &str) -> PasteLine {
 
 fn own_with(raw: &str, relink: Vec<Relink>) -> PasteLine {
     PasteLine::Own {
-        raw: raw.as_bytes().to_vec(),
+        raw: raw.as_bytes().into(),
         relink,
+        older: Vec::new(),
         had: 1,
     }
 }
@@ -279,8 +280,9 @@ fn lines_are_pasted_as_moves_or_copies() {
             .iter()
             .map(|&(raw, had)| match had {
                 Some(had) => PasteLine::Own {
-                    raw: raw.as_bytes().to_vec(),
+                    raw: raw.as_bytes().into(),
                     relink: Vec::new(),
+                    older: Vec::new(),
                     had,
                 },
                 None => foreign(raw),
@@ -505,10 +507,9 @@ fn dependents_not_given_back_are_counted_by_id() {
         messages(&out),
         [
             "pasted 3 tasks (2 tasks moved)",
-            "2 dependents of a are gone",
-            "2 dependents of a changed since; 2, 3 changed since; dep:a not restored",
-            "a dependent of p is gone",
-            "3 changed since; dep:p not restored",
+            "2 dependents of a are gone; 2 dependents of a changed since; \
+             2, 3 changed since; dep:a not restored; a dependent of p is \
+             gone; 3 changed since; dep:p not restored",
         ]
     );
 }

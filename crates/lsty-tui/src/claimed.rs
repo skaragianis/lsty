@@ -29,7 +29,7 @@ pub(crate) struct Note {
 impl Note {
     /// Where it stands among the notes: in file order.
     const fn key(&self) -> Spot {
-        let (errs::Place::Written(nr) | errs::Place::Read(nr)) = self.place;
+        let nr = self.place.nr();
         (self.source, nr)
     }
 
@@ -500,6 +500,6 @@ fn anchor(told: &[Msg], notes: &mut [Note]) {
 
 /// The line `name` is on.
 fn spot(name: &errs::Name) -> Option<Spot> {
-    let (errs::Place::Written(nr) | errs::Place::Read(nr)) = name.place?;
+    let nr = name.place?.nr();
     Some((name.source, nr))
 }

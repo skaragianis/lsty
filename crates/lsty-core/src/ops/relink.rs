@@ -4,13 +4,13 @@ use std::{
     cell::OnceCell,
     cmp::Reverse,
     collections::{HashMap, HashSet},
-    iter,
+    iter, mem,
     sync::Arc,
 };
 
 use super::{cascade::follow, landing::Stand, staged::Row, tx::Tx};
 use crate::{
-    errs::{Clause, FoundId, Msg, Name, Nr, lossy},
+    errs::{Clause, FoundId, Losses, Name, Nr, text_of},
     todotxt::{Line, Stamp, TokenView, anchored_cut, head_len, raw_deps},
 };
 
@@ -28,9 +28,20 @@ pub struct Relink {
     pub before: Arc<[u8]>,
     /// The line as the delete left it.
     pub after: Arc<[u8]>,
-    /// The same, of the delete before it that unlinked the dependent from
-    /// the id, when no paste took that.
-    pub older: Option<Box<Self>>,
+    /// The delete before it that unlinked the dependent from the id, when no
+    /// paste took that: its place in the list of [`OldCut`]s that comes along.
+    pub older: Option<u32>,
+}
+
+/// An older delete that unlinked a dependent, as [`Relink`] tells the last.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OldCut {
+    /// As [`Relink::before`].
+    pub before: Arc<[u8]>,
+    /// As [`Relink::after`].
+    pub after: Arc<[u8]>,
+    /// As [`Relink::older`].
+    pub older: Option<u32>,
 }
 
 /// An own line that went in as a move, or as a copy.
@@ -41,6 +52,8 @@ pub(super) struct Moved<'a> {
     pub(super) copy: Option<FoundId>,
     /// The dependents of the id, each once, on one line of the id alone.
     pub(super) relink: &'a [Relink],
+    /// Their older cuts.
+    pub(super) older: &'a [OldCut],
 }
 
 /// Why a dependent was not given its `dep:` back.
@@ -53,78 +66,61 @@ enum Loss {
     Changed(Box<Name>),
 }
 
-/// The dependents of one pasted line not given back.
-#[derive(Default)]
-struct Losses {
-    gone: usize,
-    lost: usize,
-    changed: Vec<Name>,
-}
-
 impl Losses {
-    fn add(&mut self, loss: Loss) {
+    /// Adds the `loss` of one of the `all` dependents of the line.
+    fn add(&mut self, loss: Loss, all: usize) {
         match loss {
             Loss::Gone => self.gone += 1,
             Loss::Lost => self.lost += 1,
-            Loss::Changed(name) => self.changed.push(*name),
-        }
-    }
-
-    /// Adds to `said` how many dependents of `id` are gone, then which
-    /// changed since, and that its `dep:` is not restored.
-    fn say(mut self, id: &[u8], said: &mut Vec<Msg>) {
-        if self.gone > 0 {
-            said.push(Clause::DependentGone(lossy(id), self.gone).into());
-        }
-        let mut since = Msg::default();
-        if self.lost > 0 {
-            since = since.with(Clause::DependentChanged(lossy(id), self.lost));
-        }
-        if !self.changed.is_empty() {
-            self.changed.sort_by_key(|n| n.place);
-            since = since.with(Clause::ChangedSince(self.changed));
-        }
-        if !since.clauses().is_empty() {
-            said.push(since.with(Clause::Unrestored(lossy(id))));
+            Loss::Changed(name) => {
+                if self.changed.is_empty() {
+                    // room for no more than it needs: a name is long
+                    self.changed.reserve_exact(all.min(4));
+                }
+                self.changed.push(*name);
+            }
         }
     }
 }
 
 /// Restores the dependents of the pasted lines, on the day `today`, and
 /// says so.
-pub(super) fn relink(tx: &mut Tx, moved: &[Moved<'_>], today: Stamp) {
-    let copies = copies_of(moved);
+pub(super) fn relink(tx: &mut Tx, mut moved: Vec<Moved<'_>>, today: Stamp) {
+    let copies = copies_of(&moved);
     let paste = Pasted {
         copies: &copies,
-        moved,
+        moved: &moved,
         today,
         by_id: OnceCell::new(),
     };
     let mut nrs = Vec::new();
     let mut back = HashSet::new();
     let mut unrestored = Vec::new();
-    let mut said = Vec::new();
-    for (at, line) in oldest_first(moved) {
+    for (at, line) in oldest_first(&moved) {
         let mut losses = Losses::default();
         for dependent in line.relink {
             match tx.restore(&paste, line, dependent) {
                 Ok(Some(nr)) if back.insert(nr.row()) => nrs.push(nr),
                 Ok(_) => {}
-                Err(loss) => losses.add(loss),
+                Err(loss) => losses.add(loss, line.relink.len()),
             }
         }
-        said.push((at, line, losses));
+        if losses != Losses::default() {
+            losses.changed.sort_by_key(|n| n.place);
+            unrestored.push((at, losses));
+        }
     }
-    said.sort_by_key(|(at, ..)| *at);
-    for (_, line, losses) in said {
-        losses.say(&line.id, &mut unrestored);
-    }
+    unrestored.sort_by_key(|(at, _)| *at);
     if !nrs.is_empty() {
         nrs.sort_by_key(|n| n.place);
         tx.say(Clause::Relinked(nrs));
     }
-    for said in unrestored {
-        tx.say(said);
+    if !unrestored.is_empty() {
+        let named = unrestored.into_iter().map(|(at, losses)| Losses {
+            id: text_of(mem::take(&mut moved[at].id)),
+            ..losses
+        });
+        tx.say(Clause::Unrestored(named.collect()));
     }
 }
 
@@ -144,10 +140,13 @@ fn oldest_first<'a>(moved: &'a [Moved<'a>]) -> Vec<(usize, &'a Moved<'a>)> {
 /// For each id of `moved` that went in only as a copy, the copy's id.
 fn copies_of(moved: &[Moved<'_>]) -> HashMap<Vec<u8>, FoundId> {
     let mut copies: HashMap<_, _> = (moved.iter())
-        .filter_map(|m| Some((m.id.clone(), m.copy.clone()?)))
+        .filter_map(|m| m.copy.clone().map(|copy| (m.id.clone(), copy)))
         .collect();
-    for line in moved.iter().filter(|m| m.copy.is_none()) {
-        copies.remove(&line.id);
+    // most pastes make none
+    if !copies.is_empty() {
+        for line in moved.iter().filter(|m| m.copy.is_none()) {
+            copies.remove(&line.id);
+        }
     }
     copies
 }
@@ -166,25 +165,34 @@ struct Pasted<'a> {
 /// The dependents of one pasted line, to find one by its line number.
 struct Giver<'a> {
     relink: &'a [Relink],
+    older: &'a [OldCut],
     /// They in the order of their line numbers, once one is asked for.
     sorted: OnceCell<Vec<&'a Relink>>,
 }
 
-/// The cut of `relink` whose links a paste gives back: the one that left
-/// the dependent as `orig`, the line as read, or else as `orig` but for
-/// links other writes took or gave since, the last of them `today`.
+/// The line before the cut of `relink`, or one of its `older` ones, whose
+/// links a paste gives back: the one that left the dependent as `orig`, the
+/// line as read, or else as `orig` but for links other writes took or gave
+/// since, the last of them `today`.
 fn cut_of<'r>(
     relink: &'r Relink,
+    older: &'r [OldCut],
     orig: &[u8],
     today: Stamp,
-) -> Option<&'r Relink> {
+) -> Option<&'r Arc<[u8]>> {
     if relink.lost {
         return None;
     }
-    let cuts = || iter::successors(Some(relink), |r| r.older.as_deref());
+    let at = |at: Option<u32>| older.get(at? as usize);
+    let cuts = || {
+        let olds = iter::successors(at(relink.older), move |c| at(c.older));
+        let olds = olds.map(|c| (&c.before, &c.after));
+        iter::once((&relink.before, &relink.after)).chain(olds)
+    };
     cuts()
-        .find(|r| *orig == *r.after)
-        .or_else(|| cuts().find(|r| same_but_links(&r.after, orig, today)))
+        .find(|(_, after)| *orig == ***after)
+        .or_else(|| cuts().find(|(_, a)| same_but_links(a, orig, today)))
+        .map(|(before, _)| before)
 }
 
 /// Whether the line `left`, as a cut left it, and `orig` are one but for
@@ -233,11 +241,15 @@ impl Pasted<'_> {
     fn gives(&self, id: &[u8], nr: Option<Nr>, orig: &[u8]) -> bool {
         let by_id = self.by_id.get_or_init(|| {
             let carry = self.moved.iter().filter(|m| !m.relink.is_empty());
-            let giver = |relink| Giver {
-                relink,
-                sorted: OnceCell::new(),
-            };
-            carry.map(|m| (&m.id[..], giver(m.relink))).collect()
+            let givers = carry.map(|m| {
+                let giver = Giver {
+                    relink: m.relink,
+                    older: m.older,
+                    sorted: OnceCell::new(),
+                };
+                (&m.id[..], giver)
+            });
+            givers.collect()
         });
         let Some(giver) = by_id.get(id) else {
             return false;
@@ -248,16 +260,18 @@ impl Pasted<'_> {
             all
         });
         let at = sorted.binary_search_by_key(&nr, |r| r.nr);
-        at.is_ok_and(|at| cut_of(sorted[at], orig, self.today).is_some())
+        at.is_ok_and(|at| {
+            cut_of(sorted[at], giver.older, orig, self.today).is_some()
+        })
     }
 
-    /// The line that `cut` left as `row` was read, as it found it: less each
+    /// The line that a cut left as `row` was read, as it found it: less each
     /// `dep:` it took and the paste does not give back, and with each on an id
     /// copied made one on the copy. `None` when its text would then read as
     /// a stamp.
     fn before_cut(
         &self,
-        cut: &Relink,
+        cut: &Arc<[u8]>,
         nr: Option<Nr>,
         row: &Row,
     ) -> Option<Line> {
@@ -270,7 +284,7 @@ impl Pasted<'_> {
                 && !still.contains(t.value)
                 && !self.gives(t.value, nr, had)
         };
-        let line = Line::parse_shared(&cut.before).cut_checked(lost).ok()?;
+        let line = Line::parse_shared(cut).cut_checked(lost).ok()?;
         if self.copies.is_empty() {
             return Some(line);
         }
@@ -308,7 +322,8 @@ impl Tx {
         if waits(&row.raw, id) {
             return Ok(Some(name));
         }
-        let back = cut_of(relink, &row.orig, paste.today).and_then(|cut| {
+        let cut = cut_of(relink, line.older, &row.orig, paste.today);
+        let back = cut.and_then(|cut| {
             let whole = paste
                 .before_cut(cut, relink.nr, row)
                 // with every link the line has now, in its order

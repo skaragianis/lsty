@@ -310,7 +310,7 @@ impl Line {
 
     /// The line without its line ending, as a handle that shares the
     /// stored bytes instead of copying them.
-    pub(crate) fn shared(&self) -> Arc<[u8]> {
+    pub fn shared(&self) -> Arc<[u8]> {
         Arc::clone(&self.raw)
     }
 

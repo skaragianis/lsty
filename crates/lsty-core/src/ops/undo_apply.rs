@@ -71,13 +71,19 @@ impl FileRecord {
     /// operation staged are followed by number; the others by a diff.
     #[must_use]
     pub fn pre_to_post(&self) -> Vec<Option<Nr>> {
-        let mut map = self.diff_pre_to_post().to_vec();
+        self.pre_to(|to| to)
+    }
+
+    /// What `of` makes of each number that [`Self::pre_to_post`] gives.
+    pub fn pre_to<T>(&self, of: impl Fn(Option<Nr>) -> T) -> Vec<T> {
+        let diff = self.diff_pre_to_post().iter();
+        let mut map: Vec<_> = diff.map(|to| of(*to)).collect();
         for change in &self.changes {
             let Some(before) = change.nr_before else {
                 continue;
             };
             if let Some(slot) = map.get_mut(before.index()) {
-                *slot = change.nr_after;
+                *slot = of(change.nr_after);
             }
         }
         map

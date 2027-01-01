@@ -555,8 +555,8 @@ struct FileMap {
     gone: Vec<bool>,
     /// Which new lines an old line went to.
     taken: Vec<bool>,
-    /// For each count of old lines, the new line that the nearest
-    /// followed one among them went to.
+    /// For each old line, the new line that the nearest followed one up to
+    /// it went to.
     nearest: Vec<Option<usize>>,
 }
 
@@ -565,16 +565,15 @@ impl FileMap {
     /// `track` and `place` use.
     fn plain(plain: Vec<Option<usize>>, after: usize) -> Self {
         let mut taken = vec![false; after];
-        let mut nearest = Vec::with_capacity(plain.len() + 1);
         let mut last = None;
-        for to in &plain {
-            nearest.push(last);
+        let nearest = plain.iter().map(|to| {
             if let Some(j) = *to {
                 taken[j] = true;
                 last = Some(j);
             }
-        }
-        nearest.push(last);
+            last
+        });
+        let nearest = nearest.collect();
         Self {
             plain,
             gone: Vec::new(),
@@ -588,10 +587,8 @@ impl FileMap {
     /// record where the write moved or changed it, else as a diff pairs the
     /// lines it did not stage.
     fn written(file: &FileRecord) -> Self {
-        let lines = file.pre_to_post();
-        let gone = lines.iter().map(|&to| vanished(file, to)).collect();
-        let to = lines.into_iter().map(|to| to.map(Nr::index));
-        let mut plain: Vec<_> = to.collect();
+        let gone = file.pre_to(|to| vanished(file, to));
+        let mut plain = file.pre_to(|to| to.map(Nr::index));
         let kept = [ChangeKind::Moved, ChangeKind::Changed];
         let out = file.changes.iter().filter(|c| !kept.contains(&c.kind));
         for nr in out.filter_map(|c| c.nr_before) {
@@ -608,8 +605,7 @@ impl FileMap {
     /// The map of a file that `file` was to be written as, and that stands
     /// as it was: a line the write was to take out is not followed.
     fn kept(file: &FileRecord) -> Self {
-        let lines = file.pre_to_post().into_iter();
-        let gone: Vec<_> = lines.map(|to| vanished(file, to)).collect();
+        let gone = file.pre_to(|to| vanished(file, to));
         let kept = (0..).zip(&gone).map(|(i, &out)| (!out).then_some(i));
         let plain = Self::plain(kept.collect(), gone.len());
         Self { gone, ..plain }
@@ -623,12 +619,9 @@ impl FileMap {
         if let Some(&Some(j)) = self.plain.get(index) {
             return j;
         }
-        let before = index.min(self.plain.len());
-        self.nearest
-            .get(before)
-            .copied()
-            .flatten()
-            .map_or(0, |j| j + 1)
+        let last = self.nearest.len().saturating_sub(1);
+        let nearest = self.nearest.get(index.min(last));
+        nearest.copied().flatten().map_or(0, |j| j + 1)
     }
 }
 

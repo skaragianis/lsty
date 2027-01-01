@@ -31,6 +31,30 @@ pub(in crate::fuzzing) fn line(n: u32, done: bool) -> errs::Name {
     })
 }
 
+/// `n dependents of ID are gone`.
+pub(in crate::fuzzing) fn gone(id: &str, gone: usize) -> C {
+    losses(id, [gone, 0], &[])
+}
+
+/// `n dependents of ID changed since; dep:ID not restored`.
+pub(in crate::fuzzing) fn lost(id: &str, lost: usize) -> C {
+    losses(id, [0, lost], &[])
+}
+
+/// The rows `rows` `changed since; dep:ID not restored`.
+pub(in crate::fuzzing) fn since(id: &str, rows: &[usize]) -> C {
+    losses(id, [0, 0], rows)
+}
+
+fn losses(id: &str, [gone, lost]: [usize; 2], rows: &[usize]) -> C {
+    C::Unrestored(vec![errs::Losses {
+        id: id.to_owned(),
+        gone,
+        lost,
+        changed: rows.iter().map(|n| row(*n)).collect(),
+    }])
+}
+
 /// What `of` says of the row `n`.
 pub(in crate::fuzzing) fn of(n: usize, of: O) -> C {
     C::Of(row(n), of)

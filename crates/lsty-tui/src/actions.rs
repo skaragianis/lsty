@@ -574,7 +574,10 @@ impl Model {
         let follow = |rows: Places| -> Places {
             let moves = Moves::new(&self.snap, read, None);
             let at = |(place, row)| Some((moves.follow(place)?, row));
-            rows.into_iter().filter_map(at).collect()
+            // most stay: a map that grows places them all again
+            let mut now = Places::with_capacity(rows.len());
+            now.extend(rows.into_iter().filter_map(at));
+            now
         };
         // `accept` works the moves out again: not both held at once.
         let was = if rows.is_empty() { rows } else { follow(rows) };
@@ -1146,9 +1149,7 @@ pub(crate) fn places(snap: &Snapshot, ids: &[TaskId]) -> Vec<Place> {
 /// as no row or line of a file is the one it would have taken; else as the
 /// command line does when it has no line.
 fn unshown(snap: &Snapshot, name: &errs::Name, by_id: bool) -> Shown {
-    let nr = name.place.map(|place| match place {
-        errs::Place::Written(nr) | errs::Place::Read(nr) => nr,
-    });
+    let nr = name.place.map(errs::Place::nr);
     let added = name.added().map(Line::parse);
     snap.unplaced(name.source, nr, name.id.as_ref().filter(|_| by_id))
         .or_else(|| Some(Shown::Words(messages::words_of(&added?))))

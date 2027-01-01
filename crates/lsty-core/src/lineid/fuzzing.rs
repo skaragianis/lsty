@@ -28,6 +28,16 @@ fn only<'a>(lines: &[&'a [u8]], blank: bool) -> Vec<&'a [u8]> {
     lines.iter().copied().filter(pick).collect()
 }
 
+/// The pairs a line diff tells.
+pub(super) fn pairs<L: AsRef<[u8]>>(
+    old: &[L],
+    new: &[L],
+) -> Vec<(usize, usize)> {
+    let mut pairs = Vec::new();
+    common_pairs(old, new, |i, j| pairs.push((i, j)));
+    pairs
+}
+
 /// The pairs of a line diff are strictly increasing on both sides and pair
 /// equal lines only. The pairs of task lines are as many as a longest common
 /// subsequence of the task lines, and the blank pairs in each gap between
@@ -37,7 +47,7 @@ fn only<'a>(lines: &[&'a [u8]], blank: bool) -> Vec<&'a [u8]> {
 ///
 /// When the property fails.
 pub fn pairs_property(old: &[&[u8]], new: &[&[u8]]) {
-    let pairs = common_pairs(old, new);
+    let pairs = pairs(old, new);
     assert!(
         pairs.iter().all(|&(i, j)| old[i] == new[j])
             && pairs.windows(2).all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1),
@@ -117,8 +127,8 @@ pub fn remap_property(old: &[&[u8]], new: &[&[u8]], pick: usize) {
         panic!("a file given was not read");
     };
     assert_eq!(todo.plain, mapping);
-    assert_eq!(todo.kept.lines, kept(old, new).lines);
-    assert_eq!(done.kept.lines, kept(new, old).lines);
+    assert_eq!(todo.kept, kept(old, new));
+    assert_eq!(done.kept, kept(new, old));
     let [went_todo, came_todo] = unkept(old, new, &todo.kept);
     let [went_done, came_done] = unkept(new, old, &done.kept);
     let came = |l: &&[u8]| came_todo.contains(l) || came_done.contains(l);

@@ -160,7 +160,11 @@ pub(crate) fn fit(spans: Vec<Span<'_>>, w: usize) -> Vec<Span<'_>> {
     if w == 0 {
         return Vec::new();
     }
-    if width(&spans) <= w {
+    let mut each = spans.iter();
+    if each
+        .try_fold(w, |left, s| Some(left - within(&s.text, left)?))
+        .is_some()
+    {
         return spans;
     }
     let mut out = cut(spans, w - 1);
@@ -178,8 +182,7 @@ pub(crate) fn fit(spans: Vec<Span<'_>>, w: usize) -> Vec<Span<'_>> {
 pub(crate) fn cut(spans: Vec<Span<'_>>, mut w: usize) -> Vec<Span<'_>> {
     let mut out = Vec::with_capacity(spans.len());
     for span in spans {
-        let cells = span.cells();
-        if cells <= w {
+        if let Some(cells) = within(&span.text, w) {
             w -= cells;
             out.push(span);
             continue;
@@ -241,6 +244,22 @@ pub(crate) fn width_of(text: &str) -> usize {
     } else {
         cells_of_clusters(text)
     }
+}
+
+/// The cells `text` is drawn in, if they are at most `w`: a message can be
+/// far longer than its line, and is not read to its end then.
+fn within(text: &str, w: usize) -> Option<usize> {
+    if text.is_ascii() {
+        return Some(text.len()).filter(|&cells| cells <= w);
+    }
+    clusters_within(text, w)
+}
+
+/// Out of line, as [`cells_of_clusters`] is.
+#[inline(never)]
+fn clusters_within(text: &str, w: usize) -> Option<usize> {
+    let mut each = text.graphemes(true).map(cells_of);
+    each.try_fold(0, |used, cells| Some(used + cells).filter(|&all| all <= w))
 }
 
 /// Out of line, so that the callers hold only the check above.

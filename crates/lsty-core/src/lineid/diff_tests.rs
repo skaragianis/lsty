@@ -2,10 +2,7 @@ use std::io;
 
 use lsty_scripttest::holds;
 
-use super::{
-    diff::common_pairs,
-    fuzzing::{Lcg, lines, pairs_bytes, pairs_property},
-};
+use super::fuzzing::{Lcg, lines, pairs, pairs_bytes, pairs_property};
 
 /// The pairs keep equal lines in order, and as many as any diff can.
 fn check(a: &[u8], b: &[u8]) {
@@ -61,13 +58,13 @@ fn longer_pairs_keep_a_longest_common_subsequence() {
 fn a_tie_goes_to_the_first_equal_line() {
     // `a` pairs with the first `a` of the new list.
     let (old, new) = (lines(&[1]), lines(&[2, 1, 1, 2]));
-    assert_eq!(common_pairs(&old, &new), [(0, 1)]);
+    assert_eq!(pairs(&old, &new), [(0, 1)]);
 }
 
 #[test]
 fn repeated_lines_pair_in_order_on_both_sides() {
     let (old, new) = (lines(&[1, 2, 1]), lines(&[3, 1, 1, 2, 3]));
-    assert_eq!(common_pairs(&old, &new), [(0, 1), (2, 2)]);
+    assert_eq!(pairs(&old, &new), [(0, 1), (2, 2)]);
 }
 
 #[test]
@@ -75,7 +72,7 @@ fn a_tie_between_lines_in_either_order_goes_to_the_last_of_the_new_ones() {
     // Both `a` and `b` (task lines) can pair, but not both: the search
     // keeps the `a` with the last `a` of the new list.
     let (old, new) = (lines(&[1, 2]), lines(&[2, 1, 1]));
-    assert_eq!(common_pairs(&old, &new), [(0, 2)]);
+    assert_eq!(pairs(&old, &new), [(0, 2)]);
 }
 
 #[test]
