@@ -93,15 +93,18 @@ impl Tx {
         }
         let cur = row.line();
         let tags = cur.tags();
-        let (old_id, old_extra) = self.old_ids(row);
-        if tags.extra_ids.len() > old_extra {
+        let extra = tags.extra_ids.len();
+        let read = |t| self.snap.task(t).map(|t| self.snap.tags(t));
+        let had = |t| read(t).is_some_and(|t| t.extra_ids.len() >= extra);
+        if extra > 0 && !row.reads().any(had) {
             return Err(self.second_id(at, row, &tags));
         }
         let Some(id) = tags.id else {
             return Ok(());
         };
         let carried = || carried.get_or_init(|| self.carried());
-        if old_id.as_deref() == Some(id) {
+        let was = row.was().and_then(|t| self.snap.task(t));
+        if was.and_then(|t| self.snap.id_text(t)) == Some(id) {
             return Ok(());
         }
         if !Id::is_valid(id) {
@@ -131,15 +134,6 @@ impl Tx {
         let also = others.iter().map(|&at| self.line_name(at)).collect();
         let said = Clause::Twins(text.clone(), others.len() + 1, also);
         twin_error(&self.snap, Error::new(Code::Ambiguous, said), text, refs)
-    }
-
-    /// The id the line had when read and how many extra `id:` tokens.
-    fn old_ids(&self, row: &Row) -> (Option<Vec<u8>>, usize) {
-        let Some(task) = row.was().and_then(|id| self.snap.task(id)) else {
-            return (None, 0);
-        };
-        let tags = self.snap.tags(task);
-        (tags.id.map(<[u8]>::to_vec), tags.extra_ids.len())
     }
 
     /// Whether typing `id` finds the line `own` (see `finds`).

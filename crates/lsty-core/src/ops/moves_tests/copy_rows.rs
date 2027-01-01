@@ -353,6 +353,27 @@ pub(super) const RESTORE: &[Case] = &[
         ..BASE
     },
     Case {
+        name: "reopen of a done line with a second id its copy lacks",
+        todo: "x 2026-09-28 B id:k id:x\n",
+        done: Some("B id:k\n"),
+        op: Op::Reopen,
+        want_todo: "B id:k id:x\n",
+        want_done: Some("\n"),
+        msgs: &["finished an interrupted move of id:k", "1 reopened"],
+        ..BASE
+    },
+    Case {
+        name: "archive of a done line with a second id over its copy",
+        todo: "x 2026-09-28 B id:k id:x\n",
+        done: Some("B id:k\n"),
+        want_done: Some("x 2026-09-28 B id:k id:x\n"),
+        msgs: &[
+            "archived 1 task to done.txt",
+            "finished an interrupted move of id:k",
+        ],
+        ..BASE
+    },
+    Case {
         name: "restore of two done lines, one todo line the copy of both",
         todo: "(B) Fix id:k\n",
         done: Some("x 2026-09-28 (B) Fix id:k\nx 2026-09-27 Fix id:k\n"),

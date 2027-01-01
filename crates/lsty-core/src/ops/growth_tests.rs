@@ -1547,14 +1547,14 @@ fn a_dep_on_few_compares_links_one_by_one() {
     })
     .words;
     let cuts = crate::todotxt::CUT.get();
-    assert_eq!((words, cuts), (28, 2), "undep 1 on 2,3");
+    assert_eq!((words, cuts), (25, 2), "undep 1 on 2,3");
     // many links are each looked up in a set: one by one, each `dep:` of
     // the hundred would be compared with the hundred
     let many = waiting_on_many(100, true).words;
     assert_eq!(many, 791, "dep 1 on a hundred");
     assert_eq!(redep_on_many(100).words, 918, "dep 1 on its hundred again");
     let more = on_many(100, |env, task, _| append(env, task, "dep:p0"));
-    assert_eq!(more.words, 639, "a dep: appended to a hundred");
+    assert_eq!(more.words, 611, "a dep: appended to a hundred");
     // links that an edit leaves as they were are not compared by name
     let dir = ten("W dep:t0\n");
     let words = counted(|| {

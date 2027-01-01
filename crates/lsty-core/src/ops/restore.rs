@@ -120,8 +120,8 @@ pub(super) fn half_of(halves: &mut Halves, all: Sharers<'_>) -> Option<usize> {
 }
 
 /// Blanks the done-file line `left`, which a crash left behind, and makes
-/// the line `kept` that the operation is about, as the line `left` was
-/// moved to, when `left` was; `key` is the id that paired them.
+/// the line `kept` the one it was moved to, which the operation is about
+/// when it was about `left`; `key` is the id that paired them.
 fn finish_restore(
     tx: &mut Tx,
     left: TaskId,
@@ -131,9 +131,9 @@ fn finish_restore(
     let (old, now) = (tx.line_ref(left)?, tx.line_ref(kept)?);
     if tx.is_primary(old) {
         tx.retarget(old, now);
-        if let Some(row) = tx.file_mut(now.source).row_mut(now.index) {
-            row.origin = Some(left);
-        }
+    }
+    if let Some(row) = tx.file_mut(now.source).row_mut(now.index) {
+        row.origin = Some(left);
     }
     // the kept line is the step's, whatever bytes it holds
     tx.write_over([now]);

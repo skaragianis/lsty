@@ -971,6 +971,29 @@ const RETOLD: &[Retold] = &[
         "redid: archived 1 task to done.txt; finished an interrupted move \
          of 1; hides at the next key or in 2 seconds",
     ],
+    // the copy's claim goes on in the line kept; another's ends
+    [
+        DONE_COPY,
+        "xu",
+        "|",
+        "<C-r>",
+        "redid: finished an interrupted move of 1; 1 reopened; back to agent1",
+    ],
+    [
+        DONE_COPY,
+        ":reopen done:1<CR>u",
+        "|",
+        "<C-r>",
+        "redid: finished an interrupted move of 1; 1 reopened; back to agent1",
+    ],
+    [
+        DONE_OTHERS,
+        "xu",
+        "|",
+        "<C-r>",
+        "redid: finished an interrupted move of 1; 1 reopened; \
+         back to agent1; 2 was claimed by agent2",
+    ],
     // a done line an undo puts back on a blank line says none
     [
         DONE_COPY,
@@ -1011,6 +1034,11 @@ const LOWER_COPY: &str = "x 2026-09-29 C id:c\n\
                           T started:2026-09-29T0800Z owner:agent1\n\
                           |E\nC id:c started:2026-09-29T0800Z \
                           owner:agent2\n";
+
+/// A done task over a copy another agent holds.
+const DONE_OTHERS: &str = "x 2026-09-29 C id:c started:2026-09-29T0800Z \
+                           owner:agent1\n\
+                           |C id:c started:2026-09-29T0800Z owner:agent2\n";
 
 /// A task an agent holds over a copy another agent holds.
 const OTHERS_COPY: &str = "C id:c started:2026-09-29T0800Z owner:agent1\n\

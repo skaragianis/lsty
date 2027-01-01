@@ -176,9 +176,16 @@ impl Row {
     }
 
     /// The task the line was when read: for a line made by a move, the
-    /// task that was moved.
+    /// task that was moved, or the copy an interrupted move left. Its id
+    /// and its place are the row's, its text may not be: see [`Row::reads`].
     pub(super) fn was(&self) -> Option<TaskId> {
         self.origin.or(self.task)
+    }
+
+    /// The tasks whose text was the line's when read: the one in its place,
+    /// then the one a move brought onto it.
+    pub(super) fn reads(&self) -> impl Iterator<Item = TaskId> + Clone {
+        [self.task, self.origin].into_iter().flatten()
     }
 
     /// The line a text edit made of the row, or `None` when the row is

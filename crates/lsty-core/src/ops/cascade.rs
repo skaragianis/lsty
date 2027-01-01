@@ -13,7 +13,7 @@ use super::{
     claim::{ByRow, other_holder},
     env::{Actor, Env},
     lifecycle::for_actor,
-    staged::{LineRef, Row, scanned},
+    staged::{LineRef, scanned},
     tokens::is_claim_tag,
     tx::Tx,
 };
@@ -212,10 +212,8 @@ impl Tx {
     /// Whose claim the line of row `index` held when read, when it is not
     /// the actor's.
     fn holder(&self, index: usize, actor: &Actor) -> Option<Vec<u8>> {
-        let was = self.todo.rows().get(index).and_then(Row::was);
-        let read = was.and_then(|id| self.line(id));
-        read.and_then(|l| other_holder(l, actor))
-            .map(<[u8]>::to_vec)
+        let read = self.row_read(self.todo.rows().get(index)?)?;
+        other_holder(self.snap.line(read), actor).map(<[u8]>::to_vec)
     }
 
     /// The line of row `index` and the line without its claim, unless the
