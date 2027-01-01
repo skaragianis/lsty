@@ -165,14 +165,16 @@ impl UndoRecord {
         })
     }
 
+    /// All its changes, each with its file.
+    pub fn changes(&self) -> impl Iterator<Item = (Source, &Change)> {
+        let files = self.files.iter();
+        files.flat_map(|f| f.changes.iter().map(|c| (f.source, c)))
+    }
+
     /// The operation's own changes, each with its file: all that say what it
     /// put in, took out or lost. A side effect was made of a task they keep.
     pub fn own(&self) -> impl Iterator<Item = (Source, &Change)> {
-        let changes = self
-            .files
-            .iter()
-            .flat_map(|f| f.changes.iter().map(|c| (f.source, c)));
-        changes.filter(|(_, c)| c.own)
+        self.changes().filter(|(_, c)| c.own)
     }
 
     /// The file its undo writes first: the one own lines go back to, whether
@@ -273,6 +275,38 @@ fn meet<'a>(
     let mut few: Vec<_> = a.collect();
     few.sort_unstable();
     b.any(|l| few.binary_search(&l).is_ok())
+}
+
+/// A sorted list whose items are looked up in about its own order: each is
+/// looked for where the one before it was found, and by a search elsewhere.
+pub struct InOrder<'a, T> {
+    all: &'a [T],
+    next: usize,
+}
+
+impl<'a, T> InOrder<'a, T> {
+    /// Looks into `all`, which is sorted by the key it is asked for.
+    #[must_use]
+    pub const fn new(all: &'a [T]) -> Self {
+        Self { all, next: 0 }
+    }
+
+    /// The item whose key, as `of` gives it, is `key`.
+    pub fn find<K: Ord>(
+        &mut self,
+        key: &K,
+        of: impl Fn(&T) -> K,
+    ) -> Option<&'a T> {
+        let next = self.all.get(self.next).filter(|t| of(t) == *key);
+        let (at, item) = if let Some(item) = next {
+            (self.next, item)
+        } else {
+            let at = self.all.binary_search_by_key(key, of).ok()?;
+            (at, self.all.get(at)?)
+        };
+        self.next = at + 1;
+        Some(item)
+    }
 }
 
 /// The changes of the write that one with `changes`, whose other file took
@@ -388,7 +422,8 @@ impl FileRecord {
 
     /// The changes of the lines read, in their order: those the step
     /// added stand last.
-    fn read(&self) -> &[Change] {
+    #[must_use]
+    pub fn read(&self) -> &[Change] {
         let read = self.changes.partition_point(|c| c.nr_before.is_some());
         &self.changes[..read]
     }
@@ -477,11 +512,16 @@ pub struct Change {
     /// `Changed` line whose text stays, which must still stand for an
     /// undo or redo.
     pub over: bool,
-    /// For a line a move brought from the other file that names a `dep:`,
-    /// the line it was there before the write: an undo or redo gives the
-    /// line it puts back there the task this one is then.
+    /// For a line a move brought from the other file, or that one went
+    /// over there, the line it was there before the write: an undo or redo
+    /// gives the line it puts back there the task this one is then, so its
+    /// own record says the same of that line.
     pub from: Option<Nr>,
 }
+
+// A record holds one for each line of a large step.
+#[cfg(target_pointer_width = "64")]
+const _: () = assert!(size_of::<Change>() == 64);
 
 fn shared_lines(file: &File) -> Vec<Arc<[u8]>> {
     file.lines.iter().map(Line::shared).collect()
@@ -499,6 +539,7 @@ impl StagedFile {
         let at = self.positions();
         let (mut changes, mut elsewhere) = (Vec::new(), false);
         let other = self.source.pick(Source::Done, Source::Todo);
+        let mut own = InOrder::new(own);
         for (i, row) in self.rows().iter().enumerate() {
             let nr_after = at.get(i).and_then(Nr::from_index);
             // a row written over is marked moved (`StagedFile::write_over`)
@@ -515,16 +556,11 @@ impl StagedFile {
                 after: row.after().to_vec(),
                 nr_before: row.nr,
                 nr_after,
-                own: own.binary_search(&i).is_ok(),
+                own: own.find(&i, |&i| i).is_some(),
                 // only a line written over is changed with its bytes
                 over: kind == ChangeKind::Changed && row.as_read(),
-                // a move is from the other file; only a line that waits
-                // can bring a loop back
-                from: row
-                    .origin
-                    .and_then(|o| before.task(o))
-                    .filter(|t| t.names_deps())
-                    .map(Task::nr),
+                // a move is from the other file
+                from: row.origin.and_then(|o| before.task(o)).map(Task::nr),
             };
             let read = row.task.and_then(|t| before.task(t));
             let back = read.and_then(|read| {

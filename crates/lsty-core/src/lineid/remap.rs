@@ -98,8 +98,23 @@ where
         taken,
         crossed,
     } = common(old, new);
+    told_apart(old, new, mapping, (&taken, crossed))
+}
+
+/// The [`kept`] of two lists from what they hold in common: its `mapping`,
+/// and its `taken` and `crossed`.
+fn told_apart<A, B>(
+    old: &[A],
+    new: &[B],
+    mapping: Vec<Option<usize>>,
+    (taken, crossed): (&[bool], bool),
+) -> Kept
+where
+    A: AsRef<[u8]>,
+    B: AsRef<[u8]>,
+{
     if crossed {
-        return sort(old, new, mapping, &taken).0;
+        return sort(old, new, mapping, taken).0;
     }
     let went = alone(old, mapping.iter().map(Option::is_some));
     let came = alone(new, taken.iter().copied());
@@ -109,17 +124,27 @@ where
     // The texts are looked for among the fewer.
     let few = taken.iter().filter(|t| **t).count() < changed.clone().count();
     let twins: HashSet<_> = if few {
-        // blank lines often come many in a row
-        let mut last = None;
-        let paired = paired.map(|(l, _)| l.as_ref());
-        let paired = paired.filter(|&l| last.replace(l) != Some(l));
-        let paired: HashSet<_> = paired.collect();
+        let paired: HashSet<_> =
+            runs(paired.map(|(l, _)| l.as_ref())).collect();
         let few = paired.len() <= FEW / 2;
-        changed.filter(|line| holds(&paired, line, few)).collect()
+        runs(changed).filter(|l| holds(&paired, l, few)).collect()
     } else {
-        changed.collect()
+        runs(changed).collect()
     };
     keep(old, mapping, &[&twins], task_came).0
+}
+
+/// The [`remap`] of the lines of `old` and their [`kept`], from one diff.
+pub fn remap_and_kept<A, B>(old: &[A], new: &[B]) -> (Vec<Option<usize>>, Kept)
+where
+    A: AsRef<[u8]>,
+    B: AsRef<[u8]>,
+{
+    let mut common = common(old, new);
+    let (taken, crossed) = (&common.taken, common.crossed);
+    let kept = told_apart(old, new, common.mapping.clone(), (taken, crossed));
+    follow_unique(old, new, &mut common);
+    (common.mapping, kept)
 }
 
 /// One diff of a file, read both ways: the [`remap`] of its lines, their
@@ -224,8 +249,8 @@ where
     B: AsRef<[u8]>,
 {
     let went: HashSet<_> =
-        alone(old, mapping.iter().map(Option::is_some)).collect();
-    let came: HashSet<_> = alone(new, taken.iter().copied()).collect();
+        runs(alone(old, mapping.iter().map(Option::is_some))).collect();
+    let came: HashSet<_> = runs(alone(new, taken.iter().copied())).collect();
     let reordered = went
         .intersection(&came)
         .any(|line| !Line::is_blank_text(line));
@@ -248,6 +273,15 @@ where
     (kept, changed)
 }
 
+/// `lines` with each run of one text as one: blank lines often come many in
+/// a row, as an archive leaves one for each line it took.
+fn runs<'a>(
+    lines: impl Iterator<Item = &'a [u8]>,
+) -> impl Iterator<Item = &'a [u8]> {
+    let mut last = None;
+    lines.filter(move |&line| last.replace(line) != Some(line))
+}
+
 /// Whether `text` is among `texts`; where they are `few`, a hash of it costs
 /// more than to compare each.
 fn holds(texts: &HashSet<&[u8]>, text: &[u8], few: bool) -> bool {
@@ -268,9 +302,11 @@ fn keep<'a, A: AsRef<[u8]>>(
 ) -> (Kept, Vec<&'a [u8]>) {
     let (mut twins, mut stood) = (Vec::new(), false);
     let few = changed.iter().all(|texts| texts.len() <= FEW / 2);
+    let differs =
+        empty_once(|text| changed.iter().any(|texts| holds(texts, text, few)));
     for (line, slot) in old.iter().zip(&mut mapping) {
         let text = line.as_ref();
-        if changed.iter().any(|texts| holds(texts, text, few)) {
+        if differs(text) {
             stood |= unpair(slot, text, &mut twins);
         }
     }
@@ -279,6 +315,14 @@ fn keep<'a, A: AsRef<[u8]>>(
         took_only: !task_came && !stood,
     };
     (kept, twins)
+}
+
+/// `asked` of a text, where the answer for an empty one is found once.
+fn empty_once(asked: impl Fn(&[u8]) -> bool) -> impl Fn(&[u8]) -> bool {
+    let empty = asked(b"");
+    move |text| {
+        if text.is_empty() { empty } else { asked(text) }
+    }
 }
 
 /// Takes the partner of a line whose text went from a line or came to one,
@@ -315,6 +359,9 @@ where
     let left = alone(old, mapping.iter().map(Option::is_some));
     for line in left.filter(|l| both(l)) {
         *old_count.entry(line).or_default() += 1;
+    }
+    if !old_count.values().any(|&n| n == 1) {
+        return;
     }
 
     // First index and count of each unmapped text of `new`.

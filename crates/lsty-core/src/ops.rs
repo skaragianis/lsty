@@ -87,7 +87,7 @@ pub use stop::stop;
 pub use tag::{tag, untag};
 pub use text::{append, del_term, prepend, replace};
 pub use typed::edit_typed;
-pub use undo::{Back, Change, FileRecord, UndoRecord};
+pub use undo::{Back, Change, FileRecord, InOrder, UndoRecord};
 pub use undo_apply::{lands, redo, undo};
 
 pub use crate::errs::{Pass, counted};

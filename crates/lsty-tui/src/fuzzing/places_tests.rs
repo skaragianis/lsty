@@ -25,7 +25,7 @@ pub(super) fn lines_follow_the_step_that_wrote_them() {
                 nr_after: nr(to),
                 own: true,
                 over: kind == ChangeKind::Changed,
-                from: None,
+                from: nr(from).filter(|_| kind == ChangeKind::Changed),
             };
             let [pre, post] = [pre, post]
                 .map(|f| lines(f).into_iter().map(Into::into).collect());
@@ -44,11 +44,10 @@ pub(super) fn lines_follow_the_step_that_wrote_them() {
         ],
         unwritten: None,
     };
-    let pairs = vec![Pair::of("A", "x Z")];
+    let pairs = [Pair::of("A", "x Z")];
     let mut hist = History::default();
     let id = hist.new_step();
-    hist.undo
-        .push(Step::new(id, rec, Vec::new(), pairs.clone()));
+    hist.undo.push(Step::new(id, rec, Vec::new()));
     let other = [b"A\nC\nA".to_vec(), b"x Z\nx C\nx C".to_vec()];
     let (by_rec, kept) = ([Some(2), Some(0), Some(1)], [0, 1, 2].map(Some));
     for (top, files, want, paired) in [

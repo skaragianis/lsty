@@ -4,7 +4,10 @@
 
 use std::collections::HashSet;
 
-use super::{Kept, diff::common_pairs, follow, kept, moved, read_both, remap};
+use super::{
+    Kept, diff::common_pairs, follow, kept, moved, read_both, remap,
+    remap_and_kept,
+};
 use crate::todotxt::Line;
 
 /// The length of a longest common subsequence, by the table.
@@ -126,8 +129,10 @@ pub fn remap_property(old: &[&[u8]], new: &[&[u8]], pick: usize) {
     let [Some(todo), Some(done)] = read else {
         panic!("a file given was not read");
     };
-    assert_eq!(todo.plain, mapping);
-    assert_eq!(todo.kept, kept(old, new));
+    let (plain, one) = remap_and_kept(old, new);
+    let old_kept = kept(old, new);
+    assert_eq!([&todo.plain, &plain], [&mapping; 2]);
+    assert_eq!([&todo.kept, &one], [&old_kept; 2]);
     assert_eq!(done.kept, kept(new, old));
     let [went_todo, came_todo] = unkept(old, new, &todo.kept);
     let [went_done, came_done] = unkept(new, old, &done.kept);
