@@ -25,7 +25,10 @@ fn renamed_by_undo(dir: &Dir, rec: &UndoRecord) -> (Vec<String>, UndoRecord) {
 fn told(rec: &UndoRecord) -> (&str, Vec<impl PartialEq + fmt::Debug + '_>) {
     let files = rec.files.iter().map(|f| {
         let lines = [f.pre(), f.post(), &f.elsewhere];
-        let gone = |c: &Change| c.nr_after.is_none().then_some(c.eol);
+        let gone = |c: &Change| {
+            (c.nr_after.is_none() || c.kind == ChangeKind::Blanked)
+                .then_some(c.eol)
+        };
         let eol = |c: &Change| gone(c).unwrap_or(Eol::None);
         let changes = f.changes.iter();
         let changes = changes.map(|c| Change {
