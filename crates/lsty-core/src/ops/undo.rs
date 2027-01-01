@@ -710,6 +710,12 @@ impl StagedFile {
         debug_assert!(
             changes.is_sorted_by_key(|c| (c.nr_before.is_none(), c.nr_before))
         );
+        // but for a last line blanked that had no line end
+        let lines = after.file(self.source).lines.len();
+        let stands = |nr: Nr| nr.index() < lines;
+        debug_assert!(changes.iter().all(|c| {
+            c.kind == ChangeKind::Blanked || c.nr_after.is_none_or(stands)
+        }));
         let mut rec = FileRecord::new(
             self.source,
             shared_lines(before.file(self.source)),

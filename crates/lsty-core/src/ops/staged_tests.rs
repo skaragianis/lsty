@@ -182,6 +182,8 @@ fn an_appended_line_takes_the_first_line_ending_and_keeps_the_mark() {
         (&b"a\r\nb"[..], &b"a\r\nb\r\nc\r\n"[..]),
         (b"a\r\nb\n", b"a\r\nb\nc\r\n"),
         (b"\xEF\xBB\xBFa\n", b"\xEF\xBB\xBFa\nc\n"),
+        // a carriage return that ends a text is not taken for a line end
+        (b"a\nb\r", b"a\nb\r\r\nc\n"),
     ] {
         let mut tx = Tx::new(snapshot(before, b""), false);
         tx.append(Source::Todo, *b"c", Path::Text);
@@ -191,16 +193,6 @@ fn an_appended_line_takes_the_first_line_ending_and_keeps_the_mark() {
 
 #[test]
 fn a_line_that_reads_back_otherwise_makes_the_file_parse_whole() {
-    // the last line had no ending and ends in a carriage return: given a
-    // newline, it reads back as a line ending in CR LF
-    let mut tx = Tx::new(snapshot(b"a\nb\r", b""), false);
-    tx.append(Source::Todo, *b"c", Path::Text);
-    let bytes = tx.todo.seal().bytes;
-    assert_eq!(bytes, b"a\nb\r\nc\n");
-    let after = tx.todo.after_file(&tx.snap);
-    assert_eq!(after.lines[1].raw(), b"b");
-    assert!(!reused(&tx.snap, &after, 1));
-
     // a byte order mark that opens the file once the line before is gone
     let mut tx = Tx::new(snapshot(b"a\n\xEF\xBB\xBFb\n", b""), false);
     if let Some(id) = first(&tx) {

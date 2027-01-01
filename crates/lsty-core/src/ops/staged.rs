@@ -668,12 +668,17 @@ impl StagedFile {
     /// The ending of the row written at `at`. A file that ended without a
     /// newline keeps doing so while its last line is still the last: a
     /// write that adds a line, or takes the last line away, ends the file
-    /// with a newline.
+    /// with a newline. A line that had none gets one that reads back as no
+    /// part of its text: a carriage return it ends with stays its own.
     fn ending(&self, at: usize, row: &Row, keeps_open_end: bool) -> Eol {
         if at + 1 == self.order.len() && keeps_open_end {
             Eol::None
         } else if row.eol == Eol::None {
-            self.newline
+            if row.raw.ends_with(b"\r") {
+                Eol::CrLf
+            } else {
+                self.newline
+            }
         } else {
             row.eol
         }
