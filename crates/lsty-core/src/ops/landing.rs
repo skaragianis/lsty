@@ -199,8 +199,16 @@ impl Landing {
 
     /// What became of the todo line at `index` (`None`: one already
     /// gone): where it stands, gone when the change behind the action only
-    /// took lines out (see [`Kept::took_only`]), else lost.
+    /// took lines out (see [`Kept::took_only`]), else lost, as one is that
+    /// may as well be another ([`Kept::doubts`]).
     pub fn stand(&self, index: Option<usize>) -> Stand {
+        let doubted = |i| match &self.todo {
+            Map::Kept(k) => k.doubts(i),
+            Map::Same | Map::Unread => false,
+        };
+        if index.is_some_and(doubted) {
+            return Stand::Lost;
+        }
         match index.map(|i| self.line(Source::Todo, i)) {
             Some(Some(at)) => Stand::At(at),
             _ if self.todo.took_only() && self.done.took_only() => Stand::Gone,

@@ -1534,11 +1534,11 @@ pub(super) const AGAIN_EDITS: &[Counted] = &[
                 &[
                     ("A id:a\nY dep:a\nX dep:a\n", None),
                     ("\nY v\nX\n", None),
-                    ("\nX\nY v\n", None),
-                    ("Other\nX\nY v\n", None),
+                    ("\nNew\nX\nY v\n", None),
+                    ("Other\nNew\nX\nY v\n", None),
                 ],
-                "Other\nX dep:a\nY v\nA id:a\n",
-                "moved 1 task; relinked 2; a dependent of a changed since; \
+                "Other\nNew\nX dep:a\nY v\nA id:a\n",
+                "moved 1 task; relinked 3; a dependent of a changed since; \
                  dep:a not restored",
             ),
         )],

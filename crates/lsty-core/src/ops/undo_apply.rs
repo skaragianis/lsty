@@ -22,7 +22,7 @@ use super::{
 };
 use crate::{
     errs::{Clause, Code, Error, Fixed, Msg, Nr, Result, Source, Way},
-    lineid,
+    lineid::{self, Kept},
     list::{Snapshot, TaskId},
     todotxt::{Line, share, wanted_id},
 };
@@ -57,8 +57,7 @@ pub fn lands(rec: &UndoRecord, snap: &Snapshot) -> bool {
     }
     rec.files.iter().all(|f| {
         let now = &snap.file(f.source).lines;
-        let kept = kept_in(f.post(), now).map(|k| k.lines);
-        !f.stale(now, kept.as_deref())
+        !f.stale(now, kept_in(f.post(), now).as_ref())
     })
 }
 
@@ -86,14 +85,18 @@ impl FileRecord {
     }
 
     /// Whether a line an undo of this file writes on no longer stands in
-    /// `now` as the record left it, or the lines a move crossed no longer
-    /// stand side by side. `kept` is where the lines of `post` stand in
+    /// `now` as the record left it, or may be another there
+    /// ([`Kept::doubts`]), or the lines a move crossed no longer stand side
+    /// by side. `kept` is where the lines of `post` stand in
     /// `now`, `None` when they are the same lines.
-    fn stale(&self, now: &[Line], kept: Option<&[Option<usize>]>) -> bool {
+    fn stale(&self, now: &[Line], kept: Option<&Kept>) -> bool {
         let Some(kept) = kept else {
             return false;
         };
-        let held = |line: usize| kept.get(line).copied().flatten();
+        let held = |line: usize| {
+            let at = kept.lines.get(line).copied().flatten();
+            at.filter(|_| !kept.doubts(line))
+        };
         let gone = self.changes.iter().any(|c| {
             must_hold(c.kind)
                 && c.nr_after.and_then(|nr| held(nr.index())).is_none()
@@ -319,7 +322,7 @@ struct Plan<'a> {
     at: Vec<Option<usize>>,
     /// For each line the record wrote, its row now for an action aimed at
     /// it. `None` when the file is as the record left it.
-    kept: Option<Vec<Option<usize>>>,
+    kept: Option<Kept>,
     /// For each row, the line of the record's `pre` it is.
     pre_of: Vec<Option<usize>>,
     /// The lines of `pre` a move took to the other file, sorted, each with
@@ -338,7 +341,7 @@ impl<'a> Plan<'a> {
         let plans = rec.files.iter().map(|f| {
             let plan = Self::new(tx, f);
             let now = &tx.snap.file(f.source).lines;
-            (!f.stale(now, plan.kept.as_deref())).then_some(plan)
+            (!f.stale(now, plan.kept.as_ref())).then_some(plan)
         });
         plans.collect()
     }
@@ -349,7 +352,7 @@ impl<'a> Plan<'a> {
             ((0..now.len()).map(Some).collect(), None)
         } else {
             let (at, kept) = lineid::remap_and_kept(rec.post(), now);
-            (at, Some(kept.lines))
+            (at, Some(kept))
         };
         let mut pre_of = vec![None; now.len()];
         for (pre, post) in rec.pre_to_post().into_iter().enumerate() {

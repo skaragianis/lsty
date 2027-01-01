@@ -717,6 +717,43 @@ const CHANGED_ALL: &str = "\nB +x\nC +x\nD +x\nE\n";
 const CHANGED_PASTED: &str = "\nB +x\nC +x\nD +x\nE\nA id:a\n";
 
 const COUNTED_EDITS: &[Counted] = &[
+    // one that went below a line that may be another is as gone as ever
+    (
+        "A id:a\nD\nC\nB dep:a\n",
+        "dd",
+        &[(
+            "",
+            "Gp",
+            (&[("\nC\n \n \n", None)], "\nC\n \n \nA id:a\n", MOVED_GONE),
+        )],
+    ),
+    // the C that stands may be the other one, edited
+    (
+        "A id:a\nC dep:b\nC dep:a\n",
+        "dd",
+        &[
+            (
+                "",
+                "Gp",
+                (
+                    &[("\nC\nC q\n", None)],
+                    "\nC\nC q\nA id:a\n",
+                    "moved 1 task; a dependent of a changed since; dep:a not \
+                     restored",
+                ),
+            ),
+            (
+                "",
+                "uGp",
+                (
+                    &[("\nC\nC q\n", None)],
+                    "\nC\nC q\nA id:a\n",
+                    "moved 1 task; a dependent of a changed since; dep:a not \
+                     restored",
+                ),
+            ),
+        ],
+    ),
     (
         "A id:a\nB dep:a\nC dep:a\nD dep:a\nE\n",
         "dd",
@@ -1553,9 +1590,9 @@ const BACK_EDITS: &[Back] = &[
             ":del 1,2,3<CR>",
             "uGp",
             (
-                &[("\n\n\nHq\nI\nD\n", None)],
-                "\n\n\nHq\nI dep:a\nD\nA id:a\nB\nC\n",
-                "moved 3 tasks; relinked 2; a dependent of a changed since; \
+                &[("\n\n\nI\nHq\nD\n", None)],
+                "\n\n\nI dep:a\nHq\nD\nA id:a\nB\nC\n",
+                "moved 3 tasks; relinked 1; a dependent of a changed since; \
                  dep:a not restored",
             ),
         ),
