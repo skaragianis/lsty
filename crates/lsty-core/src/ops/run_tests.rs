@@ -12,7 +12,7 @@ use crate::{
     errs::{self, Code, Fixed, Lsty, Nr, Of, Source, TaskWords},
     list::{self, FoundId, Params, TaskId},
     lock::{Cancel, Mode, tests::held_lock},
-    todotxt::{Id, Priority},
+    todotxt::{Eol, Id, Priority},
 };
 
 fn id(tx: &Tx, source: Source, nr: u32) -> TaskId {
@@ -181,6 +181,7 @@ fn undo_record_of_a_change() {
             own: true,
             over: false,
             from: None,
+            eol: Eol::Lf,
         }]
     );
 }

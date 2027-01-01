@@ -55,8 +55,9 @@ impl Holds {
 
 /// The line ending of a line, as stored.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Eol {
-    /// The last line of a file that does not end with a newline.
+pub enum Eol {
+    /// The last line of a file that does not end with a newline, or a line
+    /// not written yet, which takes the line end of its file.
     None,
     /// `\n`.
     Lf,

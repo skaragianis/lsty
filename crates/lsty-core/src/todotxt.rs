@@ -30,8 +30,10 @@ pub use filelink::FileLink;
 pub(crate) use filelink::clean;
 pub(crate) use id::ID_ALPHABET;
 pub use id::{FoundId, Id, wanted_id};
-pub(crate) use line::{Day, Eol, Holds, Stamp, is_stamp, is_wontdo};
-pub use line::{Holder, Kind, Line, Owner, Priority, TokenView, starts_key};
+pub(crate) use line::{Day, Holds, Stamp, is_stamp, is_wontdo};
+pub use line::{
+    Eol, Holder, Kind, Line, Owner, Priority, TokenView, starts_key,
+};
 pub use name::{SEPARATORS, name_levels, name_parent, sigil};
 pub(crate) use name::{holds_name, trim_name};
 pub use nr::Nr;

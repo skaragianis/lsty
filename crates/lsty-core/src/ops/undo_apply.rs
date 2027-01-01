@@ -427,7 +427,9 @@ impl<'a> Plan<'a> {
                 continue;
             };
             let text = share(&change.before);
-            let row = file.push_row(Row::added(text, Path::Action, None));
+            let mut row = Row::added(text, Path::Action, None);
+            row.eol = change.eol;
+            let row = file.push_row(row);
             give_origin(&mut from, file, change, row);
             *slot = Some(row);
             own.extend(change.own.then_some(row));
@@ -537,7 +539,7 @@ impl<'a> Plan<'a> {
             (ChangeKind::Blanked | ChangeKind::Removed, _) => {
                 let row = row.filter(|&i| file.rows()[i].raw.is_empty());
                 if let Some(i) = row {
-                    set_text(file, i, &change.before);
+                    give_line(file, i, change);
                     return Some(i);
                 }
                 back.push(change);
@@ -584,6 +586,14 @@ fn set_text(file: &mut StagedFile, index: usize, text: &[u8]) {
     if let Some(row) = file.row_mut(index) {
         row.raw = share(text);
         row.blanked = text.is_empty() && !row.orig.is_empty();
+    }
+}
+
+/// Gives a blank line back the line it was, with its own line end.
+fn give_line(file: &mut StagedFile, index: usize, change: &Change) {
+    set_text(file, index, &change.before);
+    if let Some(row) = file.row_mut(index) {
+        row.eol = change.eol;
     }
 }
 

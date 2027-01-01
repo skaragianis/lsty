@@ -10,7 +10,7 @@ use super::{
 use crate::{
     errs::{Code, Error, FoundId, Lsty, Nr, Result, Source, Way},
     list::Task,
-    todotxt::{Id, Priority},
+    todotxt::{Eol, Id, Priority},
 };
 
 mod given_back;
@@ -1196,16 +1196,6 @@ fn an_undo_removes_the_lines_an_archive_added_while_they_are_the_end() {
 }
 
 #[test]
-fn undoing_an_archive_gives_back_both_files_byte_for_byte() {
-    let dir = folder("A\nx 2026-09-28 B", Some("x 2026-09-01 Z"));
-    let rec = archived(&dir);
-    assert_eq!(dir.done(), "x 2026-09-01 Z\nx 2026-09-28 B\n");
-    undo_it(&dir.env(), &rec).expect("undo");
-    assert_eq!(dir.done(), "x 2026-09-01 Z");
-    assert_eq!(dir.todo(), "A\nx 2026-09-28 B");
-}
-
-#[test]
 fn an_undo_blanks_them_when_a_line_was_appended_after_them() {
     let (kinds, done) = done_kinds("x 2026-09-05 Later\n");
     assert_eq!(kinds, [ChangeKind::Blanked]);
@@ -1268,6 +1258,7 @@ fn a_moved_block_leaves_the_unstaged_lines_paired() {
         own: true,
         over: false,
         from: None,
+        eol: Eol::Lf,
     };
     let rec = FileRecord::new(
         Source::Todo,

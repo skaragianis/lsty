@@ -1,7 +1,10 @@
 //! The checks of the `hints` property: which list each name of a message is
 //! of.
 
-use lsty_core::ops::{Change, ChangeKind, FileRecord, UndoRecord};
+use lsty_core::{
+    ops::{Change, ChangeKind, FileRecord, UndoRecord},
+    todotxt::Eol,
+};
 
 use super::*;
 use crate::{
@@ -26,6 +29,7 @@ pub(super) fn lines_follow_the_step_that_wrote_them() {
                 own: true,
                 over: kind == ChangeKind::Changed,
                 from: nr(from).filter(|_| kind == ChangeKind::Changed),
+                eol: Eol::Lf,
             };
             let [pre, post] = [pre, post]
                 .map(|f| lines(f).into_iter().map(Into::into).collect());
