@@ -925,6 +925,62 @@ const RETOLD: &[Retold] = &[
          interrupted move of 1; 2 was claimed by agent1; hides at the next \
          key or in 2 seconds",
     ],
+    // a done line with no `x` written in place keeps its claim, both ways
+    [
+        HELD_DONE,
+        ":id done:1 k<CR>",
+        "|",
+        "u",
+        "undid: 2 is now id:k (was id:old/k); hides at the next key or in \
+         2 seconds",
+    ],
+    [
+        HELD_DONE,
+        ":id done:1 k<CR>u",
+        "|",
+        "<C-r>",
+        "redid: 2 is now id:k (was id:old/k); hides at the next key or in \
+         2 seconds",
+    ],
+    // one a task goes onto: a claim they share is said once, of the task
+    [
+        OPEN_COPY,
+        ":set auto_archive<CR>xu",
+        "|",
+        "<C-r>",
+        "redid: 2 done: C; archived to done.txt as 1; finished an \
+         interrupted move of 1; 2 was claimed by agent1; hides at the next \
+         key or in 2 seconds",
+    ],
+    // another's is said too, by the row the line had
+    [
+        LOWER_COPY,
+        ":archive<CR>u",
+        "|",
+        "<C-r>",
+        "redid: archived 1 task to done.txt; finished an interrupted move \
+         of 1; 2 was claimed by agent2; hides at the next key or in \
+         2 seconds",
+    ],
+    // one they share is not said of a task that was done before either
+    [
+        DONE_COPY,
+        ":archive<CR>u",
+        "|",
+        "<C-r>",
+        "redid: archived 1 task to done.txt; finished an interrupted move \
+         of 1; hides at the next key or in 2 seconds",
+    ],
+    // a done line an undo puts back on a blank line says none
+    [
+        DONE_COPY,
+        "x",
+        "|",
+        "u",
+        "undid: finished an interrupted move of 1; 1 reopened; id:c is in \
+         todo.txt and done.txt; using the todo.txt copy; hides at the \
+         next key or in 2 seconds",
+    ],
 ];
 
 /// A task an agent holds, and the copy of it a move of today left.
@@ -939,7 +995,24 @@ const HELD_COPY: &str = "C id:c started:2026-09-29T0800Z owner:agent1\n\
 const OPEN_COPY: &str = "C id:c started:2026-09-29T0800Z owner:agent1\n\
                          |C id:c started:2026-09-29T0800Z owner:agent1\n";
 
-/// The same with a copy another agent holds.
+/// A task an agent holds, and a line of another's with no `x` in the done
+/// file.
+const HELD_DONE: &str = "T started:2026-09-29T0800Z owner:agent1\n\
+                         |D id:old/k started:2026-09-29T0800Z owner:agent2\n";
+
+/// A done task over its copy that has no `x`, and a task an agent holds.
+const DONE_COPY: &str = "x 2026-09-29 C id:c started:2026-09-29T0800Z \
+                         owner:agent1\nT started:2026-09-29T0800Z \
+                         owner:agent2\n\
+                         |C id:c started:2026-09-29T0800Z owner:agent1\n";
+
+/// The same with a copy another agent holds, below another line.
+const LOWER_COPY: &str = "x 2026-09-29 C id:c\n\
+                          T started:2026-09-29T0800Z owner:agent1\n\
+                          |E\nC id:c started:2026-09-29T0800Z \
+                          owner:agent2\n";
+
+/// A task an agent holds over a copy another agent holds.
 const OTHERS_COPY: &str = "C id:c started:2026-09-29T0800Z owner:agent1\n\
                            |C id:c started:2026-09-29T0800Z owner:agent2\n";
 
