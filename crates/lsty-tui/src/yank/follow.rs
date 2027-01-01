@@ -1,9 +1,7 @@
 //! What the steps of the history cut, followed as if its lines were yanked
 //! once the list alone will not tell the links any more.
 
-use std::{
-    cell::LazyCell, collections::HashSet, hash::BuildHasherDefault, mem,
-};
+use std::{cell::LazyCell, mem};
 
 use lsty_core::{
     list::Snapshot,
@@ -13,12 +11,11 @@ use lsty_core::{
 
 use super::{
     Cutting, Past, Retaken, Write, Yank, keep_in, owed::wrote_todo,
-    todo_changes, took_out, unlinks,
+    texts::Set, todo_changes, took_out, unlinks,
 };
 use crate::{
     history::{History, Step, StepId, Way},
     model::Model,
-    retell::Quick,
     track::{Moves, Remap, Stepped},
 };
 
@@ -39,7 +36,7 @@ impl Trail {
     }
 
     /// Whether it is kept for one of the steps `held`.
-    fn is_for(&self, held: &HashSet<StepId>) -> bool {
+    fn is_for(&self, held: &Set<StepId>) -> bool {
         self.steps.iter().any(|step| held.contains(step))
     }
 }
@@ -151,7 +148,7 @@ impl History {
         if self.trails.is_empty() {
             return;
         }
-        let held: HashSet<_> = self.held().map(|step| step.id).collect();
+        let held: Set<_> = self.held().map(|step| step.id).collect();
         self.trails.retain(|trail| trail.is_for(&held));
     }
 
@@ -170,7 +167,7 @@ impl History {
                 other.take_trail(trail, &taken, false);
             }
         }
-        let held: HashSet<_> = self.held().map(|step| step.id).collect();
+        let held: Set<_> = self.held().map(|step| step.id).collect();
         for trail in &mut trails {
             let last = !trail.is_for(&held);
             yank.take_trail(trail, &taken, last);
@@ -191,17 +188,18 @@ impl History {
     }
 
     /// Keeps the steps `dropped` whole for the settle, when that is to follow
-    /// cuts through them. Gives those whose lines may be `held` nowhere else.
+    /// cuts through them. Gives those whose lines may be `held` nowhere else,
+    /// each with its [`Step::stamp`].
     pub(super) fn keep_refused(
         &mut self,
         dropped: &mut Vec<Step>,
         held: impl Fn(&Step) -> bool,
-    ) -> Vec<StepId> {
+    ) -> Vec<(StepId, u32)> {
         let Some(all) = &mut self.unfollowed else {
             return Vec::new();
         };
         let whole = dropped.iter().filter(|step| held(step));
-        let whole = whole.map(|step| step.id).collect();
+        let whole = whole.map(|step| (step.id, step.stamp())).collect();
         // what each said is dropped with it
         all.refused.extend(dropped.drain(..).map(|s| (s.id, s.rec)));
         whole
@@ -217,7 +215,7 @@ fn cuts_named<'a>(
 ) -> Vec<StepId> {
     // Most steps took no line out, and the one refused may hold many.
     let named = LazyCell::new(|| {
-        let mut named = HashSet::<_, BuildHasherDefault<Quick>>::default();
+        let mut named = Set::default();
         let changes = todo_changes(&refused.rec).iter();
         for text in changes.flat_map(|c| [&c.before, &c.after]) {
             may_name(text, |dep| {
@@ -293,7 +291,7 @@ impl Model {
             return;
         }
         let gone = landing.gone(moves.old);
-        let off: HashSet<_> = gone.flat_map(Line::deps).collect();
+        let off: Set<_> = gone.flat_map(Line::deps).collect();
         // Most edits take none off, and a history can be long.
         if off.is_empty() {
             return;

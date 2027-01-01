@@ -1,7 +1,7 @@
 //! The history of the session: what each write did, so that `u` and
 //! `<C-r>` can put it back.
 
-use std::{cell::Cell, num::NonZeroU32};
+use std::{cell::Cell, mem, num::NonZeroU32};
 
 use jiff::Timestamp;
 use lsty_cli::Places;
@@ -84,6 +84,11 @@ impl Step {
     /// The step and what it wrote, to follow what was cut through it.
     pub(crate) const fn did(&self) -> (StepId, &UndoRecord) {
         (self.id, &self.rec)
+    }
+
+    /// When it was put on its stack: the later of two writes has the higher.
+    pub(crate) const fn stamp(&self) -> u32 {
+        self.stamp
     }
 
     /// The write `id` as `rec` holds it, with what it said.
@@ -178,6 +183,9 @@ pub(crate) struct History {
     /// The steps this input kept half undone whose undo left lines in no
     /// file, each with the one file it stands in no more.
     pub(crate) left: Vec<(StepId, Source)>,
+    /// The steps whose write stopped and that a reading showed whole, or
+    /// turned back, each with the file that this changed.
+    found: Vec<(StepId, Source)>,
     /// The last write, when it stopped before it replaced the todo file: the
     /// last yank follows it once a reading shows it whole. A later write
     /// ends that, as the files may look so by chance after it.
@@ -211,6 +219,11 @@ impl History {
         let step = NonZeroU32::MIN.saturating_add(self.next);
         self.next = step.get();
         StepId(step)
+    }
+
+    /// The last [`Step::stamp`] given.
+    pub(crate) const fn now(&self) -> u32 {
+        self.next
     }
 
     /// Keeps what a paste, a new step, gave the lines it put in.
@@ -263,10 +276,9 @@ impl History {
         self.ended = true;
     }
 
-    /// The record of the step `id`, while it is to be undone.
-    pub(crate) fn to_undo(&self, id: StepId) -> Option<&UndoRecord> {
-        let step = self.undo.iter().rfind(|s| s.id == id);
-        step.map(|s| &s.rec)
+    /// The step `id`, while it is to be undone.
+    pub(crate) fn to_undo(&self, id: StepId) -> Option<&Step> {
+        self.undo.iter().rfind(|s| s.id == id)
     }
 
     /// Whether the files may show a step that `way` is to turn, or turns
@@ -283,7 +295,7 @@ impl History {
     pub(crate) fn ended(&mut self) -> Option<Vec<StepId>> {
         let steps = self.undo.iter().chain(&self.redo);
         let still = steps.filter(|s| s.halted() || s.half).map(|s| s.id);
-        std::mem::take(&mut self.ended).then(|| still.collect())
+        mem::take(&mut self.ended).then(|| still.collect())
     }
 
     /// Makes each step kept half undone that `snap` shows whole a step like
@@ -307,7 +319,9 @@ impl History {
         let steps = steps.filter(|s| !s.half);
         let mut whole = None;
         for step in steps.chain(&mut self.dropped) {
+            let file = step.rec.unwritten;
             if step.rec.seen(snap) {
+                self.found.extend(file.map(|file| (step.id, file)));
                 // whole, it is no more to be turned back
                 self.ended |= step.was.take().is_some();
                 whole = self.owed.take_if(|by| by.id() == step.id).or(whole);
@@ -330,6 +344,11 @@ impl History {
             let back: Vec<_> = back.collect();
             let followed = |s: &&Step| s.rec.unwritten != Some(Source::Todo);
             turned.extend(back.iter().filter(followed).map(|s| s.id));
+            let wrote = |s: &Step| {
+                let not = s.rec.unwritten?;
+                Some((s.id, not.pick(Source::Done, Source::Todo)))
+            };
+            self.found.extend(back.iter().filter_map(wrote));
             let stack = self.stack(way.back());
             for step in back.into_iter().filter_map(Step::turned_back) {
                 // a step put there since lies above it
@@ -516,6 +535,27 @@ impl Model {
         }
     }
 
+    /// Has the last yank count the files that readings found changed by a
+    /// write of ours that had stopped.
+    pub(crate) fn count_found(&mut self) {
+        let found = mem::take(&mut self.hist.found);
+        if found.is_empty() {
+            return;
+        }
+        self.settle_owed();
+        let mut either = self.hist.either.take();
+        for (id, file) in found {
+            let Some(step) = self.hist.held().find(|step| step.id == id)
+            else {
+                continue;
+            };
+            for yank in self.clip.iter_mut().chain(either.as_deref_mut()) {
+                yank.recount(&step.rec, |of| of == file, None);
+            }
+        }
+        self.hist.either = either;
+    }
+
     /// Drops the top step of the stack `way` turns, refused for `code`. Of
     /// the links that one refused for a loop cut or took, a paste leaves off
     /// those that would be on a loop.
@@ -578,6 +618,7 @@ impl Model {
             record: &record,
             touched: &touched,
             step: Stepped::Rewound(step.id, way),
+            back: self.hist.past.put_back(step.id),
             stands,
         };
         self.land(snap, clock, Some(&wrote));

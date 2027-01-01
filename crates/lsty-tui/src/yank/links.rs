@@ -4,8 +4,8 @@
 use std::{
     cell::{Cell, LazyCell},
     cmp::Reverse,
-    collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
-    hash::{BuildHasherDefault, DefaultHasher, Hasher},
+    collections::{VecDeque, hash_map::Entry},
+    hash::{DefaultHasher, Hasher},
     iter,
     sync::Arc,
 };
@@ -20,13 +20,13 @@ use super::{
     Given, Past, Unlinked, Yank,
     kept::{Apart, Found, Kept, Mark, Older, Turns, cuts},
     owed::{Cut, own_words},
-    texts::FEW,
+    texts::{FEW, Map, Set},
     waits_for,
 };
-use crate::{history::StepId, retell::Quick};
+use crate::history::StepId;
 
 /// Where each task kept is, by its line or its names, which are numbers.
-type Places<K> = HashMap<K, usize, BuildHasherDefault<Quick>>;
+type Places<K> = Map<K, usize>;
 
 /// The dependents that deletes of lines of the yank with one id unlinked,
 /// each once, followed through later writes. They go in with the line
@@ -174,9 +174,6 @@ impl Links {
     pub(super) fn join(&mut self, new: Self, of: impl Fn(StepId) -> bool) {
         let same = self.same(&new);
         let more = same.iter().filter(|at| at.is_none()).count();
-        // Most often all are here, and who took them is not asked.
-        let has = (more > 0).then(|| self.turns().map(Turns::owner));
-        let has: HashSet<_> = has.into_iter().flatten().collect();
         self.names.extend(new.names);
         let base = u32::try_from(self.older.len()).ok();
         let moved = |at: Option<u32>| at?.checked_add(base?);
@@ -194,20 +191,17 @@ impl Links {
             kept.link.older = moved(kept.link.older);
             let older = &mut self.older;
             let to = at.and_then(|at| self.kept.get_mut(at));
-            if let Some(to) = to.filter(|to| !to.is_apart(&kept)) {
+            if let Some(to) = to {
                 to.add(&kept, older, |t| of(t.owner()));
-            } else if kept
-                .only(older, |t| of(t.owner()) && !has.contains(&t.owner()))
-            {
+            } else if kept.only(older, |t| of(t.owner())) {
                 self.kept.push(kept);
             }
         }
     }
 
     /// Where the task of each of `new` is among these, if it is. Two on one
-    /// line are one task, by whatever names; two on two lines are two. Where
-    /// the line of one is not known, they are one by a name of both, or else
-    /// as [`Self::same_cut`] tells.
+    /// line are one task, by whatever names. Where none here is on its line,
+    /// they are one by a name of both, or else as [`Self::same_cut`] tells.
     fn same(&self, new: &Self) -> Vec<Option<usize>> {
         let by_line = LazyCell::new(|| {
             let all = self.kept.iter().zip(0..);
@@ -225,13 +219,9 @@ impl Links {
         let place = |kept: &Kept| {
             let here = self.kept.get(next).filter(|k| k.task == kept.task);
             let sure = |k: &Kept| kept.link.lost || k.nr() == kept.nr();
-            let fits = |at: &usize| {
-                self.kept.get(*at).is_some_and(|k| !k.is_apart(kept))
-            };
             let named = || {
-                let all = kept.names(&new.older);
-                let mut all = all.filter_map(|name| by_name.get(&name));
-                all.find(|at| fits(at)).copied()
+                let mut all = kept.names(&new.older);
+                all.find_map(|name| by_name.get(&name)).copied()
             };
             let at = if here.is_some_and(sure) {
                 Some(next)
@@ -251,15 +241,15 @@ impl Links {
 
     /// Finds in `same` those of `new` that have no name here: the undo of a
     /// paste does not tell the line of the cut it hangs back. One here is the
-    /// same task if one cut left both with one text, unless they are known to
-    /// be on two lines. Each is the task of one of `new` at most.
+    /// same task if one cut left both with one text. Each is the task of at
+    /// most one of `new`.
     fn same_cut(&self, new: &Self, same: &mut [Option<usize>]) {
-        let mut taken: HashSet<_> = same.iter().flatten().copied().collect();
-        let mut left: HashMap<_, VecDeque<_>> = HashMap::new();
+        let mut taken: Set<_> = same.iter().flatten().copied().collect();
+        let mut left: Map<_, VecDeque<_>> = Map::default();
         let free = self.kept.iter().enumerate();
         for (at, kept) in free.filter(|(at, _)| !taken.contains(at)) {
             for cut in kept.left(&self.older) {
-                left.entry(cut).or_default().push_back((at, kept));
+                left.entry(cut).or_default().push_back(at);
             }
         }
         let rest = new.kept.iter().zip(same).filter(|(_, at)| at.is_none());
@@ -267,13 +257,10 @@ impl Links {
         // A lost one fits any, so it comes last.
         rest.sort_by_key(|(kept, _)| kept.link.lost);
         for (kept, same) in rest {
-            let fits = |(at, had): &(usize, &Kept)| {
-                !taken.contains(at) && !had.is_apart(kept)
-            };
+            let free = |at: &usize| !taken.contains(at);
             let by_cut = |cut| {
                 let all = left.get_mut(&cut)?;
-                let (at, _) = all.remove(all.iter().position(fits)?)?;
-                Some(at)
+                all.remove(all.iter().position(free)?)
             };
             *same = kept.left(&new.older).find_map(by_cut);
             taken.extend(*same);
@@ -294,8 +281,7 @@ impl Links {
             return;
         }
         let older = &self.older;
-        let mut held: HashSet<_> =
-            self.kept.iter().filter_map(Kept::nr).collect();
+        let mut held: Set<_> = self.kept.iter().filter_map(Kept::nr).collect();
         let lost = self.kept.iter_mut().filter(|k| k.nr().is_none());
         let lost = lost.filter_map(|kept| {
             let ours = |t: &Turns| t.usable() && t.by(step);
@@ -311,7 +297,7 @@ impl Links {
         if lost.is_empty() {
             return;
         }
-        let mut free: HashMap<_, VecDeque<_>> = HashMap::new();
+        let mut free: Map<_, VecDeque<_>> = Map::default();
         let off = off();
         let names = self.names.iter().map(|id| &**id);
         let took = iter::once(id).chain(names).filter_map(|id| off.get(id));
@@ -331,7 +317,7 @@ impl Links {
 
     /// Whether no two of these are on one line.
     fn each_once(&self) -> bool {
-        let mut on = HashSet::new();
+        let mut on = Set::default();
         let mut known = self.kept.iter().filter_map(Kept::nr);
         known.all(|nr| on.insert(nr))
     }
@@ -533,7 +519,7 @@ fn lost_of<'k>(cuts: &'k [Held<'_>]) -> Option<&'k Kept> {
 /// another before it, and of that one: two yanks may have other names for one
 /// task, which they then lost in the same place with the same text.
 fn twins(kept: &[Held<'_>]) -> Vec<(usize, usize)> {
-    let mut first = HashMap::new();
+    let mut first = Map::default();
     let tasks = kept.chunk_by(one_task).enumerate();
     let twins = tasks.filter_map(|(at, cuts)| {
         let lost = lost_of(cuts)?;
@@ -551,7 +537,7 @@ fn twins(kept: &[Held<'_>]) -> Vec<(usize, usize)> {
 /// but where one yank has both they are two, and that one is lost: of lines
 /// with one text, two yanks may have taken different ones for it.
 fn one_each(kept: &mut [Held<'_>], found: &mut [Option<&Relink>]) {
-    let mut taken = HashSet::new();
+    let mut taken = Set::default();
     for (cuts, link) in kept.chunk_by_mut(one_task).zip(found) {
         let Some(nr) = link.map(|l| l.nr) else {
             continue;
@@ -671,7 +657,7 @@ pub(super) struct Cutting<'a> {
     /// The dependents of each id it took out.
     off: &'a Unlinked<'a>,
     /// What the pastes gave, when the step is the undo of one, by the id.
-    given: HashMap<&'a [u8], &'a Given>,
+    given: Map<&'a [u8], &'a Given>,
     looped: &'a [StepId],
     /// How many of the ids no line has yet.
     pub(super) left: usize,
@@ -712,8 +698,7 @@ impl<'a> Cutting<'a> {
         });
         // If not, an outside edit came between, and nothing tells lines with
         // one text apart: each is loose only if all of them are.
-        let mut by_text =
-            HashMap::<_, _, BuildHasherDefault<Quick>>::default();
+        let mut by_text = Map::default();
         for (_, text, mark) in apart.iter().filter(|_| !as_read) {
             let all = by_text.entry(&**text).or_insert((0_usize, Mark::Loose));
             *all = (all.0 + 1, all.1.min(marked(*mark).mark));

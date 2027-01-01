@@ -1622,18 +1622,35 @@ fn a_kept_dependent_through_an_outside_change() {
     let blanked = BLANKED_EDITS.iter().map(|&(b, a, (writes, want, said))| {
         one(b, format!("{a}Gp"), (writes, want, said.to_owned()))
     });
-    paste_after(rows.chain(blanked).chain(counted(COUNTED_EDITS)));
+    let runs = rows.chain(blanked).chain(counted(COUNTED_EDITS));
+    paste_after(runs.clone(), true);
+    paste_after(runs, false);
 }
 
-// The same, where the undos of the cuts were refused.
+// The same, where the undos of the cuts were refused. Each way to read is a
+// test of its own, as is the next table's: one of both takes too long.
 #[test]
 fn a_kept_dependent_through_refused_undos() {
-    paste_after(counted(REFUSED_EDITS));
+    paste_after(counted(REFUSED_EDITS), true);
+}
+
+#[test]
+fn a_kept_dependent_through_refused_undos_unread() {
+    paste_after(counted(REFUSED_EDITS), false);
 }
 
 // The same, where a link came back and was taken off again.
 #[test]
 fn a_kept_dependent_through_later_cuts() {
+    paste_after(later_cuts(), true);
+}
+
+#[test]
+fn a_kept_dependent_through_later_cuts_unread() {
+    paste_after(later_cuts(), false);
+}
+
+fn later_cuts() -> impl Iterator<Item = Run> {
     let back = BACK_EDITS.iter().flat_map(|&(list, yanks, (b, a, edit))| {
         let (writes, want, said) = edit;
         yanks.map(|yank| {
@@ -1641,7 +1658,7 @@ fn a_kept_dependent_through_later_cuts() {
             ((list, yank), (b, a.to_owned(), edit))
         })
     });
-    paste_after(counted(AGAIN_EDITS).chain(back));
+    counted(AGAIN_EDITS).chain(back)
 }
 
 /// A list and the keys of its cut, then the keys before and after the writes
@@ -1651,7 +1668,7 @@ type Run = (
     (&'static str, String, (Writes, &'static str, String)),
 );
 
-fn counted(edits: &'static [Counted]) -> impl Iterator<Item = Run> {
+fn counted(edits: &'static [Counted]) -> impl Iterator<Item = Run> + Clone {
     edits.iter().flat_map(|&(list, cut, rows)| {
         rows.iter().map(move |&(b, a, (writes, want, said))| {
             let edit = (writes, want, said.to_owned());
@@ -1660,10 +1677,9 @@ fn counted(edits: &'static [Counted]) -> impl Iterator<Item = Run> {
     })
 }
 
-/// Plays each run twice, with the last write read before the paste and not.
-fn paste_after(runs: impl Iterator<Item = Run>) {
-    let runs = runs.flat_map(|row| [(row.clone(), true), (row, false)]);
-    for (((list, cut), (before, after, edit)), read) in runs {
+/// Plays each run, with the last write `read` before the paste or not.
+fn paste_after(runs: impl Iterator<Item = Run>, read: bool) {
+    for ((list, cut), (before, after, edit)) in runs {
         let (writes, want, said) = edit;
         let name =
             format!("{list:?} {cut} {before} {writes:?} {after}, read {read}");

@@ -1,6 +1,9 @@
 //! Texts looked up by what they are: few by comparison, many by a hash.
 
-use std::{collections::HashMap, hash::BuildHasherDefault};
+use std::{
+    collections::{HashMap, HashSet},
+    hash::BuildHasherDefault,
+};
 
 use crate::retell::Quick;
 
@@ -8,12 +11,24 @@ use crate::retell::Quick;
 /// a hash of each line then costs more.
 pub(crate) const FEW: usize = 24;
 
+/// A map from texts, or from numbers. A hash of each line of a long list
+/// costs more by the standard hasher than all else a step asks of it.
+pub(crate) type Map<K, V> = HashMap<K, V, BuildHasherDefault<Quick>>;
+
+/// A set of texts, or of numbers ([`Map`]).
+pub(crate) type Set<K> = HashSet<K, BuildHasherDefault<Quick>>;
+
+/// A map with room for `n`: one that grows hashes each again.
+pub(crate) fn room<K, V>(n: usize) -> Map<K, V> {
+    Map::with_capacity_and_hasher(n, BuildHasherDefault::default())
+}
+
 /// Texts that differ, each with its place.
 #[derive(Default)]
 pub(super) struct Texts<'a> {
     pub(super) all: Vec<&'a [u8]>,
     /// The places by text, once they are more than [`FEW`].
-    hashed: HashMap<&'a [u8], usize, BuildHasherDefault<Quick>>,
+    hashed: Map<&'a [u8], usize>,
 }
 
 impl<'a> Texts<'a> {

@@ -580,7 +580,9 @@ const WOULD_LOOP: &str = " would be a dependency cycle";
 /// `dep:` is not restored. It is one text up to a task it names, as one paste
 /// may say this of thousands of ids.
 fn unrestored<'a>(mut w: W<'a>, all: &'a [Losses]) -> W<'a> {
-    let mut text = String::new();
+    // the words from one task to the next fit it: one growing takes three
+    let empty = || String::with_capacity(64);
+    let mut text = empty();
     for l in all {
         if l.gone > 0 {
             dependents(
@@ -593,16 +595,16 @@ fn unrestored<'a>(mut w: W<'a>, all: &'a [Losses]) -> W<'a> {
             dependents(&mut text, (&l.id, l.lost), [" changed since; "; 2]);
         }
         if !l.changed.is_empty() {
-            w = w.t(mem::take(&mut text)).list(&l.changed);
+            w = w.t(mem::replace(&mut text, empty())).list(&l.changed);
             text.push_str(" changed since; ");
         }
         if !l.path.is_empty() {
-            w = w.t(mem::take(&mut text)).arrows(&l.path);
+            w = w.t(mem::replace(&mut text, empty())).arrows(&l.path);
             text.push_str(WOULD_LOOP);
             text.push_str("; ");
         }
         if !l.looped.is_empty() {
-            w = w.t(mem::take(&mut text)).list(&l.looped);
+            w = w.t(mem::replace(&mut text, empty())).list(&l.looped);
             text.push_str(" would be on one too; ");
         }
         if leaves_off(l) {

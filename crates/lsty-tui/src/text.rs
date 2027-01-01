@@ -93,16 +93,46 @@ pub(crate) fn width(spans: &[Span<'_>]) -> usize {
 /// The longest start of `s` made of whole grapheme clusters that fits in
 /// `w` cells.
 pub(crate) fn prefix(s: &str, w: usize) -> &str {
+    start_within(s, w).0
+}
+
+/// [`prefix`], and the cells it takes. Out of line, so that the callers
+/// hold only their check for ASCII.
+#[inline(never)]
+fn start_within(s: &str, w: usize) -> (&str, usize) {
     let mut used = 0;
-    let mut end = 0;
-    for (at, grapheme) in s.grapheme_indices(true) {
-        used += cells_of(grapheme);
-        if used > w {
-            break;
+    let mut each = s.graphemes(true);
+    while let Some(grapheme) = each.next() {
+        let cells = cells_of(grapheme);
+        if used + cells > w {
+            let end = s.len() - each.as_str().len() - grapheme.len();
+            return (&s[..end], used);
         }
-        end = at + grapheme.len();
+        used += cells;
+        // looked for only here, so that a rule costs no more for it
+        let plain = match grapheme.len() {
+            1 => plain_start(each.as_str(), w - used),
+            _ => 0,
+        };
+        if plain > 0 {
+            used += plain;
+            each = each.as_str()[plain..].graphemes(true);
+        }
     }
-    s.get(..end).unwrap_or_default()
+    (s, used)
+}
+
+/// How many characters of ASCII, `most` or fewer, `s` starts with that are
+/// each a cluster of one cell: the last one before other text may be one with
+/// its start. Most text holds few others, and a cluster costs far more to
+/// find. No more of `s` is read, as it can be far longer than `most`.
+fn plain_start(s: &str, most: usize) -> usize {
+    let plain = |b: &u8| matches!(b, b' '..=b'~');
+    let run = s.bytes().take(most).take_while(plain).count();
+    match s.as_bytes().get(run) {
+        Some(next) if !next.is_ascii() => run.saturating_sub(1),
+        _ => run,
+    }
 }
 
 /// The longest end of `s` made of whole grapheme clusters that fits in
@@ -242,7 +272,7 @@ pub(crate) fn width_of(text: &str) -> usize {
     if text.is_ascii() {
         text.len()
     } else {
-        cells_of_clusters(text)
+        start_within(text, usize::MAX).1
     }
 }
 
@@ -252,20 +282,8 @@ fn within(text: &str, w: usize) -> Option<usize> {
     if text.is_ascii() {
         return Some(text.len()).filter(|&cells| cells <= w);
     }
-    clusters_within(text, w)
-}
-
-/// Out of line, as [`cells_of_clusters`] is.
-#[inline(never)]
-fn clusters_within(text: &str, w: usize) -> Option<usize> {
-    let mut each = text.graphemes(true).map(cells_of);
-    each.try_fold(0, |used, cells| Some(used + cells).filter(|&all| all <= w))
-}
-
-/// Out of line, so that the callers hold only the check above.
-#[inline(never)]
-fn cells_of_clusters(text: &str) -> usize {
-    text.graphemes(true).map(cells_of).sum()
+    let (start, cells) = start_within(text, w);
+    (start.len() == text.len()).then_some(cells)
 }
 
 /// The cells the grapheme cluster `g` takes as drawn. A cluster of one

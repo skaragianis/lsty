@@ -335,8 +335,19 @@ fn walk(tx: &mut Tx, seed: u64, orig_len: usize) {
                 } else {
                     orig_len
                 };
-                let expect = model_insert(file, orig_len, after);
-                file.insert(after, Arc::from(&b"new"[..]), Path::Action);
+                let index = file.rows().len();
+                let mut expect = model_insert(file, orig_len, after);
+                // the others of a block follow its first
+                let at = expect.iter().position(|&i| i == index);
+                let block = index..index + 1 + rng.below(3);
+                let others = block.clone().skip(1);
+                let next = at.map_or(0, |at| at + 1);
+                expect.splice(next..next, others);
+                for _ in block.clone() {
+                    let new = Arc::from(&b"new"[..]);
+                    file.hold(Row::added(new, Path::Action, None));
+                }
+                assert_eq!(file.place(after, index), block, "step {step}");
                 assert_eq!(file.order(), expect, "step {step}");
             }
         }

@@ -509,6 +509,11 @@ pub(crate) struct Wrote<'a> {
     pub(crate) touched: &'a [Touched],
     /// Which write it is, and whether it is an undo or a redo.
     pub(crate) step: Stepped,
+    /// Of an undo or a redo of a paste, the dropped step whose lines the
+    /// paste put back ([`Past::put_back`]).
+    ///
+    /// [`Past::put_back`]: crate::yank::Past::put_back
+    pub(crate) back: Option<u32>,
     /// The file it stopped before, when the list shown is what stands.
     pub(crate) stands: Option<Stands<'a>>,
 }
@@ -560,6 +565,20 @@ struct FileMap {
     nearest: Vec<Option<usize>>,
 }
 
+/// Where each line of a file that `file` wrote went: exactly, by its record
+/// ([`FileMap::written`]). `None` for one it took out.
+pub(crate) fn followed(file: &FileRecord) -> Vec<Option<usize>> {
+    let mut plain = file.pre_to(|to| to.map(Nr::index));
+    let kept = [ChangeKind::Moved, ChangeKind::Changed];
+    let out = file.changes.iter().filter(|c| !kept.contains(&c.kind));
+    for nr in out.filter_map(|c| c.nr_before) {
+        if let Some(to) = plain.get_mut(nr.index()) {
+            *to = None;
+        }
+    }
+    plain
+}
+
 impl FileMap {
     /// The map `plain` to a file of `after` lines, with the lookups that
     /// `track` and `place` use.
@@ -588,17 +607,9 @@ impl FileMap {
     /// lines it did not stage.
     fn written(file: &FileRecord) -> Self {
         let gone = file.pre_to(|to| vanished(file, to));
-        let mut plain = file.pre_to(|to| to.map(Nr::index));
-        let kept = [ChangeKind::Moved, ChangeKind::Changed];
-        let out = file.changes.iter().filter(|c| !kept.contains(&c.kind));
-        for nr in out.filter_map(|c| c.nr_before) {
-            if let Some(to) = plain.get_mut(nr.index()) {
-                *to = None;
-            }
-        }
         Self {
             gone,
-            ..Self::plain(plain, file.post().len())
+            ..Self::plain(followed(file), file.post().len())
         }
     }
 

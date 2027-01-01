@@ -365,14 +365,15 @@ impl Kept {
         iter::once(self.task).chain(all)
     }
 
-    /// Each cut of it and the text that left, the last first.
+    /// Each cut of it that stands and the text that left, the last first.
     pub(super) fn left<'a>(
         &'a self,
         older: &'a [Older],
     ) -> impl Iterator<Item = (StepId, &'a Arc<[u8]>)> {
         let old = cuts(older, self.link.older);
-        let old = old.map(|old| (old.turns.cut.step, &old.link.after));
-        iter::once((self.turns.cut.step, &self.link.after)).chain(old)
+        let old = old.map(|old| (old.turns.cut, &old.link.after));
+        let all = iter::once((self.turns.cut, &self.link.after)).chain(old);
+        all.filter_map(|(cut, left)| cut.on.then_some((cut.step, left)))
     }
 
     /// Puts those of the cuts of `older` from `next` on that are `ours` among
@@ -465,13 +466,6 @@ impl Kept {
     /// The number of its line, while it is known.
     pub(super) fn nr(&self) -> Option<Nr> {
         self.link.nr.filter(|_| !self.link.lost)
-    }
-
-    /// Whether it and `other` are known to be two: on two lines, or the one
-    /// on none any more.
-    pub(super) fn is_apart(&self, other: &Self) -> bool {
-        let (one, two) = (&self.link, &other.link);
-        !one.lost && !two.lost && one.nr != two.nr
     }
 
     /// The link as a paste takes it, if it does. A line that is out is on no

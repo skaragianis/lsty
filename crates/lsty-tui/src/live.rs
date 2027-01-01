@@ -191,6 +191,9 @@ pub(crate) struct Live {
     pub(crate) wrote: bool,
     /// Whether the last yank already stands in the reading shown next.
     pub(crate) landed: bool,
+    /// The list a write left that stopped where the files cannot be read:
+    /// the yanks stand in it, not in the list shown, until the next reading.
+    pub(crate) unshown: Option<Snapshot>,
     /// Whether the input being handled is a `:` line typed without the
     /// range, which does not run over the tasks selected.
     pub(crate) unranged: bool,
@@ -425,8 +428,16 @@ impl Model {
             yanks.for_each(|yank| yank.read(&landing));
         }
         self.live.landed |= now.is_some();
-        let landed = !unread && self.install(snap, clock, wrote);
-        if let Some(wrote) = wrote.filter(|_| !owed) {
+        let follows = wrote.filter(|_| !owed);
+        if let Some(wrote) = wrote {
+            self.count_wrote(wrote);
+        }
+        if unread {
+            self.follow_unshown(follows, snap);
+            return false;
+        }
+        let landed = self.install(snap, clock, wrote);
+        if let Some(wrote) = follows {
             self.keep_links(wrote);
         }
         landed

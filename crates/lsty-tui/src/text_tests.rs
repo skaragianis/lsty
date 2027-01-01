@@ -2,9 +2,11 @@ use std::borrow::Cow;
 
 use lsty_core::visible::visible;
 use ratatui::{buffer::Buffer, layout::Rect, style::Style};
+use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::text::{
-    Span, cut, ending, fit, head, pad, prefix, scrolled, width, width_of,
+    Span, cells_of, cut, ending, fit, head, pad, prefix, scrolled, width,
+    width_of,
 };
 
 fn plain(text: &str) -> Vec<Span<'_>> {
@@ -43,6 +45,23 @@ fn wide_characters_count_double_and_are_not_split() {
         .map(|s| s.text.as_ref())
         .collect();
     assert_eq!(text, "買い…");
+}
+
+/// A start ends between two clusters, in or next to a run of ASCII.
+#[test]
+fn a_start_has_the_clusters_that_fit() {
+    const TEXT: &str =
+        "ab → e\u{301}x買 1\u{200d}— 1\u{fe0f}\u{20e3} 👩\u{200d}💻z";
+    let clusters = || TEXT.graphemes(true);
+    for w in 0..=width_of(TEXT) + 1 {
+        let mut used = 0;
+        let fits = clusters().take_while(|g| {
+            used += cells_of(g);
+            used <= w
+        });
+        assert_eq!(prefix(TEXT, w), fits.collect::<String>(), "width {w}");
+    }
+    assert_eq!(width_of(TEXT), clusters().map(cells_of).sum::<usize>());
 }
 
 #[test]

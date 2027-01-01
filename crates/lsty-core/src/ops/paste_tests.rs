@@ -240,11 +240,12 @@ const CASES: [Case; 24] = [
     },
     Case {
         name: "a copy of a line with a dangling dep is kept",
-        todo: "A id:x dep:zz\n",
-        lines: &[("A id:x dep:zz", Some(1))],
-        below: Some("1"),
-        file: "A id:x dep:zz\n2026-09-29 A dep:zz\n",
-        said: &["pasted 1 task"],
+        todo: "A id:x dep:zz\nB dep:zz\n",
+        lines: &[("A id:x dep:zz", Some(1)), ("B dep:zz", Some(1))],
+        below: Some("2"),
+        file: "A id:x dep:zz\nB dep:zz\n\
+               2026-09-29 A dep:zz\n2026-09-29 B dep:zz\n",
+        said: &["pasted 2 tasks"],
     },
     Case {
         name: "the dangling dep of the first of twins is kept",
@@ -676,6 +677,13 @@ fn one_loose() -> Vec<Loose> {
             "A id:a\nB id:b\n2026-09-29 A dep:b id:aaaa\n",
             &["2 → 3 → 2 would be a dependency cycle; dep:a not restored"],
         ),
+        // to a copy, whose `dep:` the line it copies has too
+        at_end(
+            "A id:a dep:b\nB id:b\n",
+            vec![a_on_b()],
+            "A id:a dep:b\nB id:b\n2026-09-29 A dep:b id:aaaa\n",
+            &["2 → 3 → 2 would be a dependency cycle; dep:a not restored"],
+        ),
         // to the one of two that is moved
         at_end(
             "\nB id:b\n",
@@ -718,6 +726,8 @@ fn many_loose() -> Vec<Loose> {
 
 /// Pastes of lines whose links are on a loop together, or on one each.
 fn several_loose() -> Vec<Loose> {
+    let a_on_y = || loose(unlinked_by("A id:a dep:y", 3, "X id:x dep:a"));
+    let b_on_x = || unlinked_by("B id:b dep:x", 4, "Y id:y dep:b");
     let k = |raw| {
         loose(own_with(
             raw,
@@ -728,10 +738,7 @@ fn several_loose() -> Vec<Loose> {
         // only together on a loop: both, or the one that is loose
         at_end(
             "\n\nX id:x\nY id:y\n",
-            vec![
-                loose(unlinked_by("A id:a dep:y", 3, "X id:x dep:a")),
-                loose(unlinked_by("B id:b dep:x", 4, "Y id:y dep:b")),
-            ],
+            vec![a_on_y(), loose(b_on_x())],
             "\n\nX id:x\nY id:y\nA id:a dep:y\nB id:b dep:x\n",
             &["3 → 5 → 4 → 6 → 3 would be a dependency cycle; \
                dep:a not restored; \
@@ -739,15 +746,25 @@ fn several_loose() -> Vec<Loose> {
         ),
         at_end(
             "\n\nX id:x\nY id:y\n",
-            vec![
-                loose(unlinked_by("A id:a dep:y", 3, "X id:x dep:a")),
-                unlinked_by("B id:b dep:x", 4, "Y id:y dep:b"),
-            ],
+            vec![a_on_y(), b_on_x()],
             "\n\nX id:x\nY id:y dep:b\nA id:a dep:y\nB id:b dep:x\n",
             &[
                 "relinked 4",
                 "3 → 5 → 4 → 6 → 3 would be a dependency cycle; \
                  dep:a not restored",
+            ],
+        ),
+        // on two loops: the one named is of the first line
+        at_end(
+            "\n\nX id:x\nY id:y\n",
+            vec![
+                loose(unlinked_by("B id:b dep:y", 4, "Y id:y dep:b")),
+                loose(unlinked_by("A id:a dep:x", 3, "X id:x dep:a")),
+            ],
+            "\n\nX id:x\nY id:y\nB id:b dep:y\nA id:a dep:x\n",
+            &[
+                "4 → 5 → 4 would be a dependency cycle; dep:b not restored; \
+               3 would be on one too; dep:a not restored",
             ],
         ),
         // one dependent on two loops, and on one of two lines
@@ -1002,10 +1019,15 @@ fn an_id_held_in_the_done_file_makes_a_copy() {
 
 #[test]
 fn a_pasted_dep_must_name_a_task() {
-    // A stale copy, and a cut line whose target went while it was held.
-    for todo in ["B id:b\n", "C\n"] {
+    // A stale copy, and a cut line, with an id or none, whose target went
+    // while it was held.
+    for (todo, line) in [
+        ("B id:b\n", "B id:b dep:a"),
+        ("C\n", "B id:b dep:a"),
+        ("C\n", "B dep:a"),
+    ] {
         let dir = folder(todo, None);
-        let lines = [own("B id:b dep:a")];
+        let lines = [own(line)];
         let err = paste_at(&dir, &lines, &Place::End).expect_err("refused");
         assert_eq!(err.code(), Code::NoTask);
         assert_eq!(dir.todo(), todo);

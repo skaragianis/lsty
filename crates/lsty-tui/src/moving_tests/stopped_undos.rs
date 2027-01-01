@@ -2,13 +2,13 @@
 //! yank then, with its links.
 
 use super::{
-    BackAgain, CANNOT, DONE, DONE_LIST,
+    BackAgain, CANNOT, DONE, DONE_HELD, DONE_LIST,
     Do::{
-        Copied, EndIfRead, Hold, Keys, Lock, Opened, Read, Rows, Write,
-        WriteDone,
+        Copied, Copies, EndIfRead, Hold, Keys, Lock, Opened, Read, Rows,
+        Write, WriteDone,
     },
-    Edited, Held, LINKS, LOST, REDONE, StoppedCut, Stops, TEXT, TODO_HELD,
-    Unread,
+    Edited, Held, LINKS, LOST, REDONE, ShutTodo, StoppedCut, Stops, TEXT,
+    TODO_HELD, Taken, Unread,
 };
 
 const ON_LOOP: &str = "Alpha id:a dep:b\nBeta id:b dep:a\nC\n";
@@ -97,6 +97,77 @@ pub(super) const ROWS: &[StoppedCut] = &[
             "Old started:2026-09-29T0900Z\n(B) 2026-09-29 id:t001\nAlpha \
              id:a\nBeta dep:a\n",
             "x 2026-09-01 Other\n",
+        ],
+    ),
+    // also where one that reads the same stood beside it all along
+    (
+        TEXT,
+        &[
+            WriteDone("x 2026-09-01 pri:B\nx 2026-09-01 pri:B\n"),
+            Read,
+            Keys("jVjjd", "3 tasks changed", (1, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("<Esc>u", UNDO_HELD, (0, 1)),
+            Hold(None),
+            WriteDone("x 2026-09-01 pri:B\n"),
+            Keys("<Esc>ggyy", "yanked 1 task", (0, 1)),
+            Keys(
+                "<C-r>",
+                "can't redo: the list changed — look again; p pastes the \
+                 lost text, if any; did not finish the write that stopped: \
+                 done.txt changed since",
+                (0, 0),
+            ),
+            Copied("Old"),
+            Keys("p", "pasted 1 task", (1, 0)),
+        ],
+        [
+            "Old\n(B) 2026-09-29 id:t001\nAlpha id:a\nBeta dep:a\n",
+            "x 2026-09-01 pri:B\n",
+        ],
+    ),
+    // Of lines cut that read alike, as one of the done file does, a paste
+    // after a later cut that stopped moves as many as the todo file misses.
+    (
+        "A id:a\nx 2026-09-01 pri:B\nx 2026-09-01 pri:B\n\
+         x 2026-09-01 pri:B\nD dep:a\nE dep:b\nB id:b\n",
+        &[
+            Keys("Vjjjd", "4 tasks changed; unblocked 1", (1, 0)),
+            Write("D q\nE dep:b\nB id:b\nx 2026-09-01 pri:B\n"),
+            Read,
+            Keys("<Esc>u", LOST, (0, 0)),
+            Write(
+                "x 2026-09-01 pri:B\nD q\nE dep:b\nB id:b\n\
+                 x 2026-09-01 pri:B\n",
+            ),
+            Read,
+            Hold(Some(&Held("done.txt"))),
+            Keys("GkVkk:del<CR>", UNDO_HELD, (1, 0)),
+            Hold(None),
+            Write("x 2026-09-01 pri:B\nD q\nE now on\n"),
+            Read,
+            Keys(
+                "u",
+                "can't undo: the list changed — look again; p pastes the \
+                 lost text, if any; did not finish the write that stopped: \
+                 todo.txt changed since",
+                (0, 0),
+            ),
+            Write("x 2026-09-01 pri:B\nx 2026-09-01 pri:B\nD q\nE now on\n"),
+            Read,
+            Copies("Other"),
+            Keys(
+                "Gp",
+                "pasted 4 tasks (3 tasks moved); a dependent of a changed \
+                 since; dep:a not restored; a dependent of b changed since; \
+                 dep:b not restored",
+                (1, 0),
+            ),
+        ],
+        [
+            "x 2026-09-01 pri:B\nx 2026-09-01 pri:B\nD q\nE now on\n\
+             A id:a\nx 2026-09-01 pri:B\n(B) 2026-09-29 id:t001\nB id:b\n",
+            DONE_LIST,
         ],
     ),
     // A `p` that ends it pastes the yank as it was; the next has the line.
@@ -452,8 +523,8 @@ pub(super) const ROWS: &[StoppedCut] = &[
             "\nx 2026-09-01 Archived\n",
         ],
     ),
-    // Of one text, the line yanked from the done file goes in as a copy, and
-    // the one of the todo file that the refused undo adds is moved.
+    // Of one text, the line of the todo file that the refused undo adds is
+    // none of the yanked one of the done file: it is moved.
     (
         "A id:a\nx 2026-09-01 pri:B\nx 2026-09-01 pri:B\nC dep:a\n",
         &[
@@ -464,13 +535,584 @@ pub(super) const ROWS: &[StoppedCut] = &[
             Keys("u", LOST, (0, 0)),
             Keys(
                 "ggp",
+                "moved 3 tasks; a dependent of a changed since; dep:a not \
+                 restored",
+                (1, 0),
+            ),
+        ],
+        [
+            "C z\nA id:a\nx 2026-09-01 pri:B\nx 2026-09-01 pri:B\n",
+            "x 2026-09-01 Other\n",
+        ],
+    ),
+    // Nor is it counted with those of the todo file when one more is written
+    // there: each is moved once.
+    (
+        "B dep:a\nA id:a\nx 2026-09-01 pri:B\n",
+        &[
+            Keys("jVjjd", "3 tasks changed; unblocked 1", (1, 0)),
+            Write("B q\n\n\nx 2026-09-01 pri:B +p\n"),
+            WriteDone("x 2026-09-01 Other\n"),
+            Keys("<Esc>u", LOST, (0, 0)),
+            Keys(":untag 2 +p<CR>", "2 untagged +p", (1, 0)),
+            Keys(
+                "Gp",
                 "pasted 3 tasks (2 tasks moved); a dependent of a changed \
+                 since; dep:a not restored",
+                (2, 0),
+            ),
+            Keys("Gp", "pasted 3 tasks", (3, 0)),
+        ],
+        [
+            "B q\n\n\nx 2026-09-01 pri:B\nA id:a\nx 2026-09-01 pri:B\n(B) \
+             2026-09-29 id:t001\n2026-09-29 A id:t002\n(B) 2026-09-29 \
+             id:t003\n(B) 2026-09-29 id:t004\n",
+            "x 2026-09-01 Other\n",
+        ],
+    ),
+    // An archived one that the yank has is pasted with the rest of it where
+    // others that read the same stand, and once where none do.
+    (
+        "Alpha id:a\nx 2026-09-01 pri:B\nx 2026-09-01 pri:B\nOld\nBeta \
+         dep:a\n",
+        &[
+            WriteDone(
+                "x 2026-09-01 pri:B\nx 2026-09-01 pri:B\nx 2026-09-01 \
+                 pri:B\n",
+            ),
+            Read,
+            Keys("ggVjjjjjjd", "7 tasks changed", (1, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("<Esc>u", UNDO_HELD, (0, 1)),
+            Hold(None),
+            WriteDone("x 2026-09-01 Other\n"),
+            Keys(
+                "<C-r>",
+                "can't redo: the list changed — look again; p pastes the \
+                 lost text, if any; did not finish the write that stopped: \
+                 done.txt changed since",
+                (0, 0),
+            ),
+            Keys("Gp", "pasted 7 tasks", (1, 0)),
+        ],
+        [
+            "Alpha id:a\nx 2026-09-01 pri:B\nx 2026-09-01 pri:B\nOld\nBeta \
+             dep:a\n2026-09-29 Alpha id:t001\n(B) 2026-09-29 id:t002\n(B) \
+             2026-09-29 id:t003\n2026-09-29 Old id:t004\n2026-09-29 Beta \
+             dep:a id:t005\n(B) 2026-09-29 id:t006\n(B) 2026-09-29 \
+             id:t007\n",
+            "x 2026-09-01 Other\n",
+        ],
+    ),
+    (
+        TEXT,
+        &[
+            WriteDone("x 2026-09-01 pri:B\nx 2026-09-01 pri:B\n"),
+            Read,
+            Keys("jVjjd", "3 tasks changed", (1, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("<Esc>u", UNDO_HELD, (0, 1)),
+            Hold(None),
+            WriteDone("x 2026-09-01 Other\n"),
+            Keys(
+                "<C-r>",
+                "can't redo: the list changed — look again; p pastes the \
+                 lost text, if any; did not finish the write that stopped: \
+                 done.txt changed since",
+                (0, 0),
+            ),
+            Keys("Gp", "pasted 3 tasks", (1, 0)),
+        ],
+        [
+            "Old\nAlpha id:a\nBeta dep:a\n2026-09-29 Alpha id:t001\n\
+             2026-09-29 Beta dep:a id:t002\n(B) 2026-09-29 id:t003\n",
+            "x 2026-09-01 Other\n",
+        ],
+    ),
+    // One that another program took out is not pasted with the one cut.
+    (
+        "Old dep:z\nZed id:z\n",
+        &[
+            WriteDone("x 2026-09-01 pri:B\nx 2026-09-01 pri:B\n"),
+            Read,
+            Keys("ggjVjd", "2 tasks changed; unblocked 1", (1, 0)),
+            Write("Old q\n\n"),
+            WriteDone("x 2026-09-01 Other\n"),
+            Keys("<Esc>u", LOST, (0, 0)),
+            Keys(
+                "Gp",
+                "pasted 2 tasks (1 task moved); a dependent of z changed \
+                 since; dep:z not restored",
+                (1, 0),
+            ),
+        ],
+        [
+            "Old q\n\nZed id:z\n(B) 2026-09-29 id:t001\n",
+            "x 2026-09-01 Other\n",
+        ],
+    ),
+    // One is lost where the done file, which the cut did not write, has had
+    // one that reads the same all along.
+    (
+        "x 2026-09-01 pri:B\nZed id:z\nOld dep:z\n",
+        &[
+            WriteDone("x 2026-09-01 pri:B\n"),
+            Read,
+            Keys(":del 1,2<CR>", "1 deleted; 2 deleted; unblocked 1", (1, 0)),
+            Write("Old q\n"),
+            Keys("u", LOST, (0, 0)),
+            Keys(
+                "Gp",
+                "moved 2 tasks; a dependent of z changed since; dep:z not \
+                 restored",
+                (1, 0),
+            ),
+        ],
+        [
+            "Old q\nx 2026-09-01 pri:B\nZed id:z\n",
+            "x 2026-09-01 pri:B\n",
+        ],
+    ),
+    // One is lost of each file, each by a cut of its own: the one is not the
+    // other.
+    (
+        "x 2026-09-01 pri:B\nOld dep:z\nBeta dep:a\nZed id:z\nAlpha id:a\n",
+        &[
+            WriteDone("x 2026-09-01 pri:B\n"),
+            Read,
+            Keys(":del 1,4<CR>", "1 deleted; 4 deleted; unblocked 1", (1, 0)),
+            Keys("GVkd", "2 tasks changed; unblocked 2", (2, 0)),
+            Write("Old q\nBeta q\n"),
+            Keys("uu", LOST, (0, 0)),
+            Keys(
+                "Gp",
+                "pasted 4 tasks (3 tasks moved); a dependent of a changed \
+                 since; dep:a not restored; a dependent of z changed since; \
+                 dep:z not restored",
+                (1, 0),
+            ),
+        ],
+        [
+            "Old q\nBeta q\nAlpha id:a\n(B) 2026-09-29 id:t001\n\
+             x 2026-09-01 pri:B\nZed id:z\n",
+            "\n",
+        ],
+    ),
+    // One yanked stays lost with the one of the cut it was yanked before,
+    // once a later cut is refused.
+    (
+        "x 2026-09-01 pri:B\nZed id:z\nOld dep:z\nAlpha id:a\nBeta dep:a\n",
+        &[
+            WriteDone(
+                "x 2026-09-01 Other\nx 2026-09-01 pri:B\nx 2026-09-01 pri:B\n",
+            ),
+            Read,
+            Keys("8Gyy", "yanked 1 task", (0, 0)),
+            Keys(
+                ":del 1,2,8<CR>",
+                "1 deleted; 2 deleted; unblocked 1; 8 deleted",
+                (1, 0),
+            ),
+            Write("\n\nOld q\nAlpha id:a\nBeta dep:a\n"),
+            WriteDone("x 2026-09-01 Other\n\nx 2026-09-01 pri:B\n"),
+            Keys("u", LOST, (0, 0)),
+            Keys(":del 2<CR>", "2 deleted; unblocked 2", (1, 0)),
+            Write("\n\nOld q\n\nBeta q\n"),
+            Keys("u", LOST, (0, 0)),
+            Keys(
+                "Gp",
+                "pasted 4 tasks (3 tasks moved); a dependent of z changed \
+                 since; dep:z not restored; a dependent of a changed since; \
+                 dep:a not restored",
+                (1, 0),
+            ),
+        ],
+        [
+            "\n\nOld q\n\nBeta q\n(B) 2026-09-29 id:t001\n\
+             x 2026-09-01 pri:B\nZed id:z\nAlpha id:a\n",
+            "x 2026-09-01 Other\n\nx 2026-09-01 pri:B\n",
+        ],
+    ),
+    // One of the done file is pasted as a copy, also once a write of ours
+    // took another out and its undo put it back.
+    (
+        "Zed id:z\nOld dep:z\n",
+        &[
+            WriteDone("x 2026-09-01 pri:B\nx 2026-09-01 pri:B\n"),
+            Read,
+            Keys(":del 1,3<CR>", "1 deleted; unblocked 1; 3 deleted", (1, 0)),
+            Write("\nOld q\n"),
+            Keys("u", LOST, (0, 0)),
+            Keys(":del 2<CR>", "2 deleted", (1, 0)),
+            Keys("u", "undid: 2 deleted", (0, 1)),
+            Keys(
+                "Gp",
+                "pasted 2 tasks (1 task moved); a dependent of z changed \
+                 since; dep:z not restored",
+                (1, 0),
+            ),
+        ],
+        [
+            "\nOld q\nZed id:z\n(B) 2026-09-29 id:t001\n",
+            "\nx 2026-09-01 pri:B\n",
+        ],
+    ),
+    // Nor is one of the todo file lost twice where one of the done file is.
+    (
+        "Beta dep:a\nZed id:z\nOld dep:z\nx 2026-09-01 pri:B\nAlpha id:a\n",
+        &[
+            WriteDone("x 2026-09-01 pri:B\n"),
+            Read,
+            Keys("GVkky", "yanked 3 tasks", (0, 0)),
+            Keys(":del 5,6<CR>", "5 deleted; unblocked 1; 6 deleted", (1, 0)),
+            Write("Beta q\nZed id:z\nOld dep:z\nx 2026-09-01 pri:B\n"),
+            Keys("u", LOST, (0, 0)),
+            Keys(":del 2,4<CR>", "2 deleted; unblocked 2; 4 deleted", (1, 0)),
+            Write("Beta q\n\nOld q\n"),
+            Keys("u", LOST, (0, 0)),
+            Keys(
+                "Gp",
+                "pasted 4 tasks (3 tasks moved); a dependent of a changed \
+                 since; dep:a not restored; a dependent of z changed since; \
+                 dep:z not restored",
+                (1, 0),
+            ),
+        ],
+        [
+            "Beta q\n\nOld q\nx 2026-09-01 pri:B\nAlpha id:a\n\
+             (B) 2026-09-29 id:t001\nZed id:z\n",
+            "\n",
+        ],
+    ),
+    // One is not lost with another that a stopped undo took out, once the
+    // files show that undo whole.
+    (
+        "T\nT\nAlpha id:a\nBeta dep:a\nZed id:z\nOld dep:z\n",
+        &[
+            WriteDone("x 2026-09-01 T\n"),
+            Read,
+            Keys(":del 1,3<CR>", "1 deleted; 3 deleted; unblocked 2", (1, 0)),
+            Write("\nT\n\nBeta q\nZed id:z\nOld dep:z\n"),
+            Keys("u", LOST, (0, 0)),
+            Keys("Gx", "5 reopened as 5", (1, 0)),
+            Hold(Some(&Held("todo.txt"))),
+            Keys("u", TODO_HELD, (0, 1)),
+            Hold(None),
+            Write("\nT\n\nBeta q\nZed id:z\nOld dep:z\n"),
+            Read,
+            Keys(
+                ":del 1,3<CR>",
+                "did not finish the write that stopped: todo.txt changed \
+                 since; 1 deleted; 3 deleted; unblocked 2",
+                (1, 0),
+            ),
+            Write("\nT\n\nBeta q\n\nOld q\n"),
+            Keys("u", LOST, (0, 0)),
+            Keys(
+                "Gp",
+                "moved 2 tasks; a dependent of a changed since; dep:a not \
+                 restored; a dependent of z changed since; dep:z not restored",
+                (1, 0),
+            ),
+        ],
+        [
+            "\nT\n\nBeta q\n\nOld q\nAlpha id:a\nZed id:z\n",
+            "x 2026-09-01 T\n",
+        ],
+    ),
+    // One stays lost where an archive that stopped put another in the done
+    // file only, once a later cut is refused.
+    (
+        "Alpha id:a\nBeta dep:a\nx 2026-09-01 pri:B\nZed id:z\nOld dep:z\nT\n",
+        &[
+            WriteDone("x 2026-09-01 pri:B\n"),
+            Read,
+            Keys(":del 3<CR>", "3 deleted", (1, 0)),
+            Keys(":del 1,6<CR>", "1 deleted; unblocked 1; 6 deleted", (2, 0)),
+            Write("\nBeta q\n\nZed id:z\nOld dep:z\nT\n"),
+            Keys("u", LOST, (1, 0)),
+            Keys("u", "undid: 2 deleted", (0, 1)),
+            Hold(Some(&Held("todo.txt"))),
+            Keys(":archive<CR>", TODO_HELD, (1, 0)),
+            Hold(None),
+            Write("\nBeta q\nx 2026-09-01 pri:B\nZed id:z\nOld dep:z\nT q\n"),
+            Keys(
+                ":del 2,6<CR>",
+                "did not finish the write that stopped: todo.txt changed \
+                 since; 2 deleted; 6 deleted",
+                (2, 0),
+            ),
+            Keys(":del 2<CR>", "2 deleted; unblocked 2", (3, 0)),
+            Write("\nBeta q\n\n\nOld q\nT q\n"),
+            Keys("u", LOST, (2, 0)),
+            Keys(
+                "Gp",
+                "pasted 3 tasks (2 tasks moved); a dependent of a changed \
+                 since; dep:a not restored; a dependent of z changed since; \
+                 dep:z not restored",
+                (3, 0),
+            ),
+        ],
+        [
+            "\nBeta q\n\n\nOld q\nT q\nAlpha id:a\n(B) 2026-09-29 id:t001\n\
+             Zed id:z\n",
+            "\n\n",
+        ],
+    ),
+    // It stays lost also where a redo that took another out of the todo file
+    // only stopped, once that file is as it was.
+    (
+        "Alpha id:a\nBeta dep:a\nx 2026-09-01 pri:B\nZed id:z\nOld dep:z\n",
+        &[
+            WriteDone("x 2026-09-01 pri:B\nx 2026-09-01 pri:B\n"),
+            Read,
+            Keys(":del 1,6<CR>", "1 deleted; unblocked 1; 6 deleted", (1, 0)),
+            Write("\nBeta q\nx 2026-09-01 pri:B\nZed id:z\nOld dep:z\n"),
+            Keys("u", LOST, (0, 0)),
+            Keys(":del 2,5<CR>", "2 deleted; 5 deleted", (1, 0)),
+            Keys("u", "undid: 2 deleted; 5 deleted", (0, 1)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("<C-r>", DONE_HELD, (1, 0)),
+            Hold(None),
+            Write("\nBeta q\nx 2026-09-01 pri:B\nZed id:z\nOld dep:z\n"),
+            Read,
+            Keys(
+                ":del 3<CR>",
+                "did not finish the write that stopped: todo.txt changed \
+                 since; 3 deleted; unblocked 3",
+                (1, 0),
+            ),
+            Write("\nBeta q\nx 2026-09-01 pri:B\n\nOld q\n"),
+            Keys("u", LOST, (0, 0)),
+            Keys(
+                "Gp",
+                "pasted 3 tasks (2 tasks moved); a dependent of a changed \
+                 since; dep:a not restored; a dependent of z changed since; \
+                 dep:z not restored",
+                (1, 0),
+            ),
+        ],
+        [
+            "\nBeta q\nx 2026-09-01 pri:B\n\nOld q\nAlpha id:a\n\
+             (B) 2026-09-29 id:t001\nZed id:z\n",
+            "\nx 2026-09-01 pri:B\n",
+        ],
+    ),
+    // It stays lost also where a redo that stopped put another in the done
+    // file, which the next key takes out of the todo file.
+    (
+        "Alpha id:a\nBeta dep:a\nx 2026-09-01 pri:B\nx 2026-09-01 pri:B\n\
+         Zed id:z\nOld dep:z\n",
+        &[
+            Keys(":del 1,4<CR>", "1 deleted; unblocked 1; 4 deleted", (1, 0)),
+            Keys(
+                ":archive<CR>",
+                "archived 1 task to done.txt; removed 2 blank lines",
+                (2, 0),
+            ),
+            Keys(
+                "u",
+                "undid: archived 1 task to done.txt; removed 2 blank lines",
+                (1, 1),
+            ),
+            Write("Beta q\nx 2026-09-01 pri:B\nZed id:z\nOld dep:z\n"),
+            Keys("u", LOST, (0, 1)),
+            Hold(Some(&Held("todo.txt"))),
+            Keys("<C-r>", TODO_HELD, (1, 0)),
+            Hold(None),
+            Keys(
+                ":del 3<CR>",
+                "finished the write that stopped: todo.txt; 3 deleted; \
+                 unblocked 2",
+                (2, 0),
+            ),
+            Write("Beta q\n\nOld q\n"),
+            Keys("u", LOST, (1, 0)),
+            Keys(
+                "Gp",
+                "moved 3 tasks; a dependent of a changed since; \
+                 dep:a not restored; a dependent of z changed since; \
+                 dep:z not restored",
+                (2, 0),
+            ),
+        ],
+        [
+            "Beta q\n\nOld q\nAlpha id:a\nx 2026-09-01 pri:B\nZed id:z\n",
+            "x 2026-09-01 pri:B\nx 2026-09-01 Archived\nx 2026-09-01 pri:B\n",
+        ],
+    ),
+    // One is lost too where an undo given up left another in neither file, one
+    // that reads so being back.
+    (
+        "Alpha id:a\nBeta dep:a\nx 2026-09-01 pri:B\nx 2026-09-01 pri:B\nZed\n",
+        &[
+            WriteDone("x 2026-09-01 pri:B\n"),
+            Read,
+            Keys(":del 1,3<CR>", "1 deleted; unblocked 1; 3 deleted", (1, 0)),
+            Write("\nBeta q\n\nx 2026-09-01 pri:B\nZed\n"),
+            Keys("u", LOST, (0, 0)),
+            Keys(":del 2,4<CR>", "2 deleted; 4 deleted", (1, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("u", DONE_HELD, (0, 1)),
+            Hold(None),
+            Write("\nBeta q\n\nx 2026-09-01 pri:B\n\n"),
+            Keys(
+                ":replace 1 New<CR>",
+                "did not finish the write that stopped: todo.txt changed \
+                 since; 1 New; p pastes the lost text, if any",
+                (2, 0),
+            ),
+            Write("\n\n\nx 2026-09-01 pri:B\n\n"),
+            Keys("u", LOST, (1, 0)),
+            Keys(
+                "Gp",
+                "pasted 4 tasks (3 tasks moved); a dependent of a changed \
+                 since; dep:a not restored",
+                (2, 0),
+            ),
+        ],
+        [
+            "\n\n\nx 2026-09-01 pri:B\nAlpha id:a\nx 2026-09-01 pri:B\n\
+             (B) 2026-09-29 id:t001\nBeta q\n\n",
+            "\n",
+        ],
+    ),
+    // One lost before a cut that stopped is not the one of that cut, once it
+    // is refused.
+    (
+        "T\nCc id:c\nDc dep:c\nOther\nT\n",
+        &[
+            WriteDone("x 2026-09-01 pri:B\n"),
+            Read,
+            Keys(":del 1,2<CR>", "1 deleted; 2 deleted; unblocked 1", (1, 0)),
+            Write("\n\nDc q\nOther\nT\n"),
+            Keys("u", LOST, (0, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys(":del 3,4<CR>", DONE_HELD, (1, 0)),
+            Hold(None),
+            Write("\n\nDc q\nOther q\n\n"),
+            Keys(
+                "u",
+                "can't undo: the list changed — look again; p pastes the \
+                 lost text, if any; did not finish the write that stopped: \
+                 todo.txt changed since",
+                (0, 0),
+            ),
+            Keys(
+                "Gp",
+                "moved 3 tasks; a dependent of c changed since; dep:c not \
+                 restored",
+                (1, 0),
+            ),
+        ],
+        [
+            "\n\nDc q\nOther q\n\nT\nCc id:c\nT\n",
+            "x 2026-09-01 pri:B\n",
+        ],
+    ),
+    // Two lost of different files stay two once a cut that lost none is
+    // refused.
+    (
+        "Aa id:a\nDa dep:a\nBb id:b\nx 2026-09-01 pri:B\nDb dep:b\nCc id:c\n\
+         Dc dep:c\n",
+        &[
+            WriteDone("x 2026-09-01 pri:B\nx 2026-09-01 pri:B\n"),
+            Read,
+            Keys(":del 3,4<CR>", "3 deleted; unblocked 3; 4 deleted", (1, 0)),
+            Write("Aa id:a\nDa dep:a\n\n\nDb q\nCc id:c\nDc dep:c\n"),
+            Keys("u", LOST, (0, 0)),
+            Keys(":del 4<CR>", "4 deleted; unblocked 4", (1, 0)),
+            Write("Aa id:a\nDa dep:a\n\n\nDb q\n\nDc q\n"),
+            Keys(":del 1,5<CR>", "1 deleted; unblocked 1; 5 deleted", (2, 0)),
+            Write("\nDa q\n\n\nDb q\n\nDc q\n"),
+            Keys("u", LOST, (1, 0)),
+            Keys("u", LOST, (0, 0)),
+            Keys(
+                "Gp",
+                "pasted 5 tasks (4 tasks moved); a dependent of b changed \
+                 since; dep:b not restored; a dependent of a changed since; \
+                 dep:a not restored; a dependent of c changed since; dep:c \
+                 not restored",
+                (1, 0),
+            ),
+        ],
+        [
+            "\nDa q\n\n\nDb q\n\nDc q\nBb id:b\nx 2026-09-01 pri:B\nAa id:a\n\
+             (B) 2026-09-29 id:t001\nCc id:c\n",
+            "\nx 2026-09-01 pri:B\n",
+        ],
+    ),
+    // One is lost also where one that reads the same stands, in either file,
+    // once a later cut is refused too.
+    (
+        "x 2026-09-01 pri:B\nOld dep:z\nBeta dep:a\nZed id:z\nAlpha id:a\n",
+        &[
+            WriteDone("x 2026-09-01 pri:B\n"),
+            Read,
+            Keys("ggjjjdd", "4 deleted; unblocked 2", (1, 0)),
+            Keys("GVkd", "2 tasks changed; unblocked 3", (2, 0)),
+            Keys("<Esc>ggjyy", "yanked 1 task", (2, 0)),
+            Write("x 2026-09-01 pri:B\nOld q\nBeta q\n"),
+            WriteDone("x 2026-09-01 Other\n"),
+            Keys("u", LOST, (1, 0)),
+            Keys("u", LOST, (0, 0)),
+            Keys(
+                "Gp",
+                "pasted 3 tasks (2 tasks moved); a dependent of a changed \
+                 since; dep:a not restored; a dependent of z changed since; \
+                 dep:z not restored",
+                (1, 0),
+            ),
+        ],
+        [
+            "x 2026-09-01 pri:B\nOld q\nBeta q\nAlpha id:a\n(B) 2026-09-29 \
+             id:t001\nZed id:z\n",
+            "x 2026-09-01 Other\n",
+        ],
+    ),
+    (
+        "C dep:a\nE dep:b\nB id:b\nA id:a\n",
+        &[
+            WriteDone("x 2026-09-01 pri:B\nx 2026-09-01 pri:B\n"),
+            Read,
+            Keys("GkkVjd", "2 tasks changed; unblocked 1", (1, 0)),
+            Write("C q\nE dep:b\nB id:b\n\n"),
+            Keys("<Esc>u", LOST, (0, 0)),
+            Keys(":del 3<CR>", "3 deleted; unblocked 2", (1, 0)),
+            Write("C q\nE q\n\n\n"),
+            Keys("u", LOST, (0, 0)),
+            Keys(
+                "ggp",
+                "pasted 3 tasks (2 tasks moved); a dependent of a changed \
+                 since; dep:a not restored; a dependent of b changed since; \
+                 dep:b not restored",
+                (1, 0),
+            ),
+        ],
+        [
+            "C q\nA id:a\n(B) 2026-09-29 id:t001\nB id:b\nE q\n\n\n",
+            "\nx 2026-09-01 pri:B\n",
+        ],
+    ),
+    // Nor is a yanked line of the todo file one the undo adds to the done
+    // file, which goes in as it does alone: as a copy.
+    (
+        "C dep:a\nx 2026-09-01 pri:B\nA id:a\n",
+        &[
+            Keys("jjVjd", "2 tasks changed; unblocked 1", (1, 0)),
+            Keys("<Esc>ggjyy", "yanked 1 task", (1, 0)),
+            Write("C z\n"),
+            WriteDone("x 2026-09-01 Other\n"),
+            Keys("u", LOST, (0, 0)),
+            Keys(
+                "ggp",
+                "pasted 2 tasks (1 task moved); a dependent of a changed \
                  since; dep:a not restored",
                 (1, 0),
             ),
         ],
         [
-            "C z\n(B) 2026-09-29 id:t001\nA id:a\nx 2026-09-01 pri:B\n",
+            "C z\nA id:a\n(B) 2026-09-29 id:t001\n",
             "x 2026-09-01 Other\n",
         ],
     ),
@@ -912,6 +1554,179 @@ pub(super) const ROWS: &[StoppedCut] = &[
             ),
         ],
         ["\nH q\nI\nB id:b\nD\nA id:a\n", DONE_LIST],
+    ),
+    // Files that cannot be read after a write that stopped: a reading of
+    // the watch shows the list before the paste.
+    (
+        LINKS,
+        &[
+            Hold(Some(&Taken)),
+            Keys("jjVjd", DONE_HELD, (1, 0)),
+            Hold(None),
+            WriteDone(DONE_LIST),
+            Write("New\nOld\nBeta\n\n"),
+            Read,
+            Keys(
+                "<Esc>p",
+                "did not finish the write that stopped: todo.txt, \
+                 done.txt changed since; pasted 2 tasks (1 task moved); \
+                 relinked 3",
+                (2, 0),
+            ),
+        ],
+        [
+            "New\nOld\nBeta dep:a\n\nAlpha id:a\n(B) 2026-09-29 id:t001\n",
+            DONE_LIST,
+        ],
+    ),
+    // The links of a cut before a write that could not be read follow that
+    // write, unless it stopped before the todo file.
+    (
+        LINKS,
+        &[
+            Keys("jjdd", "3 deleted; unblocked 2", (1, 0)),
+            Hold(Some(&Taken)),
+            Keys("ggONew<Esc>", "held", (2, 0)),
+            Hold(None),
+            WriteDone(DONE_LIST),
+            Keys("Gp", "moved 1 task; relinked 3", (3, 0)),
+        ],
+        [
+            "2026-09-29 New id:t001\nOld\nBeta dep:a\n\nAlpha id:a\n",
+            DONE_LIST,
+        ],
+    ),
+    (
+        LINKS,
+        &[
+            Keys("jjdd", "3 deleted; unblocked 2", (1, 0)),
+            Keys("ggjx", "2 done: Beta", (2, 0)),
+            Hold(Some(&ShutTodo)),
+            Keys(":archive<CR>", TODO_HELD, (3, 0)),
+            Hold(None),
+            Opened,
+            WriteDone(DONE_LIST),
+            Keys("uu", "undid: 2 done: Beta", (1, 1)),
+            Keys("p", "moved 1 task; relinked 2", (2, 0)),
+        ],
+        ["Old\nBeta dep:a\nAlpha id:a\n\n", DONE_LIST],
+    ),
+    // The links a paste that could not be read gave are loose at its undo as
+    // they were: one of a dependent the undo refused for a loop did not cut
+    // is not, and the paste is refused.
+    (
+        "A id:a dep:b\nB id:b\nC id:c dep:a\nD id:d\nE id:e\n",
+        &[
+            Keys("ggddGpu", "undid: moved 1 task; relinked 2", (1, 1)),
+            Write("\nB id:b dep:c\nC id:c\nD id:d\nE id:e\n"),
+            Keys(
+                "<C-r>",
+                "can't redo: 2 → A → 1 → 2 would be a dependency cycle; p \
+                 pastes the lost text, if any",
+                (1, 0),
+            ),
+            Write("\nB id:b\nC id:c\nD id:d\nE id:e\n"),
+            Keys(
+                "GoZ id:a<CR><Esc><Esc>:tag 3 dep:a<CR>:del 5<CR>",
+                "5 deleted; unblocked 3",
+                (4, 0),
+            ),
+            Hold(Some(&Taken)),
+            Keys("ggP", "held", (5, 0)),
+            Hold(None),
+            WriteDone(DONE_LIST),
+            Read,
+            Keys("ggyyu", "undid: moved 1 task; relinked 2, 3", (4, 1)),
+            Write("\nB id:b dep:d\nC id:c\nD id:d\nE id:e\n\n"),
+            Keys(
+                "Gp",
+                "3 → A → 1 → 3 would be a dependency cycle — use :undep 1 on \
+                 3 first",
+                (4, 1),
+            ),
+        ],
+        ["\nB id:b dep:d\nC id:c\nD id:d\nE id:e\n\n", DONE_LIST],
+    ),
+    // A line lost with one that reads the same, which another program gave
+    // back as the undo given up was to, is lost still where a third is: of
+    // the lines the last yank owed when a reading found that one,
+    (
+        "B id:b\nO dep:b\nA id:a\nY dep:a\nD\n",
+        &[
+            WriteDone("x 2026-09-01 pri:B\nx 2026-09-01 pri:B\n"),
+            Read,
+            Keys(
+                ":del 1<CR>:del 2,5<CR>:del 3,4<CR>",
+                "3 deleted; 4 deleted",
+                (3, 0),
+            ),
+            Hold(Some(&Held("done.txt"))),
+            Keys("u", UNDO_HELD, (2, 1)),
+            Hold(None),
+            Write("\nO\n\nY q\nD\n"),
+            Keys(
+                "u",
+                "can't undo: the list changed — look again; p pastes the \
+                 lost text, if any; did not finish the write that stopped: \
+                 todo.txt changed since",
+                (1, 1),
+            ),
+            Write("\nO\n\nY\nD\n"),
+            WriteDone("\nx 2026-09-01 pri:B\n"),
+            Read,
+            Write("\nO q\n\nY\nD\n"),
+            Keys("u", LOST, (0, 1)),
+            Keys(
+                "Gp",
+                "pasted 3 tasks (2 tasks moved); a dependent of a changed \
+                 since; dep:a not restored; a dependent of b changed since; \
+                 dep:b not restored",
+                (1, 0),
+            ),
+        ],
+        [
+            "\nO q\n\nY\nD\nA id:a\n(B) 2026-09-29 id:t001\nB id:b\n",
+            "\nx 2026-09-01 pri:B\n",
+        ],
+    ),
+    // and of those it has where the clipboard holds another text.
+    (
+        "A id:a\nO dep:a\nD\nB id:b\nY dep:b\nx 2026-09-01 pri:B\n",
+        &[
+            WriteDone("x 2026-09-01 pri:B\n"),
+            Read,
+            Keys(
+                ":del 1<CR>:del 2,6<CR>ggjVjjy:del 2,4<CR>",
+                "2 deleted; unblocked 2; 4 deleted",
+                (3, 0),
+            ),
+            Write("\nO\n\n\nY q\n\n"),
+            Keys("u", LOST, (2, 0)),
+            Hold(Some(&Held("done.txt"))),
+            Keys("u", UNDO_HELD, (1, 1)),
+            Hold(None),
+            WriteDone("x 2026-09-01 pri:B\n"),
+            Read,
+            Write("\nO q\nD\n\nY q\n\n"),
+            Keys(
+                "u",
+                "can't undo: the list changed — look again; p pastes the \
+                 lost text, if any; did not finish the write that stopped: \
+                 todo.txt, done.txt changed since",
+                (0, 1),
+            ),
+            Copies("Old"),
+            Keys(
+                "Gp",
+                "moved 3 tasks; a dependent of b changed since; dep:b not \
+                 restored; a dependent of a changed since; dep:a not restored",
+                (1, 0),
+            ),
+        ],
+        [
+            "\nO q\nD\n\nY q\n\nB id:b\nx 2026-09-01 pri:B\nA id:a\n",
+            "x 2026-09-01 pri:B\n",
+        ],
     ),
 ];
 

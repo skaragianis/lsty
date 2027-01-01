@@ -1445,6 +1445,20 @@ impl Hooks for Shut {
     }
 }
 
+/// A press that stops before the todo file, which no one can read until
+/// [`Do::Opened`].
+struct ShutTodo;
+
+impl Hooks for ShutTodo {
+    fn before_rename(&self, target: &Path) -> io::Result<()> {
+        if target.ends_with("todo.txt") {
+            fs::set_permissions(target, fs::Permissions::from_mode(0o000))?;
+            return Err(io::Error::other("held"));
+        }
+        Ok(())
+    }
+}
+
 /// A press whose file is in place, but which no one can read until
 /// [`Do::Opened`].
 struct Unread;
@@ -1510,10 +1524,12 @@ enum Do {
     Blocked(&'static str, (usize, usize)),
     /// The clipboard holds this.
     Copied(&'static str),
+    /// Another program copies this.
+    Copies(&'static str),
 }
 
 use Do::{
-    Back, Begin, Blocked, Copied, EndIfRead, Folder, Hold, Keys, Lock,
+    Back, Begin, Blocked, Copied, Copies, EndIfRead, Folder, Hold, Keys, Lock,
     NoBoard, Opened, Read, Rows, RowsUnread, Write, WriteDone,
 };
 
@@ -2090,6 +2106,7 @@ fn play(model: &mut Model, board: &Board, script: &[Do], row: &str) -> bool {
                 holds_steps(model, *steps, &name);
             }
             NoBoard => board.fail_writes("no clipboard"),
+            Copies(text) => board.set(text),
             Copied(text) => {
                 let held = board.read().unwrap_or_default();
                 assert_eq!(String::from_utf8_lossy(&held), *text, "{row}");
@@ -2563,8 +2580,9 @@ const STOPPED_CUTS: &[StoppedCut] = &[
         ],
         [LINKS, DONE_LIST],
     ),
-    // The files cannot be read as it left them: the links go on no other
-    // line.
+    // The files cannot be read as it left them: the links go to the lines it
+    // left, also past a line added before it or after, but to none another
+    // program changed since.
     (
         "Old\nBeta dep:a\nOther\nAlpha id:a\n",
         &[
@@ -2576,13 +2594,55 @@ const STOPPED_CUTS: &[StoppedCut] = &[
             Keys(
                 "<Esc>p",
                 "did not finish the write that stopped: done.txt changed \
-                 since; pasted 2 tasks (1 task moved); a dependent of a \
-                 changed since; dep:a not restored",
+                 since; pasted 2 tasks (1 task moved); relinked 3",
                 (2, 0),
             ),
         ],
         [
-            "New\nOld\nBeta\nOther\n\nAlpha id:a\n(B) 2026-09-29 id:t001\n",
+            "New\nOld\nBeta dep:a\nOther\n\nAlpha id:a\n(B) 2026-09-29 \
+             id:t001\n",
+            DONE_LIST,
+        ],
+    ),
+    (
+        "Old\nBeta dep:a\nAlpha id:a\n",
+        &[
+            Hold(Some(&Taken)),
+            Keys("jjVjd", DONE_HELD, (1, 0)),
+            Hold(None),
+            WriteDone(DONE_LIST),
+            Write("New\nOld\nBeta\n\n"),
+            Keys(
+                "<Esc>p",
+                "did not finish the write that stopped: todo.txt, \
+                 done.txt changed since; pasted 2 tasks (1 task \
+                 moved); relinked 3",
+                (2, 0),
+            ),
+        ],
+        [
+            "New\nOld\nBeta dep:a\nAlpha id:a\n(B) 2026-09-29 id:t001\n\n",
+            DONE_LIST,
+        ],
+    ),
+    (
+        "Old\nBeta dep:a\nAlpha id:a\n",
+        &[
+            Hold(Some(&Taken)),
+            Keys("jjVjd", DONE_HELD, (1, 0)),
+            Hold(None),
+            WriteDone(DONE_LIST),
+            Write("Old\nBeta q\n\n"),
+            Keys(
+                "<Esc>p",
+                "did not finish the write that stopped: todo.txt, \
+                 done.txt changed since; pasted 2 tasks (1 task moved); a \
+                 dependent of a changed since; dep:a not restored",
+                (2, 0),
+            ),
+        ],
+        [
+            "Old\nBeta q\nAlpha id:a\n(B) 2026-09-29 id:t001\n\n",
             DONE_LIST,
         ],
     ),
