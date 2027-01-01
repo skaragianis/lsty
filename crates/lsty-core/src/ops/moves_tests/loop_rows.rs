@@ -2,6 +2,12 @@
 
 use super::{BASE, Case, Code, Op};
 
+const REOPENED: (Code, &str, &str) = (
+    Code::Cycle,
+    "1 → 2 → 1 is a dependency cycle",
+    "use lsty undep 1 on 2 first",
+);
+
 pub(super) const ROWS: &[Case] = &[
     Case {
         name: "archive of the done task of a loop",
@@ -32,6 +38,25 @@ pub(super) const ROWS: &[Case] = &[
         want_todo: "R id:p dep:p\n",
         want_done: Some("\n"),
         msgs: &["finished an interrupted move of id:p"],
+        op: Op::Reopen,
+        ..BASE
+    },
+    // the text is the copy's, but the task it is given to was done
+    Case {
+        name: "reopen of a done task on a cycle by its open copy",
+        todo: "x 2026-09-28 A id:a dep:b\nB id:b dep:a\n",
+        done: Some("A id:a dep:b\n"),
+        refs: "done:1",
+        err: Some(REOPENED),
+        op: Op::Reopen,
+        ..BASE
+    },
+    Case {
+        name: "reopen of a done task on a cycle that has an open copy",
+        todo: "x 2026-09-28 A id:a dep:b\nB id:b dep:a\n",
+        done: Some("A id:a dep:b\n"),
+        refs: "1",
+        err: Some(REOPENED),
         op: Op::Reopen,
         ..BASE
     },
