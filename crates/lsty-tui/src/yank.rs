@@ -52,7 +52,7 @@ struct YankLine {
     /// The todo lines that were exactly this one in the reading it was
     /// yanked from, itself included, or 1 for one a dropped step held; 0 for
     /// a line of the done file ([`PasteLine::Own`]).
-    had: usize,
+    had: u32,
     /// A dropped step held it, and no paste took it since.
     lost: bool,
 }
@@ -282,11 +282,12 @@ impl Deref for Off {
     }
 }
 
-/// The last yank: the text put on the clipboard and its lines.
+/// The last yank.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Yank {
-    text: Vec<u8>,
     lines: Vec<YankLine>,
+    /// What the clipboard was given, once the lines are others.
+    text: Option<Vec<u8>>,
     /// The dependents deletes of the lines unlinked, by the id they waited
     /// for.
     links: Cut,
@@ -305,8 +306,8 @@ pub(crate) struct Yank {
 }
 
 impl Yank {
-    /// The yank of the tasks `ids`, in the order given.
-    fn of(snap: &Snapshot, ids: &[TaskId]) -> Self {
+    /// The yank of the tasks `ids`, in the order given, and its text.
+    fn of(snap: &Snapshot, ids: &[TaskId]) -> (Self, Vec<u8>) {
         let tasks: Vec<&Task> =
             ids.iter().filter_map(|id| snap.task(*id)).collect();
         let raws: Vec<&[u8]> =
@@ -335,11 +336,25 @@ impl Yank {
                 lost: false,
             })
             .collect();
-        Self {
-            text: raws.join(&b'\n'),
+        let yank = Self {
             lines,
             ..Self::default()
+        };
+        (yank, raws.join(&b'\n'))
+    }
+
+    /// Whether `read` is the text the clipboard was given: that of its lines,
+    /// until a step owed changes those. Told without making it.
+    fn is(&self, read: &[u8]) -> bool {
+        if let Some(text) = &self.text {
+            return text == read;
         }
+        let mut lines = self.lines.iter().enumerate();
+        let rest = lines.try_fold(read, |rest, (i, line)| {
+            let end: &[u8] = if i == 0 { b"" } else { b"\n" };
+            rest.strip_prefix(end)?.strip_prefix(&line.raw[..])
+        });
+        rest.is_some_and(<[u8]>::is_empty)
     }
 
     /// Whether it is what a step cut, followed until the step is dropped: it
@@ -369,7 +384,7 @@ impl Yank {
                 raw: Arc::clone(&line.raw),
                 relink: Vec::new(),
                 older: Vec::new(),
-                had: line.had,
+                had: line.had as usize,
             })
             .collect();
         for links in self.links.values() {
@@ -524,6 +539,12 @@ impl Yank {
         debug_assert!(self.settled(), "a yank follows only once settled");
         self.kept().for_each(|kept| kept.written(remap, write));
     }
+}
+
+/// The text of `lines`.
+fn joined(lines: &[YankLine]) -> Vec<u8> {
+    let raws: Vec<_> = lines.iter().map(|l| &l.raw[..]).collect();
+    raws.join(&b'\n')
 }
 
 /// For each id of `cut`, the id its dependents wait for once a paste of
@@ -696,8 +717,8 @@ impl Model {
             return Vec::new();
         }
         let ids = self.tasks_of(count);
-        let yank = Yank::of(&self.snap, &ids);
-        let (text, n) = (yank.text.clone(), yank.lines.len());
+        let (yank, text) = Yank::of(&self.snap, &ids);
+        let n = yank.lines.len();
         self.ending(&ids, |m| {
             m.clip = Some(yank);
             m.hist.either = None;
@@ -725,8 +746,7 @@ impl Model {
             return Vec::new();
         }
         let ids = self.tasks_of(count);
-        let yank = Yank::of(&self.snap, &ids);
-        let text = yank.text.clone();
+        let (yank, text) = Yank::of(&self.snap, &ids);
         // whether each has its id alone, asked only where a line of the list
         // waits: no other delete takes a link off
         let shares =
@@ -849,17 +869,22 @@ impl Model {
     pub(crate) fn paste_tasks(&mut self, action: Action) -> Vec<Cmd> {
         self.find_whole();
         let read = self.deps.clipboard.read().ok();
-        let settled = self.settle_yank(read.as_deref());
-        self.put_in(action, read, settled);
-        if !settled {
+        let (ours, own) = self.settle_yank(read.as_deref());
+        self.put_in(action, read, (ours, own));
+        if !own {
             return Vec::new();
         }
-        let text = self.clip.as_ref().map(|y| y.text.clone());
+        let text = self.clip.as_ref().map(|yank| joined(&yank.lines));
         text.map_or_else(Vec::new, |text| self.copy_out(text))
     }
 
-    fn put_in(&mut self, action: Action, read: Option<Vec<u8>>, own: bool) {
-        let Some(source) = self.paste_source(read, own) else {
+    fn put_in(
+        &mut self,
+        action: Action,
+        read: Option<Vec<u8>>,
+        whose: (bool, bool),
+    ) {
+        let Some(source) = self.paste_source(read, whose) else {
             let none = errs::Refusal::NothingToPaste.into();
             return self.warn(Clause::Fail(none));
         };
@@ -903,33 +928,22 @@ impl Model {
         }
     }
 
-    /// What is pasted: the lines of the last yank, whatever the clipboard
-    /// holds when it is its `own` anew, or the foreign text of the
-    /// clipboard. `None` when there is nothing to paste.
+    /// What is pasted: the lines of the last yank when the clipboard is
+    /// `ours`, or is to hold them as its `own` anew ([`Self::settle_yank`]),
+    /// or the foreign text it holds. `None` when there is nothing to paste.
     fn paste_source(
         &self,
         read: Option<Vec<u8>>,
-        own: bool,
+        (ours, own): (bool, bool),
     ) -> Option<Pasting> {
-        let yanked = |fell| {
-            self.clip.as_ref().map(|y| Pasting {
+        if ours || own {
+            return self.clip.as_ref().map(|y| Pasting {
                 lines: y.to_paste(),
                 used: true,
-                fell,
-            })
-        };
-        if own {
-            return yanked(false);
+                fell: read.is_none() && !own,
+            });
         }
-        let Some(text) = read else {
-            return yanked(true);
-        };
-        if self.clip.as_ref().is_some_and(|y| y.text == text) {
-            return yanked(false);
-        }
-        if trim(&text).is_empty() {
-            return None;
-        }
+        let text = read.filter(|text| !trim(text).is_empty())?;
         Some(Pasting {
             lines: vec![PasteLine::Foreign(text)],
             used: false,

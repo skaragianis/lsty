@@ -162,7 +162,7 @@ const LINE_LOOP_LOST: &str = "can't undo: line 1 → 1 → line 1 would be a \
 
 /// An undo or a redo that is refused for good drops its step: the key again
 /// takes the next one, and what only the step still held is what `p` pastes.
-const REFUSED: [Row<'_>; 79] = [
+const REFUSED: [Row<'_>; 80] = [
     (
         LOOPED,
         &[UNDEP, LOOPED_NOW, Keys("u")],
@@ -1000,6 +1000,26 @@ const REFUSED: [Row<'_>; 79] = [
             Keys("u"),
             Keys("u"),
             Pastes("C z\nA id:a\nB\nB\nB\n"),
+        ],
+        LOST,
+    ),
+    // the lines in the order they were yanked, while the clipboard holds the
+    // text it was given: also when steps refused later lost two more
+    (
+        "C\nB\nA\nD\nE\n",
+        &[
+            Keys("j2yy"),
+            Keys(":append 4 v<CR>"),
+            Keys("ggVj:append q<CR>:append 3 w<CR>"),
+            Outside("New\nB\nE\n"),
+            Keys("u"),
+            Shown("New\nE\n"),
+            Keys("u"),
+            Shown("New\nE z\n"),
+            Keys("u"),
+            Shown("New\nE y\n"),
+            Holds("B\nA"),
+            Pastes("New\nB\nA\nC\nD\nE y\n"),
         ],
         LOST,
     ),

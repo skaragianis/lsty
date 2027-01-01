@@ -18,6 +18,7 @@ use lsty_core::{
 use super::{
     Cutting, Kept, Links, Yank, YankLine,
     follow::{Told, Trail},
+    joined,
     texts::Texts,
     todo_changes, todo_of, took_out, unlinked_by_id, unlinks,
 };
@@ -521,12 +522,6 @@ impl Yank {
         (lost, changed)
     }
 
-    /// Makes the text of the lines.
-    fn join(&mut self) {
-        let raws: Vec<_> = self.lines.iter().map(|l| &l.raw[..]).collect();
-        self.text = raws.join(&b'\n');
-    }
-
     /// Takes in the lost lines of the steps one input dropped, and the
     /// dependents those cut if there are any. Tells whether there are, and
     /// whether the yank changed: not when it had them all, unless it is not
@@ -688,6 +683,7 @@ impl Yank {
         if only.is_empty() {
             return false;
         }
+        self.text.get_or_insert_with(|| joined(&self.lines));
         // the places of the fewer lines, and where each of the yank is there
         let mut texts = Texts::default();
         let yanked = self.lines.iter().map(|l| &l.raw[..]);
@@ -972,29 +968,30 @@ impl Model {
     }
 
     /// Works out the lines of the steps the last yank still owes; `read` is
-    /// what the clipboard holds. Tells whether the paste is to put the yank
-    /// in whatever that is, and to copy it out.
-    pub(super) fn settle_yank(&mut self, read: Option<&[u8]>) -> bool {
+    /// what the clipboard holds. Tells whether that is the yank, as it is
+    /// taken to be when it can't be read, and whether the paste is to put
+    /// the yank in whatever that is, and to copy it out.
+    pub(super) fn settle_yank(&mut self, read: Option<&[u8]>) -> (bool, bool) {
         let refused = self.follow_refused();
         let Some(yank) = self.clip.as_mut() else {
-            return false;
+            return (false, false);
         };
-        let ours = read.is_none_or(|text| text == yank.text);
+        let ours = read.is_none_or(|read| yank.is(read));
         let (had, mut own) = yank.end_early(ours, &mut self.hist.either);
         if !yank.owed.is_empty() {
             yank.owes_of(&self.snap, &self.hist, refused);
-            let ours = (Some(ours || had), true);
-            own |= yank.settle(ours, &self.hist, &mut None).1;
+            let whole = (Some(ours || had), true);
+            own |= yank.settle(whole, &self.hist, &mut None).1;
             self.hist.give(yank, None);
         }
         if own {
             // only now: no key before the paste reads the text
-            yank.join();
+            yank.text = None;
         }
         if yank.lines.is_empty() {
             self.clip = None;
         }
         self.hist.end_trails();
-        own
+        (ours, own)
     }
 }
