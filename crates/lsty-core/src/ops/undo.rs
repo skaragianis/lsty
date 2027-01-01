@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashMap,
+    iter, mem,
     sync::{Arc, OnceLock},
 };
 
@@ -89,38 +90,34 @@ impl UndoRecord {
     /// back, so that [`Self::turned_back`] can give it again.
     #[must_use]
     pub fn keep_back(&self, was: Self) -> Back {
-        // where a last line end is missing, lines that this one found and
-        // the step did not leave would move it
-        let open = was.files.iter().any(|w| w.open_end);
-        let same = |w: &FileRecord| {
-            self.file(w.source)
-                .is_some_and(|f| f.post == w.pre && (!open || f.pre == w.post))
-        };
-        if !was.files.iter().all(same) {
-            return Back::Held(was);
+        let laid = |w: &FileRecord| self.file(w.source)?.laid(w);
+        match was.files.iter().map(laid).collect() {
+            Some(files) => Back::Told(files),
+            None => Back::Held(was),
         }
-        Back::Told(was.files.iter().map(|f| (f.source, f.open_end)).collect())
     }
 
     /// The record of the write that this one turned back, from what
-    /// [`Self::keep_back`] held of it. That write is one of both files,
-    /// which moves no line within either.
+    /// [`Self::keep_back`] held of it. The lines it read are those this one
+    /// left. The lines it left are laid out from them, never taken from
+    /// what this one found: another program may have written since.
     #[must_use]
     pub fn turned_back(mut self, back: Back) -> Self {
         let told = match back {
             Back::Held(was) => return was,
             Back::Told(files) => files,
         };
-        let moved: Vec<_> =
-            self.files.iter().map(|f| (f.source, f.moved())).collect();
-        let turn = |(source, open_end)| {
+        let turn = |laid: Laid| {
+            let source = laid.source;
             let at = self.files.iter().position(|f| f.source == source)?;
             let f = self.files.swap_remove(at);
-            let other = moved.iter().find(|(s, _)| *s != source);
-            let from = other.map_or(&[][..], |(_, from)| from);
-            let changes = turned(f.changes, from);
-            let mut rec = FileRecord::new(source, f.post, f.pre, changes);
-            rec.open_end = open_end;
+            let mut changes = turned(f.changes, &laid.from);
+            let post = match laid.layout {
+                Some(layout) => layout.post(&f.pre, &f.post, &mut changes),
+                None => f.pre,
+            };
+            let mut rec = FileRecord::new(source, f.post, post, changes);
+            rec.open_end = laid.open_end;
             Some(rec)
         };
         let files = told.into_iter().filter_map(turn).collect();
@@ -309,37 +306,47 @@ impl<'a, T> InOrder<'a, T> {
     }
 }
 
-/// The changes of the write that one with `changes`, whose other file took
-/// the lines `from` it, turned back, as its own record would hold them.
-fn turned(mut changes: Vec<Change>, from: &[(Nr, Option<Nr>)]) -> Vec<Change> {
+/// The changes of the write that one with `changes` turned back, as its own
+/// record would hold them: `from` are the lines of the other file it had
+/// them from, none when it moved no line here.
+fn turned(mut changes: Vec<Change>, from: &[Option<Nr>]) -> Vec<Change> {
     let at = |c: &Change| (c.nr_after.is_none(), c.nr_after);
     // most are in that order, and the sort takes room for half of them
     if !changes.is_sorted_by_key(at) {
         changes.sort_by_key(at);
     }
-    let turn = |c: Change| {
-        let kind = match (c.nr_after, c.nr_before) {
+    let from = from.iter().copied().chain(iter::repeat(None));
+    for (c, from) in changes.iter_mut().zip(from) {
+        mem::swap(&mut c.before, &mut c.after);
+        mem::swap(&mut c.nr_before, &mut c.nr_after);
+        c.from = from;
+        c.kind = match (c.nr_before, c.nr_after) {
             (None, _) => ChangeKind::Added,
             (_, None) => ChangeKind::Removed,
-            _ if c.before.is_empty() => ChangeKind::Blanked,
+            _ if c.after.is_empty() => ChangeKind::Blanked,
             _ => ChangeKind::Changed,
         };
-        let came = c.nr_before.and_then(|nr| {
-            let at = from.binary_search_by_key(&nr, |&(nr, _)| nr).ok()?;
-            from[at].1
-        });
-        Change {
-            kind,
-            before: c.after,
-            after: c.before,
-            nr_before: c.nr_after,
-            nr_after: c.nr_before,
-            own: c.own,
-            over: c.over,
-            from: came,
+    }
+    changes
+}
+
+/// The first line that a write with the changes `read` took out whole, and
+/// how many it did, unless it moved a line in its file or left one below
+/// that first one blank.
+fn taken_out(read: &[Change]) -> Option<(Option<Nr>, usize)> {
+    let (mut cut, mut out) = (None, 0);
+    for c in read {
+        match c.kind {
+            ChangeKind::Removed => {
+                cut = cut.or(c.nr_before);
+                out += 1;
+            }
+            ChangeKind::Blanked if cut.is_some() => return None,
+            ChangeKind::Moved => return None,
+            ChangeKind::Blanked | ChangeKind::Changed | ChangeKind::Added => {}
         }
-    };
-    changes.into_iter().map(turn).collect()
+    }
+    Some((cut, out))
 }
 
 /// The id the undo of `c`, a change of the file `source`, gives back to
@@ -357,12 +364,104 @@ fn given_back<'a>(
 /// What [`UndoRecord::keep_back`] holds of a write that was turned back.
 #[derive(Debug)]
 pub enum Back {
-    /// The files in the order that write wrote them, each with whether it
-    /// ended without a newline before: the rest is in the record of the
-    /// undo, so no line is held twice.
-    Told(Vec<(Source, bool)>),
-    /// That write's own record, as the undo did not give back the same lines.
+    /// The files in the order that write wrote them: the rest is in the
+    /// record of the undo, so no line is held twice.
+    Told(Vec<Laid>),
+    /// That write's own record, as the undo does not tell it whole.
     Held(UndoRecord),
+}
+
+/// How a write left one of its files, as the record of its undo cannot tell.
+#[derive(Debug)]
+pub struct Laid {
+    source: Source,
+    /// Whether the file ended without a newline before the write.
+    open_end: bool,
+    /// For each change, the line of the other file it had the line from;
+    /// none when it had none from there.
+    from: Vec<Option<Nr>>,
+    /// Where its lines were; none when the undo found the file as left.
+    layout: Option<Layout>,
+}
+
+/// Where a write left the lines of a file, when its undo found others.
+#[derive(Debug)]
+struct Layout {
+    /// Whether it blanked a last line without a newline, which is none of
+    /// the file then.
+    short: bool,
+    /// The first line it took out whole: those it took before that one it
+    /// left blank.
+    cut: Option<Nr>,
+    /// Where it put the lines it added, when the undo found them elsewhere.
+    added: Vec<Nr>,
+}
+
+impl Layout {
+    /// Whether the write took the line of `c` out whole.
+    fn cuts(&self, c: &Change) -> bool {
+        c.after.is_empty()
+            && self.cut.is_some_and(|cut| c.nr_before >= Some(cut))
+    }
+
+    /// The lines the write left, from `read`, those it read, and `changes`,
+    /// its own by the lines `found` by the undo: they get their lines in
+    /// what is given.
+    fn post(
+        &self,
+        found: &[Arc<[u8]>],
+        read: &[Arc<[u8]>],
+        changes: &mut [Change],
+    ) -> Vec<Arc<[u8]>> {
+        let text = |c: &Change| {
+            let line = c.nr_after.and_then(|nr| found.get(nr.index()));
+            let line = line.filter(|l| ***l == *c.after);
+            line.map_or_else(|| Arc::from(&*c.after), Arc::clone)
+        };
+        let at = changes.partition_point(|c| c.nr_before.is_some());
+        let (kept, added) = changes.split_at_mut(at);
+        let mut at = 0;
+        let mut post = Vec::with_capacity(read.len() + added.len());
+        let mut added = added.iter_mut().enumerate().peekable();
+        let to =
+            |i: usize, c: &Change| self.added.get(i).copied().or(c.nr_after);
+        let mut put = |post: &mut Vec<_>, all: bool| {
+            while let Some((i, c)) = added.next_if(|(i, c)| {
+                all || to(*i, c).is_some_and(|nr| nr.index() == post.len())
+            }) {
+                post.push(text(c));
+                c.nr_after = to(i, c);
+            }
+        };
+        let blank = Arc::default();
+        for (i, line) in read.iter().enumerate() {
+            put(&mut post, false);
+            let nr = Nr::from_index(i);
+            let Some(c) = kept.get_mut(at).filter(|c| c.nr_before == nr)
+            else {
+                post.push(Arc::clone(line));
+                continue;
+            };
+            at += 1;
+            if self.cuts(c) {
+                (c.kind, c.nr_after) = (ChangeKind::Removed, None);
+                continue;
+            }
+            let (kind, line) = if c.after.is_empty() {
+                (ChangeKind::Blanked, Arc::clone(&blank))
+            } else {
+                (ChangeKind::Changed, text(c))
+            };
+            c.kind = kind;
+            c.nr_after = Nr::from_index(post.len());
+            post.push(line);
+        }
+        put(&mut post, true);
+        if self.short {
+            post.pop();
+        }
+        post
+    }
 }
 
 /// One written file: all its lines before and after, and the lines the
@@ -410,14 +509,49 @@ impl FileRecord {
         }
     }
 
-    /// The lines of the other file it took, in order, each with its line
-    /// here.
-    fn moved(&self) -> Vec<(Nr, Option<Nr>)> {
-        let moved = self.changes.iter();
-        let mut moved: Vec<_> =
-            moved.filter_map(|c| Some((c.from?, c.nr_after))).collect();
-        moved.sort_unstable();
-        moved
+    /// How `was`, the write this one turned back, left its file, unless this
+    /// one and that do not tell all of it.
+    fn laid(&self, was: &Self) -> Option<Laid> {
+        let read = was.read();
+        let added = was.changes.iter().skip(read.len());
+        let at = added.clone().map(|c| c.nr_after);
+        if self.post != was.pre || !at.clone().is_sorted() {
+            return None;
+        }
+        // an undo lands only where every line that write put stands, in their
+        // order, so it then has the same changes, in the order of its lines
+        debug_assert_eq!(self.changes.len(), was.changes.len());
+        let from = was.changes.iter().map(|c| c.from);
+        let laid = |layout| Laid {
+            source: was.source,
+            open_end: was.open_end,
+            from: if from.clone().any(|from| from.is_some()) {
+                from.collect()
+            } else {
+                Vec::new()
+            },
+            layout,
+        };
+        let last = read.last().and_then(|c| c.nr_after);
+        let short = last.is_some_and(|nr| nr.index() == was.post.len());
+        if !short && self.pre == was.post {
+            return Some(laid(None));
+        }
+        let (cut, out) = taken_out(read)?;
+        // a blank line it dropped is no change
+        let left = out + was.post.len() + usize::from(short);
+        if left != was.pre.len() + added.len() {
+            return None;
+        }
+        let took = self.changes.iter().filter(|c| c.nr_after.is_none());
+        let same = took.clone().map(|c| &c.before);
+        debug_assert!(same.eq(added.map(|c| &c.after)));
+        let there = at.clone().eq(took.map(|c| c.nr_before));
+        Some(laid(Some(Layout {
+            short,
+            cut,
+            added: at.flatten().filter(|_| !there).collect(),
+        })))
     }
 
     /// The changes of the lines read, in their order: those the step

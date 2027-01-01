@@ -28,6 +28,11 @@ where
     (0..prefix).for_each(|i| keep(i, i));
 
     let (end_a, end_b) = (a.len() - suffix, b.len() - suffix);
+    if prefix == end_a || prefix == end_b {
+        // lines only came or only went
+        (0..suffix).for_each(|i| keep(end_a + i, end_b + i));
+        return false;
+    }
     let (old, new) = shared(&a[prefix..end_a], &b[prefix..end_b], prefix);
     let pairs = Differ::pairs(&old.lines, &new.lines);
 

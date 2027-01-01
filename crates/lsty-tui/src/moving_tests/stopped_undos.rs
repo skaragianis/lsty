@@ -913,6 +913,32 @@ pub(super) const ROWS: &[StoppedCut] = &[
 /// Writes that stopped before the todo file while the last yank holds a cut
 /// with its links.
 pub(super) const LINKED: &[Stops] = &[
+    // An undo that stopped, given up and tried again, gives the files back
+    // as one that did not stop, whatever another program wrote before it.
+    (
+        "A\nB\n",
+        &[
+            WriteDone("x 2026-09-01 Z\n"),
+            Read,
+            Keys(
+                "Vjx",
+                "2 tasks changed; hides at the next key or in 2 seconds",
+                (1, 0),
+            ),
+            Write("\n"),
+            Hold(Some(&Held("done.txt"))),
+            Keys("<Esc>u", UNDO_HELD, (0, 1)),
+            Hold(None),
+            Write("\n\n"),
+            Keys(
+                "u",
+                "did not finish the write that stopped: todo.txt changed \
+                 since; undid: 2 tasks changed",
+                (0, 1),
+            ),
+        ],
+        ["A\nB\n", "x 2026-09-01 Z\n"],
+    ),
     // What a refused step stood on is followed before an undo given up puts
     // its own back.
     (

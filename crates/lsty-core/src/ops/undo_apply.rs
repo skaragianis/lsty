@@ -24,7 +24,7 @@ use crate::{
     errs::{Clause, Code, Error, Fixed, Msg, Nr, Result, Source, Way},
     lineid,
     list::{Snapshot, TaskId},
-    todotxt::{Line, raw_id, share, wanted_id},
+    todotxt::{Line, share, wanted_id},
 };
 
 /// Reverts `rec`, or refuses when a line it wrote no longer stands.
@@ -189,9 +189,10 @@ impl Tx {
     /// a redo, the undo) and on several after, another writer having put it
     /// on a line since. An id shared before is given back as it was.
     fn retaken(&self, plans: &[Plan<'_>]) -> Option<Vec<u8>> {
-        if unchanged(&self.snap, plans) {
+        if none_came(&self.snap, plans) {
             return None;
         }
+        let read = |id: &[u8]| self.snap.tasks_with_id(id).next().is_some();
         // the ids of the lines put back that the step did not read there,
         // and that the list read on a line: two lines put back with one
         // were two before the step, so only a line read can make it shared
@@ -200,9 +201,9 @@ impl Tx {
             .filter_map(|(_, row)| {
                 let had = row.task.and_then(|t| self.snap.task(t));
                 let had = had.and_then(|t| self.snap.id_text(t));
-                raw_id(&row.raw).filter(|&id| had != Some(id))
+                wanted_id(&row.raw, read).filter(|&id| had != Some(id))
             })
-            .filter(|id| self.snap.tasks_with_id(id).next().is_some())
+            .filter(|id| read(id))
             .collect();
         given.sort_unstable();
         // on a line now: those read with it that stay as read, and the run
@@ -254,12 +255,15 @@ fn held<'a>(
     held
 }
 
-/// Whether the list is as the operation left it: no file it wrote changed
-/// since, and the other file is as the record kept it, or empty.
-fn unchanged(snap: &Snapshot, plans: &[Plan<'_>]) -> bool {
+/// Whether no line came since the operation, so that no id did: each line of
+/// a file it wrote is one it left there, and the other file is as the record
+/// kept it, or empty.
+fn none_came(snap: &Snapshot, plans: &[Plan<'_>]) -> bool {
     [Source::Todo, Source::Done].into_iter().all(|source| {
         if let Some(plan) = plans.iter().find(|p| p.rec.source == source) {
-            return plan.kept.is_none();
+            let stood = || plan.at.iter().flatten().count();
+            let now = || snap.file(source).lines.len();
+            return plan.kept.is_none() || stood() == now();
         }
         let then = before(plans, source).unwrap_or_default();
         let now = &snap.file(source).lines;
