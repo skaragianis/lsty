@@ -1,6 +1,9 @@
 //! The mapping from the lines of one reading to those of the next.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    cmp::Ordering,
+    collections::{HashMap, HashSet},
+};
 
 use super::diff::common_pairs;
 use crate::todotxt::{FEW, Line};
@@ -84,6 +87,77 @@ pub struct Kept {
     /// twin of a line that went stands, and it reordered nothing. A line
     /// without a place is then surely gone.
     pub took_only: bool,
+    /// The lines with a place that may as well stand elsewhere, in order:
+    /// see [`doubtful`].
+    doubted: Vec<usize>,
+}
+
+impl Kept {
+    /// Whether line `i` of `old`, which has a place, may as well be another
+    /// there, so that nothing a step took from it may go back on it.
+    pub fn doubts(&self, i: usize) -> bool {
+        self.doubted.binary_search(&i).is_ok()
+    }
+}
+
+/// The lines of `old` that may as well stand elsewhere than `mapping` has
+/// them: next to one, between the lines that stand, a task went on one side
+/// and a line as surely came on the other. The one that went may have got
+/// its text, and it the text of the one that came. Lines of one text count
+/// as one, unless between them it went the other way than above them.
+fn doubtful<A, B>(
+    old: &[A],
+    new: &[B],
+    mapping: &[Option<usize>],
+) -> Vec<usize>
+where
+    A: AsRef<[u8]>,
+    B: AsRef<[u8]>,
+{
+    let mut doubted = Vec::new();
+    // the lines that count as one, and what became of those above them
+    let (mut run, mut above) = (0, Ordering::Equal);
+    // below the last line that stands, in each list
+    let (mut line, mut row) = (0, 0);
+    let stand = mapping.iter().enumerate();
+    let stand = stand.filter_map(|(i, at)| Some((i, (*at)?)));
+    for (i, at) in stand.chain([(old.len(), new.len())]) {
+        let between = came(
+            old.get(line..i).unwrap_or_default(),
+            new.get(row..at).unwrap_or_default(),
+        );
+        (line, row) = (i + 1, at + 1);
+        if above.is_eq() {
+            (run, above) = (i, between);
+            continue;
+        }
+        let text = |i: usize| old.get(i).map(AsRef::as_ref);
+        let turned = between == above.reverse();
+        if !turned && text(run) == text(i) {
+            continue;
+        }
+        if turned {
+            let stands =
+                |i: &usize| mapping.get(*i).is_some_and(Option::is_some);
+            doubted.extend((run..i).filter(stands));
+        }
+        (run, above) = (i, between);
+    }
+    doubted
+}
+
+/// Whether more lines came than went where `old` was and `new` is, or fewer,
+/// a task among them.
+fn came<A: AsRef<[u8]>, B: AsRef<[u8]>>(old: &[A], new: &[B]) -> Ordering {
+    fn tasks<A: AsRef<[u8]>>(lines: &[A]) -> usize {
+        let task = |l: &&A| !Line::is_blank_text(l.as_ref());
+        lines.iter().filter(task).count()
+    }
+    let came = new.len().cmp(&old.len());
+    if came.is_lt() && tasks(new) >= tasks(old) {
+        return Ordering::Equal;
+    }
+    came
 }
 
 /// Maps each line of `old` to its place in `new` for an action aimed at it
@@ -131,7 +205,7 @@ where
     } else {
         runs(changed).collect()
     };
-    keep(old, mapping, &[&twins], task_came).0
+    keep((old, new), mapping, &[&twins], task_came).0
 }
 
 /// The [`remap`] of the lines of `old` and their [`kept`], from one diff.
@@ -258,11 +332,12 @@ where
         let kept = Kept {
             lines: vec![None; old.len()],
             took_only: false,
+            doubted: Vec::new(),
         };
         (kept, Vec::new())
     } else {
         let task_came = came.iter().any(|line| !Line::is_blank_text(line));
-        keep(old, mapping, &[&went, &came], task_came)
+        keep((old, new), mapping, &[&went, &came], task_came)
     };
     let changed = Changed {
         went,
@@ -294,8 +369,8 @@ fn holds(texts: &HashSet<&[u8]>, text: &[u8], few: bool) -> bool {
 
 /// The lines of `mapping`, less those whose text is among `changed`, and
 /// the texts of the tasks among those. `task_came`: the change added one.
-fn keep<'a, A: AsRef<[u8]>>(
-    old: &'a [A],
+fn keep<'a, A: AsRef<[u8]>, B: AsRef<[u8]>>(
+    (old, new): (&'a [A], &[B]),
     mut mapping: Vec<Option<usize>>,
     changed: &[&HashSet<&[u8]>],
     task_came: bool,
@@ -311,6 +386,7 @@ fn keep<'a, A: AsRef<[u8]>>(
         }
     }
     let kept = Kept {
+        doubted: doubtful(old, new, &mapping),
         lines: mapping,
         took_only: !task_came && !stood,
     };

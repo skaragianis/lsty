@@ -562,6 +562,80 @@ fn granted(env: &Env<'_>, at: &[Target], _: ClaimOpts) -> Result<Outcome> {
     add(env, &params)
 }
 
+/// As [`outside_writes`], around a line whose text is there, and which may
+/// be another now.
+fn slid_writes() -> [Outside; 13] {
+    let finished: Step = |e, t, _| finish(e, t, DoOpts::default());
+    let moved: Step = |e, t, _| up(e, t, 1);
+    let cc = "A id:a\nC dep:b\nC dep:a\n";
+    [
+        // a line went above C and one came below it: C may be the line that
+        // went, edited, and the new line C, whatever the two say
+        (del, cc, "1", ["\nC\nC q\n", ""], Some("")),
+        (del, cc, "1", ["C\nC q\n", ""], Some("")),
+        (
+            del,
+            "A id:a\nD\nC dep:a\n",
+            "1",
+            ["\nC\nC q\n", ""],
+            Some(""),
+        ),
+        // the other way round, and a step that wrote no link
+        (
+            del,
+            "A id:a\nC dep:a\nD\n",
+            "1",
+            ["\nC q\nC\n", ""],
+            Some(""),
+        ),
+        (
+            finished,
+            "C +x\nC\n",
+            "2",
+            ["x 2026-09-29 C\nC q\n", ""],
+            Some(""),
+        ),
+        // lines of one text that stand together are as sure as one, but not
+        // once a line came between them
+        (
+            del,
+            "A id:a\nD\nC\nC dep:a\nE\n",
+            "1",
+            ["\nC\nC\nC q\nE\n", ""],
+            Some(""),
+        ),
+        (
+            del,
+            "A id:a\nD\nC dep:a\nC\nF\n",
+            "1",
+            ["\nC\nN\nC\nF\n", ""],
+            Some(""),
+        ),
+        // still when lines went between them too
+        (
+            del,
+            "A id:a\nD\nC dep:a\nX\nC\nE\n",
+            "1",
+            ["\nC\nC\nq\nE\n", ""],
+            Some(""),
+        ),
+        // the line a moved one crossed
+        (moved, "K\nC\nD\n", "3", ["D\n\nC\n", ""], Some("")),
+        // lines that only went, or only came, or took the place of others,
+        // or came past another line that stands
+        (
+            del,
+            "A id:a\nD\nE\nC dep:a\n",
+            "1",
+            ["\nE\nC\nN\n", ""],
+            None,
+        ),
+        (del, cc, "1", ["\nC\n", ""], None),
+        (del, "A id:a\nD\nC dep:a\n", "1", ["\nD\nC\nN\n", ""], None),
+        (del, "A id:a\nD\nC dep:a\n", "1", ["\n\nC\nN\n", ""], None),
+    ]
+}
+
 fn outside_writes() -> [Outside; 14] {
     let ab = "A id:a dep:b\nB id:b\n";
     let twins =
@@ -644,11 +718,18 @@ const DONE_BB: &str = "x 2026-09-01 B id:b\nx 2026-09-01 D id:b\n";
 
 /// As [`outside_writes`], for a redo: the step is undone, another writer
 /// writes, and the undo is redone.
-fn outside_redos() -> [Outside; 6] {
+fn outside_redos() -> [Outside; 7] {
     let dep_q: Step = |e, t, o| replace(e, t, "C dep:q", o);
     let dep_bx: Step = |e, t, o| replace(e, t, "C dep:b dep:x", o);
     let kept = "x 2026-09-01 B id:b\nx 2026-09-01 D more id:x\n";
     [
+        (
+            del,
+            "A id:a\nC dep:b\nC dep:a\n",
+            "1",
+            ["A id:a\nC dep:a\nC dep:a q\n", ""],
+            Some(""),
+        ),
         (dep_bx, "C\n", "1", ["C\n", kept], None),
         (dep_bx, "C\n", "1", ["C\n", DONE_COPY], None),
         (dep_bx, "C\n", "1", ["C\n", DONE_BB], None),
@@ -765,7 +846,8 @@ fn redone_grants() -> [Outside; 2] {
 /// line, is not that. Of the rules, only that no write leaves a loop holds.
 #[test]
 fn an_undo_does_not_run_the_rules() {
-    for row in outside_writes().into_iter().chain(undone_grants()) {
+    let writes = outside_writes().into_iter().chain(slid_writes());
+    for row in writes.chain(undone_grants()) {
         refused_after(row, Way::Undo);
     }
     for row in outside_redos().into_iter().chain(redone_grants()) {
