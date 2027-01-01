@@ -215,11 +215,9 @@ fn a_dep_named_twice_among_many_is_lost_once() {
 /// The writes of another program, each to the todo file and the done
 /// file, the todo file after the paste, and what the paste says about the
 /// dependent, whether a reading drew the last write or not.
-type OutsideEdit = (
-    &'static [(&'static str, Option<&'static str>)],
-    &'static str,
-    &'static str,
-);
+type OutsideEdit = (Writes, &'static str, &'static str);
+
+type Writes = &'static [(&'static str, Option<&'static str>)];
 
 const CHANGED: &str = "a dependent of a changed since; dep:a not restored";
 const GONE: &str = "a dependent of a is gone";
@@ -1585,13 +1583,18 @@ fn a_kept_dependent_through_an_outside_change() {
     let blanked = BLANKED_EDITS.iter().map(|&(b, a, (writes, want, said))| {
         one(b, format!("{a}Gp"), (writes, want, said.to_owned()))
     });
-    let counted = COUNTED_EDITS.iter().chain(REFUSED_EDITS).chain(AGAIN_EDITS);
-    let counted = counted.flat_map(|&(list, cut, rows)| {
-        rows.iter().map(move |&(b, a, (writes, want, said))| {
-            let edit = (writes, want, said.to_owned());
-            ((list, cut), (b, a.to_owned(), edit))
-        })
-    });
+    paste_after(rows.chain(blanked).chain(counted(COUNTED_EDITS)));
+}
+
+// The same, where the undos of the cuts were refused.
+#[test]
+fn a_kept_dependent_through_refused_undos() {
+    paste_after(counted(REFUSED_EDITS));
+}
+
+// The same, where a link came back and was taken off again.
+#[test]
+fn a_kept_dependent_through_later_cuts() {
     let back = BACK_EDITS.iter().flat_map(|&(list, yanks, (b, a, edit))| {
         let (writes, want, said) = edit;
         yanks.map(|yank| {
@@ -1599,11 +1602,28 @@ fn a_kept_dependent_through_an_outside_change() {
             ((list, yank), (b, a.to_owned(), edit))
         })
     });
-    let runs = rows
-        .chain(blanked)
-        .chain(counted)
-        .chain(back)
-        .flat_map(|row| [(row.clone(), true), (row, false)]);
+    paste_after(counted(AGAIN_EDITS).chain(back));
+}
+
+/// A list and the keys of its cut, then the keys before and after the writes
+/// of another program, with what a paste leaves and says.
+type Run = (
+    (&'static str, &'static str),
+    (&'static str, String, (Writes, &'static str, String)),
+);
+
+fn counted(edits: &'static [Counted]) -> impl Iterator<Item = Run> {
+    edits.iter().flat_map(|&(list, cut, rows)| {
+        rows.iter().map(move |&(b, a, (writes, want, said))| {
+            let edit = (writes, want, said.to_owned());
+            ((list, cut), (b, a.to_owned(), edit))
+        })
+    })
+}
+
+/// Plays each run twice, with the last write read before the paste and not.
+fn paste_after(runs: impl Iterator<Item = Run>) {
+    let runs = runs.flat_map(|row| [(row.clone(), true), (row, false)]);
     for (((list, cut), (before, after, edit)), read) in runs {
         let (writes, want, said) = edit;
         let name =
