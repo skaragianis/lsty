@@ -23,6 +23,7 @@ use crate::{
         clip::{self, Clip, clip_after, unrelinked, unrestored},
         finished::{finished, name_finished},
         follows,
+        pressed::Pair,
         said::{
             Blocked, Count as Counted, Cycle, Then, tag,
             typed::{
@@ -35,7 +36,6 @@ use crate::{
         shown,
         waits::{blocked_at, no_loop_closed, waits_on},
     },
-    history::Pair,
     msg::Cmd,
     test_util::{Board, keys},
 };

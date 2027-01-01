@@ -1,19 +1,16 @@
 //! The history of the session: what each write did, so that `u` and
 //! `<C-r>` can put it back.
 
-use std::{
-    cell::{Cell, LazyCell},
-    sync::Arc,
-};
+use std::cell::Cell;
 
 use jiff::Timestamp;
 use lsty_cli::Places;
 use lsty_core::{
     dates::Clock,
-    errs::{self, Clause, Code, Hint, Msg, Notice, Nr, Source},
+    errs::{self, Clause, Code, Hint, Msg, Notice, Source},
     keys::{Action, Outcome},
     list::Snapshot,
-    ops::{self, Back, FileRecord, UndoRecord},
+    ops::{self, Back, FileRecord, InOrder, UndoRecord},
     todotxt::trim,
 };
 
@@ -23,7 +20,7 @@ use crate::{
     live::fetch_new,
     messages::notice,
     model::{MESSAGE_LIFE, Model},
-    retell::{Missing, Origins, Retelling},
+    retell::{Missing, Retelling},
     rows::Row,
     track::{Place, Remap, Stepped, Touched, Wrote},
     yank::{
@@ -31,28 +28,6 @@ use crate::{
         follow::{Trail, Unfollowed},
     },
 };
-
-/// A todo line and the done line it moved to or came from.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Pair {
-    pub(crate) todo: Box<[u8]>,
-    pub(crate) done: Box<[u8]>,
-    /// The numbers of the todo line and of the done line, each in the
-    /// list that held it.
-    pub(crate) lines: Option<(Nr, Nr)>,
-}
-
-#[cfg(test)]
-impl Pair {
-    /// A todo line and a done line, wherever they stood.
-    pub(crate) fn of(todo: impl AsRef<[u8]>, done: impl AsRef<[u8]>) -> Self {
-        Self {
-            todo: todo.as_ref().into(),
-            done: done.as_ref().into(),
-            lines: None,
-        }
-    }
-}
 
 /// Which write a step is, the same through its undos and redos; a later
 /// one is greater.
@@ -66,7 +41,6 @@ pub(crate) struct Step {
     pub(crate) rec: UndoRecord,
     /// What it said, as data: shown again, naming each task by its place.
     said: Vec<Heard>,
-    pairs: Vec<Pair>,
     /// What the step was before an undo or redo that stopped turned it into
     /// this one: it goes back once that write is given up and undone.
     was: Option<Box<Was>>,
@@ -84,7 +58,7 @@ pub(crate) struct Step {
 
 // A long history holds many.
 #[cfg(target_pointer_width = "64")]
-const _: () = assert!(size_of::<Step>() == 128);
+const _: () = assert!(size_of::<Step>() == 104);
 
 /// A step as it was before an undo or redo that stopped.
 #[derive(Debug)]
@@ -112,14 +86,8 @@ impl Step {
         (self.id, &self.rec)
     }
 
-    /// The write `id` as `rec` holds it, with what it said and the tasks
-    /// it paired.
-    pub(crate) fn new(
-        id: StepId,
-        rec: UndoRecord,
-        said: Vec<Heard>,
-        pairs: Vec<Pair>,
-    ) -> Self {
+    /// The write `id` as `rec` holds it, with what it said.
+    pub(crate) fn new(id: StepId, rec: UndoRecord, said: Vec<Heard>) -> Self {
         let said = if said.is_empty() {
             vec![Heard {
                 msg: Clause::Command(rec.action.clone()).into(),
@@ -132,20 +100,12 @@ impl Step {
             id,
             rec,
             said,
-            pairs,
             was: None,
             half: false,
             landed: Cell::new(None),
             landed_on: Cell::new(0),
             stamp: 0,
         }
-    }
-
-    /// The todo lines it moved to the done file or back, each with its
-    /// done line.
-    #[cfg(any(test, feature = "fuzzing"))]
-    pub(crate) fn pairs(&self) -> &[Pair] {
-        &self.pairs
     }
 
     /// Whether the undo or redo that made it stopped and `snap` shows that
@@ -597,7 +557,7 @@ impl Model {
         let Some((record, step)) = record.zip(self.hist.take(way, id)) else {
             return;
         };
-        let touched = moves_of(&record, &step.pairs);
+        let touched = moves_of(&record);
         let files = (outcome.read(), outcome.after());
         let retelling = Retelling::new(way, &step.rec, &record, files);
         let had = stopped.then(|| step.said.clone());
@@ -609,7 +569,7 @@ impl Model {
         let notes = if stopped {
             Vec::new()
         } else {
-            claimed::changed(&record, &step.pairs, files)
+            claimed::changed(&record, files)
         };
         let mut missing = Missing::default();
         let again: &[Heard] = if stopped { &[] } else { &said };
@@ -638,7 +598,7 @@ impl Model {
             self.keep_sticky(&touched);
         }
         let stamp = step.stamp;
-        let mut next = Step::new(step.id, record, said, step.pairs);
+        let mut next = Step::new(step.id, record, said);
         next.was = had.map(|said| {
             let rec = next.rec.keep_back(step.rec);
             Box::new(Was { stamp, rec, said })
@@ -736,58 +696,27 @@ fn touched_by(rec: &UndoRecord) -> Vec<Place> {
         .collect()
 }
 
-/// The text of the line at `at`, from the side of the record `side`
-/// picks; empty when there is none.
-fn line_at<'a>(
-    rec: &'a UndoRecord,
-    at: Place,
-    side: impl Fn(&'a FileRecord) -> &'a [Arc<[u8]>],
-) -> &'a [u8] {
-    let Some(file) = rec.file(at.source) else {
-        return &[];
-    };
-    side(file).get(at.nr.index()).map_or(&[], |line| &**line)
-}
-
-/// The lines a write moved between the files, each as the list it read
-/// and the list it left hold it: a copy written over with the same bytes
-/// leaves its file unwritten.
-pub(crate) fn pairs_of(
-    touched: &[Touched],
-    [read, after]: [&Snapshot; 2],
-) -> Vec<Pair> {
-    fn text(snap: &Snapshot, at: Place) -> &[u8] {
-        let lines = &snap.file(at.source).lines;
-        lines.get(at.nr.index()).map_or(&[][..], |l| l.raw())
-    }
-    touched
-        .iter()
-        .filter_map(|t| {
-            let was = t.was.filter(|w| w.source != t.now.source)?;
-            let (now, before) = (text(after, t.now), text(read, was));
-            let (todo, done) = t.now.source.pick((now, before), (before, now));
-            let (at, from) = (t.now.nr, was.nr);
-            Some(Pair {
-                todo: todo.into(),
-                done: done.into(),
-                lines: Some(t.now.source.pick((at, from), (from, at))),
-            })
-        })
-        .collect()
-}
-
 /// The lines a record wrote, each done line with the todo place it came
-/// from when it moved there.
-fn moves_of(rec: &UndoRecord, pairs: &[Pair]) -> Vec<Touched> {
-    let mut origins = LazyCell::new(|| Origins::new(rec, pairs));
-    let paired = |at: Place| at.source == Source::Done && !pairs.is_empty();
-    touched_by(rec)
-        .into_iter()
-        .map(|now| Touched {
-            now,
-            was: paired(now)
-                .then(|| origins.of(line_at(rec, now, FileRecord::post)))
-                .flatten(),
+/// from when that line went: one a move went over there too, though its
+/// bytes stay.
+fn moves_of(rec: &UndoRecord) -> Vec<Touched> {
+    let todo = rec.file(Source::Todo).map_or(&[][..], FileRecord::read);
+    let mut todo = InOrder::new(todo);
+    let mut went = |nr| {
+        let read = todo.find(&Some(nr), |c| c.nr_before);
+        read.is_some_and(|c| c.after.is_empty())
+    };
+    let touched = rec.changes().filter_map(|(source, c)| {
+        let from = c.from.filter(|_| source == Source::Done);
+        let from = from.filter(|&nr| went(nr));
+        let nr = c.nr_after.filter(|_| !c.over || from.is_some())?;
+        Some(Touched {
+            now: Place { source, nr },
+            was: from.map(|nr| Place {
+                source: Source::Todo,
+                nr,
+            }),
         })
-        .collect()
+    });
+    touched.collect()
 }

@@ -17,6 +17,7 @@ mod remap;
 
 pub use remap::{
     Changed, Kept, Read, Sides, follow, kept, moved, read_both, remap,
+    remap_and_kept,
 };
 
 #[cfg(test)]

@@ -789,14 +789,13 @@ fn an_archived_task_keeps_its_place_in_manual_order() {
     keys(&mut model, "Vjxu<C-r>");
     let kept = ["x 2026-09-29 T*", "x 2026-09-29 T*", "C"];
     assert_eq!(rows_of(&model), kept);
-    // One that went over a copy in the done file takes no place when the
-    // step is redone: the other is drawn where the first stood.
+    // One that went over a copy in the done file too.
     let dir = workdir("T id:t owner:a\nx 2026-09-28 K\nT id:t owner:b\n");
     fs::write(dir.path().join("done.txt"), "x 2026-09-29 T id:t\n").unwrap();
     let mut model = model_with(dir.path(), config());
     keys(&mut model, "VGxu<C-r>");
     let [t, k] = ["x 2026-09-29 T id:t*", "x 2026-09-28 K"];
-    assert_eq!(rows_of(&model), [t, t, k]);
+    assert_eq!(rows_of(&model), [t, k, t]);
 }
 
 // Each task of one action is sticky.
@@ -1820,7 +1819,7 @@ const STOPS: &[Stops] = &[
             Keys(
                 "<C-r>",
                 "redid: archived 2 tasks to done.txt; finished an \
-                 interrupted move of id:p; hides at the next key or in 2 \
+                 interrupted move of 1; hides at the next key or in 2 \
                  seconds",
                 (1, 0),
             ),
@@ -1830,7 +1829,7 @@ const STOPS: &[Stops] = &[
             Keys(
                 "<C-r>",
                 "finished the write that stopped: done.txt; redid: archived \
-                 2 tasks to done.txt; finished an interrupted move of id:p; \
+                 2 tasks to done.txt; finished an interrupted move of 1; \
                  hides at the next key or in 2 seconds",
                 (1, 0),
             ),

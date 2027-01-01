@@ -871,7 +871,77 @@ const RETOLD: &[Retold] = &[
         "redid: 2 tasks changed; 1 was claimed by agent2; \
          2 was claimed by agent2; hides at the next key or in 2 seconds",
     ],
+    // a claimed line a reopen wrote over stood throughout: its claim is as
+    // it was, both ways
+    [
+        HELD_COPY,
+        ":reopen done:1<CR>",
+        "|",
+        "u",
+        "undid: finished an interrupted move of 1; id:c is in todo.txt and \
+         done.txt; using the todo.txt copy; hides at the next key or in 2 \
+         seconds",
+    ],
+    [
+        HELD_COPY,
+        ":reopen done:1<CR>u",
+        "|",
+        "<C-r>",
+        "redid: finished an interrupted move of 1",
+    ],
+    // nor does a copy with no `x` that goes say the claim the task keeps,
+    // but it says one of another
+    [
+        OPEN_COPY,
+        ":reopen done:1<CR>u",
+        "|",
+        "<C-r>",
+        "redid: finished an interrupted move of 1",
+    ],
+    [
+        OTHERS_COPY,
+        ":reopen done:1<CR>u",
+        "|",
+        "<C-r>",
+        "redid: finished an interrupted move of 1; 2 was claimed by agent2",
+    ],
+    // one that went onto its copy in the done file gets its claim back, and
+    // loses it again at its place in the list
+    [
+        ON_COPY,
+        ":set auto_archive<CR>x",
+        "|",
+        "u",
+        "undid: 2 done: C; 2 is claimed by agent1; id:c is in todo.txt and \
+         done.txt; using the todo.txt copy; hides at the next key or in 2 \
+         seconds",
+    ],
+    [
+        ON_COPY,
+        ":set auto_archive<CR>xu",
+        "|",
+        "<C-r>",
+        "redid: 2 done: C; archived to done.txt as 1; finished an \
+         interrupted move of 1; 2 was claimed by agent1; hides at the next \
+         key or in 2 seconds",
+    ],
 ];
+
+/// A task an agent holds, and the copy of it a move of today left.
+const ON_COPY: &str = "C id:c started:2026-09-29T0800Z owner:agent1\n\
+                       |x 2026-09-29 C id:c\n";
+
+/// The same with a copy of another day.
+const HELD_COPY: &str = "C id:c started:2026-09-29T0800Z owner:agent1\n\
+                         |x 2026-09-28 C id:c\n";
+
+/// The same with a copy that has no `x`.
+const OPEN_COPY: &str = "C id:c started:2026-09-29T0800Z owner:agent1\n\
+                         |C id:c started:2026-09-29T0800Z owner:agent1\n";
+
+/// The same with a copy another agent holds.
+const OTHERS_COPY: &str = "C id:c started:2026-09-29T0800Z owner:agent1\n\
+                           |C id:c started:2026-09-29T0800Z owner:agent2\n";
 
 /// Two tasks an agent holds, the second first by priority.
 const SORTED: &str = "B started:2026-09-29T0700Z owner:agent2\n\

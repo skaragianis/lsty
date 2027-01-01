@@ -8,6 +8,7 @@ use lsty_core::{
     dates::Date,
     errs::{Shown, Source},
     keys::Action,
+    ops::FileRecord,
     todotxt::Line,
 };
 
@@ -23,7 +24,7 @@ use super::{
     said::{Clause, Kind, Name, Said},
 };
 use crate::{
-    history::{History, Pair, Way},
+    history::{History, Way},
     line::LineKind,
     messages::words_of,
     model::Model,
@@ -438,6 +439,46 @@ pub(super) fn line_named(
 /// write.
 pub(super) type Shift = [Vec<Option<usize>>; 2];
 
+/// A todo line and the done line it moved to or came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Pair {
+    pub(crate) todo: Box<[u8]>,
+    pub(crate) done: Box<[u8]>,
+}
+
+#[cfg(test)]
+impl Pair {
+    pub(crate) fn of(todo: impl AsRef<[u8]>, done: impl AsRef<[u8]>) -> Self {
+        Self {
+            todo: todo.as_ref().into(),
+            done: done.as_ref().into(),
+        }
+    }
+}
+
+/// The lines the records `recs` of the two files moved between them.
+fn pairs(recs: [Option<&FileRecord>; 2]) -> Vec<Pair> {
+    let mut pairs = Vec::new();
+    for (file, rec) in recs.into_iter().enumerate() {
+        let changes = rec.into_iter().flat_map(|rec| &rec.changes);
+        for c in changes {
+            let read = recs[1 - file].zip(c.from);
+            let was = read.and_then(|(r, nr)| r.pre().get(nr.index()));
+            let now = rec.zip(c.nr_after);
+            let now = now.and_then(|(r, nr)| r.post().get(nr.index()));
+            let Some((was, now)) = was.zip(now) else {
+                continue;
+            };
+            let (todo, done) = if file == 0 { (now, was) } else { (was, now) };
+            pairs.push(Pair {
+                todo: (**todo).into(),
+                done: (**done).into(),
+            });
+        }
+    }
+    pairs
+}
+
 /// Where each line of the files `read` is in `wrote` ([`rows_moved`]), the
 /// lines the step of the press moved between them, and the lines it wrote
 /// over with the bytes they held ([`Press::onto`]): the last step of
@@ -459,8 +500,7 @@ pub(super) fn moved(
                 && is(rec.post(), &wrote[f])
         })
     });
-    let pairs = top.filter(|_| recs[0].is_some());
-    let pairs = pairs.map_or_else(Vec::new, |s| s.pairs().to_vec());
+    let pairs = recs[0].map_or_else(Vec::new, |_| pairs(recs));
     let onto = [0, 1].into_iter().flat_map(|file| {
         let all = recs[file].into_iter().flat_map(|rec| &rec.changes);
         let over = all.filter(|c| c.over);

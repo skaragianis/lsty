@@ -28,7 +28,7 @@ use crate::{
     again::Again,
     focus::Focus,
     hint::Hint,
-    history::{Heard, Step, StepId, pairs_of},
+    history::{Heard, Step, StepId},
     live::same_state,
     messages::{self, Tone},
     model::{Lost, Model},
@@ -492,7 +492,7 @@ impl Model {
         }
         let touched = touched(&outcome);
         let step = self.hist.new_step();
-        let made = step_of(&mut outcome, step, &touched);
+        let made = step_of(&mut outcome, step);
         let record = made.as_ref().map(|made| &made.rec);
         let msgs = outcome.take_said();
         let (snap, touched, stands) = self.stands(outcome, touched, record);
@@ -1048,16 +1048,10 @@ struct Moved<'a> {
     to: &'a errs::Name,
 }
 
-/// The step `id` of the write `outcome`, about the lines `touched`; none
-/// when it has nothing to undo.
-fn step_of(
-    outcome: &mut Outcome,
-    id: StepId,
-    touched: &[Touched],
-) -> Option<Step> {
+/// The step `id` of the write `outcome`; none when it has nothing to undo.
+fn step_of(outcome: &mut Outcome, id: StepId) -> Option<Step> {
     let record = outcome.take_undo()?;
-    let pairs = pairs_of(touched, [outcome.read(), outcome.after()]);
-    Some(Step::new(id, record, said_again(outcome), pairs))
+    Some(Step::new(id, record, said_again(outcome)))
 }
 
 /// What a step says again of what `outcome` said, by the role of each

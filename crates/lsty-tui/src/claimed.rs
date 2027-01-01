@@ -4,11 +4,9 @@
 use lsty_core::{
     errs::{self, Clause, Msg, Nr, Of, Phrase, Shown, Source},
     list::{Claim, Snapshot, Task},
-    ops::{Change, UndoRecord},
+    ops::{InOrder, UndoRecord},
     todotxt::Owner,
 };
-
-use crate::history::Pair;
 
 /// A line of a file: which file, and its number.
 type Spot = (Source, Nr);
@@ -119,9 +117,9 @@ impl<'a> Notes<'a> {
         }
     }
 
-    /// The most notes the write can say: one for each line of the todo
-    /// file read that an agent held open, and one for each it left so
-    /// held, no more than it wrote there (no done line is open).
+    /// The notes to make room for: one for each line of the todo file read
+    /// that an agent held open, and one for each it left so held, no more
+    /// than it wrote there. Only a done line without its `x` can say more.
     fn room(&self) -> usize {
         let todo = self.rec.files.iter().find(|f| f.source == Source::Todo);
         todo.map_or(0, |f| {
@@ -160,12 +158,10 @@ fn claims<'s>(
 /// changed, from the list it `read` to the one it `left`, in file order:
 /// each line's as [`claims`] says them. A line brought in whole says none,
 /// one taken out whole is read against no line, and one moved to the other
-/// file against its line there, as the step's `pairs` pair them
-/// ([`moves`]). Lists in which no agent holds an open task cost nothing
-/// more.
+/// file against its line there ([`moves`]). Lists in which no agent holds an
+/// open task cost nothing more.
 pub(crate) fn changed(
     rec: &UndoRecord,
-    pairs: &[Pair],
     (read, left): (&Snapshot, &Snapshot),
 ) -> Vec<Note> {
     if read.agents_in().is_empty() && left.agents_in().is_empty() {
@@ -178,7 +174,7 @@ pub(crate) fn changed(
         said: Vec::new(),
     };
     notes.rewritten();
-    moves(pairs, &mut notes);
+    moves(&mut notes);
     notes.said.sort_unstable_by_key(|n| (n.key(), n.seq));
     notes.said
 }
@@ -195,7 +191,7 @@ impl Notes<'_> {
             let ends = held.first().zip(held.last());
             ends.map(|(lo, hi)| lo.nr()..=hi.nr())
         };
-        // no done line is open: none holds a claim
+        // the claim of a done line goes with its text: [`moves`] says it
         let Some(f) = rec.files.iter().find(|f| f.source == Source::Todo)
         else {
             return;
@@ -227,178 +223,49 @@ fn within(tasks: &[Task], range: Option<(Nr, Nr)>) -> &[Task] {
     tasks.get(from..to).unwrap_or_default()
 }
 
-/// A line a write took out whole (`gone`) or put in whole: its file, its
-/// text, its number in the list it was in, and whether a move took it.
-struct End<'a> {
-    source: Source,
-    gone: bool,
-    text: &'a [u8],
-    nr: Nr,
-    taken: bool,
+/// Says the claims of the lines `rec` took out whole: each against the line
+/// it is in the other file ([`came`]), or against none. A done line that
+/// stood, as the copy of an interrupted move does when an undo takes the
+/// task back off it, is read against that task. A line there that stood is
+/// judged by its own file's changes ([`Notes::rewritten`]), so it counts
+/// only as one that holds the claim still.
+fn moves(notes: &mut Notes<'_>) {
+    let (read, left, rec) = (notes.read, notes.left, notes.rec);
+    let came = came(rec);
+    let mut came = InOrder::new(&came);
+    for (source, c) in rec.changes() {
+        let read_here = c.after.is_empty() || source == Source::Done;
+        let Some(nr) = c.nr_before.filter(|_| read_here) else {
+            continue;
+        };
+        let was = read.at(source, nr);
+        let held = || was.and_then(|t| Side::of(read, t).holder);
+        let other = source.pick(Source::Done, Source::Todo);
+        let now = came.find(&(source, nr), |&(from, ..)| from);
+        let now = now.and_then(|&(_, nr, stood)| {
+            let now = left.at(other, nr)?;
+            let holds = || Side::of(left, now).holder;
+            (!stood || holds().as_deref() == held().as_deref()).then_some(now)
+        });
+        notes.say(was, now);
+    }
 }
 
-impl<'a> End<'a> {
-    fn of(source: Source, c: &'a Change) -> Option<Self> {
-        let (gone, text, nr) = match (c.before.is_empty(), c.after.is_empty())
-        {
-            (false, true) => (true, &c.before, c.nr_before?),
-            (true, false) => (false, &c.after, c.nr_after?),
-            _ => return None,
-        };
-        Some(Self {
-            source,
-            gone,
-            text,
-            nr,
-            taken: false,
+/// Where each line of `rec` that came from the other file was there, sorted,
+/// with its number now and whether it stood here before.
+fn came(rec: &UndoRecord) -> Vec<(Spot, Nr, bool)> {
+    let mut came: Vec<_> = rec
+        .changes()
+        .filter_map(|(source, c)| {
+            let other = source.pick(Source::Done, Source::Todo);
+            Some(((other, c.from?), c.nr_after?, !c.before.is_empty()))
         })
-    }
-
-    const fn key(&self) -> (Source, bool, &'a [u8]) {
-        (self.source, self.gone, self.text)
-    }
-
-    /// Where it is: the line order of [`Ends`].
-    const fn spot(&self) -> (bool, Source, Nr) {
-        (self.gone, self.source, self.nr)
-    }
-}
-
-/// The lines a write took out whole or put in whole, as the pairs find
-/// them ([`Self::pair`]).
-struct Ends<'a> {
-    /// In line order, else by text once a pair's lines are not at the
-    /// numbers it gives.
-    all: Vec<End<'a>>,
-    /// Where the lines of each file and way start in line order, the
-    /// kinds in that order, and where the last ends.
-    bounds: [usize; 5],
-    by_text: bool,
-}
-
-/// A line of `ends` of a kind and a text: its file, whether it was taken
-/// out, its text.
-type Key<'k> = (Source, bool, &'k [u8]);
-
-/// Which of the four kinds of [`Ends`] a line of `source` taken out
-/// (`gone`) or put in is, in line order.
-fn kind(source: Source, gone: bool) -> usize {
-    usize::from(gone) * 2 + usize::from(source == Source::Done)
-}
-
-impl<'a> Ends<'a> {
-    fn new(mut all: Vec<End<'a>>) -> Self {
-        // a move's lines are of two kinds, taken out of one file and put
-        // in the other, each in file order: already in this order
-        all.sort_unstable_by_key(End::spot);
-        let mut bounds = [0; 5];
-        for e in &all {
-            bounds[kind(e.source, e.gone) + 1] += 1;
-        }
-        let mut sum = 0;
-        for b in &mut bounds {
-            sum += *b;
-            *b = sum;
-        }
-        Self {
-            all,
-            bounds,
-            by_text: false,
-        }
-    }
-
-    /// The lines a pair took out of one file and put in the other, each
-    /// as its key and the number the pair gives it, none taken by a move
-    /// yet: at those numbers, else the first of each text once all are
-    /// sorted.
-    fn pair(
-        &mut self,
-        out: (Key<'_>, Option<Nr>),
-        put: (Key<'_>, Option<Nr>),
-    ) -> Option<(usize, usize)> {
-        let none = |((source, gone, _), _): (Key<'_>, _)| {
-            let k = kind(source, gone);
-            self.bounds[k + 1] == self.bounds[k]
-        };
-        if none(out) || none(put) {
-            return None;
-        }
-        if !self.by_text {
-            if let (Some(i), Some(j)) = (self.at(out), self.at(put)) {
-                return Some((i, j));
-            }
-            // the lines taken first: each text's are then a prefix of it
-            self.all.sort_unstable_by_key(|e| (e.key(), !e.taken));
-            self.by_text = true;
-        }
-        Some((self.free(out.0)?, self.free(put.0)?))
-    }
-
-    /// Marks the lines `i` and `j` taken.
-    fn take(&mut self, i: usize, j: usize) {
-        for e in [i, j] {
-            self.all[e].taken = true;
-        }
-    }
-
-    /// The line of `key` at `nr`, `all` being in line order: no move
-    /// took it, as no two pairs give a line the same number.
-    fn at(&self, (key, nr): (Key<'_>, Option<Nr>)) -> Option<usize> {
-        let (source, gone, _) = key;
-        let spot = (gone, source, nr?);
-        // most often a kind's lines are every line from its first
-        let from = self.bounds[kind(source, gone)];
-        let first = self.all.get(from)?.nr.index();
-        let guess = from + spot.2.index().checked_sub(first)?;
-        let i = if self.all.get(guess).is_some_and(|e| e.spot() == spot) {
-            guess
-        } else {
-            self.all.partition_point(|e| e.spot() < spot)
-        };
-        let found = self.all.get(i)?;
-        (found.spot() == spot && found.key() == key).then_some(i)
-    }
-
-    /// The first line of `key` no move took, `all` being sorted with the
-    /// lines of a text that moves took first.
-    fn free(&self, key: Key<'_>) -> Option<usize> {
-        let at =
-            (self.all).partition_point(|e| (e.key(), !e.taken) < (key, true));
-        self.all.get(at).filter(|e| e.key() == key).map(|_| at)
-    }
-}
-
-/// Says the claims of the lines `rec` took out whole or moved: a line one
-/// file lost and the other got, as a pair of the step pairs their texts,
-/// against its line in the other file; any other line lost against none.
-fn moves(pairs: &[Pair], notes: &mut Notes<'_>) {
-    let (read, left) = (notes.read, notes.left);
-    let all = (notes.rec.files.iter())
-        .flat_map(|f| f.changes.iter().filter_map(|c| End::of(f.source, c)))
-        // a line put in matters only as the end of a move
-        .filter(|e| e.gone || !pairs.is_empty())
         .collect();
-    let mut ends = Ends::new(all);
-    for p in pairs {
-        let ways =
-            [(Source::Todo, Source::Done), (Source::Done, Source::Todo)];
-        for (from, to) in ways {
-            let line = |s: Source, gone| {
-                let text = s.pick(&p.todo[..], &p.done[..]);
-                ((s, gone, text), p.lines.map(|(t, d)| s.pick(t, d)))
-            };
-            let Some((i, j)) = ends.pair(line(from, true), line(to, false))
-            else {
-                continue;
-            };
-            ends.take(i, j);
-            let task = read.at(from, ends.all[i].nr);
-            notes.say(task, left.at(to, ends.all[j].nr));
-        }
+    // most moves keep the order of their lines
+    if !came.is_sorted() {
+        came.sort_unstable();
     }
-    for e in ends.all.iter().filter(|e| e.gone && !e.taken) {
-        notes.say(read.at(e.source, e.nr), None);
-    }
+    came
 }
 
 /// Puts `notes` (in file order) among `told`, what an undo or a redo says
