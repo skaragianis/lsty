@@ -7,6 +7,11 @@ const BACK: Run = |env| {
     restore(env, &target("done:1"), ClaimOpts::default()).expect("restore")
 };
 
+const HIGHER: Run = |env| {
+    let to = crate::ops::Placement::Position(2);
+    crate::ops::reorder(env, &target("3"), &to).expect("reorder")
+};
+
 /// The files the undo renames over, in order, and its record.
 fn renamed_by_undo(dir: &Dir, rec: &UndoRecord) -> (Vec<String>, UndoRecord) {
     let order = Order::default();
@@ -150,6 +155,8 @@ fn a_record_is_given_back_as_it_was() {
         // beside the next occurrence, there or elsewhere since
         ("A rec:1w due:2026-09-29\nB\n", None, two, "", ""),
         ("A rec:1w due:2026-09-29\nB\n", None, two, next, ""),
+        // the next occurrence below the last line it read
+        ("B\nA rec:1w due:2026-09-29\n", None, two, next, ""),
         // lines it took out whole
         (mixed, Some(old), all, "", ""),
         (ends, Some(old), all, "", ""),
@@ -171,7 +178,7 @@ fn a_record_is_given_back_as_it_was() {
     let apart: Run =
         |env| finish(env, &target("1,3"), DoOpts::default()).expect("do");
     let recs = "A rec:1w due:2026-09-29\nB rec:1w due:2026-09-29\n";
-    let rows: [(_, _, &[_]); 4] = [
+    let rows: [(_, _, &[_]); 5] = [
         // a blank line it dropped, which the undo found again
         ("A\n\nB\nx 2026-09-01 D\nC\n", all, &["A\n\nB\nC\n"]),
         // a line of another program's
@@ -180,6 +187,8 @@ fn a_record_is_given_back_as_it_was() {
         (recs, upward, &[""]),
         // a line it took out, and one it blanked below it
         ("A\nX\nB\nC\n", apart, &["X\n\nC\n", "X\nC\n"]),
+        // a line it moved in its file, and the blank lines around it since
+        ("\n\nC\n", HIGHER, &["C\n\n\n"]),
     ];
     for (todo, run, then) in rows {
         let mut dir = folder(todo, None);
@@ -202,10 +211,6 @@ fn an_undo_gives_back_both_files_byte_for_byte() {
     let all: Run = |env| archive(env).expect("archive");
     let first: Run =
         |env| finish(env, &target("1"), DoOpts::default()).expect("do");
-    let higher: Run = |env| {
-        let to = crate::ops::Placement::Position(2);
-        crate::ops::reorder(env, &target("3"), &to).expect("reorder")
-    };
     let old = "x 2026-09-01 Z";
     for (todo, done, run, wrote) in [
         (
@@ -249,7 +254,7 @@ fn an_undo_gives_back_both_files_byte_for_byte() {
         ),
         ("B\r\r\nA\n", "", first, ["\r\nA\n", "x 2026-09-29 B\r\r\n"]),
         // the last line without a line end moved up, one a carriage return
-        ("A\nB\n\r", "", higher, ["A\n\r\r\nB\n", ""]),
+        ("A\nB\n\r", "", HIGHER, ["A\n\r\r\nB\n", ""]),
     ] {
         let mut dir = folder(todo, Some(done));
         dir.config.auto_archive = true;
